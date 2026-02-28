@@ -1,0 +1,97 @@
+import { useLocation, Link } from "wouter";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarHeader,
+  SidebarFooter,
+} from "@/components/ui/sidebar";
+import {
+  LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
+  DollarSign, Shield, LogOut, Settings
+} from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+
+const mainNav = [
+  { title: "Dashboard", url: "/", icon: LayoutDashboard },
+  { title: "Employees", url: "/employees", icon: Users },
+  { title: "Recruitment", url: "/recruitment", icon: Briefcase },
+  { title: "Leave", url: "/leave", icon: CalendarDays },
+  { title: "Attendance", url: "/attendance", icon: Clock },
+  { title: "Payroll", url: "/payroll", icon: DollarSign },
+];
+
+export function AppSidebar() {
+  const [location] = useLocation();
+  const { user, logout } = useAuth();
+
+  return (
+    <Sidebar>
+      <SidebarHeader className="p-4">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center flex-shrink-0">
+            <Shield className="w-5 h-5 text-primary-foreground" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-bold text-sm tracking-tight truncate">AgentHR</p>
+            <p className="text-xs text-muted-foreground truncate">AI-Powered HRMS</p>
+          </div>
+        </div>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel>Main</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {mainNav.map((item) => {
+                const isActive = item.url === "/" ? location === "/" : location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase()}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarFooter className="p-3">
+        <div className="flex items-center gap-3 p-2 rounded-md">
+          <Avatar className="w-8 h-8">
+            <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
+              {user ? `${user.firstName[0]}${user.lastName[0]}` : "SA"}
+            </AvatarFallback>
+          </Avatar>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-medium truncate">{user?.firstName} {user?.lastName}</p>
+            <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+          </div>
+          <Button
+            size="icon"
+            variant="ghost"
+            onClick={logout}
+            data-testid="button-logout"
+          >
+            <LogOut className="w-4 h-4" />
+          </Button>
+        </div>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}
