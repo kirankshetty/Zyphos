@@ -178,5 +178,6 @@ export async function seedDatabase() {
   await storage.createPayrollRecord({ employeeId: emp4.id, month: "February", year: 2026, basicSalary: "110000", deductions: "16500", bonus: "0", netSalary: "93500", status: "pending" });
   await storage.createPayrollRecord({ employeeId: emp5.id, month: "February", year: 2026, basicSalary: "105000", deductions: "15750", bonus: "0", netSalary: "89250", status: "pending" });
 
-  console.log("Database seeded successfully");
+  const { log } = await import("./index");
+  log("Database seeded", "seed");
 }

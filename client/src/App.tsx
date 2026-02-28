@@ -14,6 +14,7 @@ import LeavePage from "@/pages/leave";
 import AttendancePage from "@/pages/attendance";
 import RecruitmentPage from "@/pages/recruitment";
 import PayrollPage from "@/pages/payroll";
+import DataHandlingPage from "@/pages/data-handling";
 import { Skeleton } from "@/components/ui/skeleton";
 
 function AuthenticatedLayout() {
@@ -56,6 +57,7 @@ function AuthenticatedLayout() {
               <Route path="/attendance" component={AttendancePage} />
               <Route path="/recruitment" component={RecruitmentPage} />
               <Route path="/payroll" component={PayrollPage} />
+              <Route path="/data-handling" component={DataHandlingPage} />
               <Route component={NotFound} />
             </Switch>
           </main>

@@ -201,6 +201,14 @@ export async function registerRoutes(
       return acc;
     }, {});
 
+    const recentLeavesSanitized = leaveReqs.slice(0, 5).map(l => ({
+      id: l.id,
+      leaveType: l.leaveType,
+      startDate: l.startDate,
+      endDate: l.endDate,
+      status: l.status,
+    }));
+
     res.json({
       totalEmployees: employees.length,
       activeEmployees,
@@ -212,7 +220,42 @@ export async function registerRoutes(
       pendingPayroll,
       totalPayroll,
       departmentStats,
-      recentLeaves: leaveReqs.slice(0, 5),
+      recentLeaves: recentLeavesSanitized,
+    });
+  });
+
+  app.get("/api/data-handling-statement", (_req, res) => {
+    res.json({
+      statement: {
+        title: "Data Handling Statement",
+        version: "1.0",
+        lastUpdated: "2026-02-28",
+        principles: [
+          "We do not store customer raw data beyond what is necessary for HRMS operations.",
+          "All analytical processing is transient — data is loaded into memory, computed, and discarded.",
+          "No data is used for AI training, model improvement, or resale.",
+          "Data is deleted immediately after analysis and is never persisted to temporary files.",
+          "We use AI APIs in a stateless manner. Customer data is anonymized, processed transiently, never stored externally, and never used for AI training.",
+          "No hidden telemetry libraries are included. No data is sent to third-party services unintentionally.",
+          "All logs are redacted — request bodies, API payloads, uploaded file contents, and PII are never logged.",
+          "Prompts, model responses, and uploaded files are never persisted to logs or filesystem."
+        ],
+        dataProcessing: {
+          analytics: "In-memory only. Load → compute → return → discard.",
+          logging: "Strictly controlled. Only HTTP method, path, status code, and duration are logged. All sensitive data is redacted.",
+          storage: "Business data is stored only in the designated PostgreSQL database with encryption at rest.",
+          aiIntegration: "Stateless API calls with anonymized aggregates only. No raw PII is sent to AI providers.",
+          fileHandling: "No temporary CSV/JSON files are created. No debug prints of raw records."
+        },
+        prohibitedActions: [
+          "Storing request payloads or uploaded file contents",
+          "Writing raw business data to filesystem or logs",
+          "Console.log of PII, client identifiers, or sensitive data",
+          "Saving user data for model improvement or fine-tuning",
+          "Sending data to third-party services without explicit consent",
+          "Auto-training or learning features using customer data"
+        ]
+      }
     });
   });
 

@@ -7,21 +7,29 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - **Frontend**: React + TypeScript + Tailwind CSS + Shadcn UI
 - **Backend**: Express.js with session-based authentication
 - **Database**: PostgreSQL with Drizzle ORM
-- **Auth**: Session-based with bcryptjs password hashing
+- **Auth**: Session-based with bcryptjs password hashing, PostgreSQL session store
 
 ## Key Features
 - Super-admin login (/super-admin) with email/password auth
-- Dashboard with organizational overview
+- Dashboard with organizational overview (anonymized aggregates only)
 - Employee management (CRUD)
 - Recruitment module (job postings)
 - Leave management (request/approve/reject)
 - Attendance tracking with location
 - Payroll management
+- Data Handling Statement page (/data-handling)
 
 ## Data Security Guardrails
-- Process sensitive data in-memory only
-- No raw business data written to filesystem or logs
-- Session-based auth with PostgreSQL session store
+- All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
+- Only HTTP method, path, status code, and duration are logged
+- No request payloads, uploaded file contents, or API payloads in logs
+- No PII, client identifiers, or sensitive data in console.log
+- No temporary CSV/JSON files or debug prints of raw records
+- Error handler logs only error code and path, never stack traces with PII
+- Dashboard stats endpoint returns only anonymized aggregates
+- Recent leaves in dashboard are sanitized (no employee IDs)
+- Data Handling Statement published at /api/data-handling-statement and /data-handling page
+- Session-based auth with PostgreSQL session store, secure cookies in production
 
 ## Login Credentials
 - URL: /super-admin
@@ -30,14 +38,15 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 
 ## File Structure
 - `shared/schema.ts` - All database schemas and types
-- `server/routes.ts` - API endpoints with session auth
+- `server/index.ts` - Express app with redacted logging middleware
+- `server/routes.ts` - API endpoints with session auth + data handling statement
 - `server/storage.ts` - Database storage layer (DatabaseStorage)
 - `server/db.ts` - PostgreSQL connection
 - `server/seed.ts` - Seed data for demo
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
-- `client/src/components/app-sidebar.tsx` - Navigation sidebar
-- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login)
+- `client/src/components/app-sidebar.tsx` - Navigation sidebar with Compliance section
+- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling)
 
 ## Database Tables
 - users, employees, leave_requests, attendance, job_postings, payroll_records
