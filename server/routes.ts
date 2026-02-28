@@ -12,6 +12,9 @@ import {
   loginSchema, insertEmployeeSchema, insertLeaveRequestSchema,
   insertAttendanceSchema, insertJobPostingSchema,
   insertCompanySchema, insertRoleSchema, insertPlatformUserSchema,
+  insertAnnouncementSchema, insertCountryPayrollConfigSchema,
+  insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
+  insertPlatformAlertSchema,
 } from "@shared/schema";
 import { pool } from "./db";
 
@@ -462,6 +465,251 @@ export async function registerRoutes(
       totalApplicants: jobs.reduce((sum, j) => sum + j.applicantCount, 0),
       pendingPayroll, totalPayroll, departmentStats, recentLeaves: recentLeavesSanitized,
     });
+  });
+
+  // --- Announcements ---
+  app.get("/api/announcements", requireAdmin, async (_req, res) => {
+    const list = await storage.getAnnouncements();
+    res.json(list);
+  });
+
+  app.post("/api/announcements", requireAdmin, async (req, res) => {
+    const parsed = insertAnnouncementSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const ann = await storage.createAnnouncement(parsed.data);
+    res.status(201).json(ann);
+  });
+
+  app.patch("/api/announcements/:id", requireAdmin, async (req, res) => {
+    const parsed = insertAnnouncementSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const ann = await storage.updateAnnouncement(req.params.id, parsed.data);
+    if (!ann) return res.status(404).json({ message: "Announcement not found" });
+    res.json(ann);
+  });
+
+  app.post("/api/announcements/:id/publish", requireAdmin, async (req, res) => {
+    const ann = await storage.publishAnnouncement(req.params.id);
+    if (!ann) return res.status(404).json({ message: "Announcement not found" });
+    res.json(ann);
+  });
+
+  app.delete("/api/announcements/:id", requireAdmin, async (req, res) => {
+    await storage.deleteAnnouncement(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Country Payroll Config ---
+  app.get("/api/country-payroll", requireAdmin, async (_req, res) => {
+    const list = await storage.getCountryPayrollConfigs();
+    res.json(list);
+  });
+
+  app.post("/api/country-payroll", requireAdmin, async (req, res) => {
+    const parsed = insertCountryPayrollConfigSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const config = await storage.createCountryPayrollConfig(parsed.data);
+    res.status(201).json(config);
+  });
+
+  app.patch("/api/country-payroll/:id", requireAdmin, async (req, res) => {
+    const parsed = insertCountryPayrollConfigSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const config = await storage.updateCountryPayrollConfig(req.params.id, parsed.data);
+    if (!config) return res.status(404).json({ message: "Config not found" });
+    res.json(config);
+  });
+
+  app.delete("/api/country-payroll/:id", requireAdmin, async (req, res) => {
+    await storage.deleteCountryPayrollConfig(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Invoice Templates ---
+  app.get("/api/invoice-templates", requireAdmin, async (_req, res) => {
+    const list = await storage.getInvoiceTemplates();
+    res.json(list);
+  });
+
+  app.post("/api/invoice-templates", requireAdmin, async (req, res) => {
+    const parsed = insertInvoiceTemplateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const tmpl = await storage.createInvoiceTemplate(parsed.data);
+    res.status(201).json(tmpl);
+  });
+
+  app.patch("/api/invoice-templates/:id", requireAdmin, async (req, res) => {
+    const parsed = insertInvoiceTemplateSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const tmpl = await storage.updateInvoiceTemplate(req.params.id, parsed.data);
+    if (!tmpl) return res.status(404).json({ message: "Template not found" });
+    res.json(tmpl);
+  });
+
+  app.delete("/api/invoice-templates/:id", requireAdmin, async (req, res) => {
+    await storage.deleteInvoiceTemplate(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Invoices ---
+  app.get("/api/invoices", requireAdmin, async (_req, res) => {
+    const list = await storage.getInvoices();
+    res.json(list);
+  });
+
+  app.get("/api/invoices/:id", requireAdmin, async (req, res) => {
+    const inv = await storage.getInvoice(req.params.id);
+    if (!inv) return res.status(404).json({ message: "Invoice not found" });
+    res.json(inv);
+  });
+
+  app.post("/api/invoices", requireAdmin, async (req, res) => {
+    const parsed = insertInvoiceSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const inv = await storage.createInvoice(parsed.data);
+    res.status(201).json(inv);
+  });
+
+  app.patch("/api/invoices/:id", requireAdmin, async (req, res) => {
+    const parsed = insertInvoiceSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const inv = await storage.updateInvoice(req.params.id, parsed.data);
+    if (!inv) return res.status(404).json({ message: "Invoice not found" });
+    res.json(inv);
+  });
+
+  app.delete("/api/invoices/:id", requireAdmin, async (req, res) => {
+    await storage.deleteInvoice(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Payment Methods ---
+  app.get("/api/payment-methods", requireAdmin, async (_req, res) => {
+    const list = await storage.getPaymentMethods();
+    res.json(list);
+  });
+
+  app.post("/api/payment-methods", requireAdmin, async (req, res) => {
+    const parsed = insertPaymentMethodSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const pm = await storage.createPaymentMethod(parsed.data);
+    res.status(201).json(pm);
+  });
+
+  app.patch("/api/payment-methods/:id", requireAdmin, async (req, res) => {
+    const parsed = insertPaymentMethodSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const pm = await storage.updatePaymentMethod(req.params.id, parsed.data);
+    if (!pm) return res.status(404).json({ message: "Payment method not found" });
+    res.json(pm);
+  });
+
+  app.delete("/api/payment-methods/:id", requireAdmin, async (req, res) => {
+    await storage.deletePaymentMethod(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Observability ---
+  app.get("/api/observability/stats", requireAdmin, async (_req, res) => {
+    const [companiesList, platformUsersList, empsList, alertsList, invoicesList, paymentMethodsList] = await Promise.all([
+      storage.getCompanies(),
+      storage.getPlatformUsers(),
+      storage.getEmployees(),
+      storage.getPlatformAlerts(),
+      storage.getInvoices(),
+      storage.getPaymentMethods(),
+    ]);
+
+    const sessionCountResult = await pool.query("SELECT COUNT(*) as count FROM session WHERE expire > NOW()");
+    const activeSessions = parseInt(sessionCountResult.rows[0]?.count || "0");
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const newCompanies = companiesList.filter(c => c.createdAt && new Date(c.createdAt) > thirtyDaysAgo).length;
+    const newUsers = platformUsersList.filter(u => u.createdAt && new Date(u.createdAt) > thirtyDaysAgo).length;
+    const activeUsers = platformUsersList.filter(u => u.status === "active").length;
+    const activeCompanies = companiesList.filter(c => c.status === "active").length;
+    const negativeCreditsCompanies = companiesList.filter(c => c.creditsBased && c.pauseBilling).length;
+    const unresolvedAlerts = alertsList.filter(a => !a.isResolved);
+    const totalRevenue = invoicesList.filter(i => i.status === "paid").reduce((sum, i) => sum + parseFloat(i.totalAmount || "0"), 0);
+    const pendingInvoices = invoicesList.filter(i => i.status === "sent" || i.status === "draft").length;
+    const overdueInvoices = invoicesList.filter(i => i.status === "sent" && new Date(i.dueDate) < now).length;
+
+    const regionDistribution: Record<string, number> = {};
+    companiesList.forEach(c => {
+      const r = c.country || "Unknown";
+      regionDistribution[r] = (regionDistribution[r] || 0) + 1;
+    });
+
+    const platformUsageByCountry: Record<string, { companies: number; users: number }> = {};
+    companiesList.forEach(c => {
+      const r = c.country || "Unknown";
+      if (!platformUsageByCountry[r]) platformUsageByCountry[r] = { companies: 0, users: 0 };
+      platformUsageByCountry[r].companies += 1;
+    });
+    platformUsersList.forEach(u => {
+      const loc = u.location || "Unknown";
+      if (!platformUsageByCountry[loc]) platformUsageByCountry[loc] = { companies: 0, users: 0 };
+      platformUsageByCountry[loc].users += 1;
+    });
+
+    const uptime = {
+      status: unresolvedAlerts.some(a => a.severity === "critical") ? "degraded" : "operational",
+      uptimePercentage: unresolvedAlerts.some(a => a.severity === "critical") ? 98.5 : 99.99,
+      lastIncident: unresolvedAlerts.length > 0 ? unresolvedAlerts[0].createdAt : null,
+    };
+
+    const modules = ["Core HR", "Payroll", "Recruitment", "Attendance", "Leave", "Invoicing", "Auth"];
+    const moduleStatus = modules.map(m => {
+      const alert = unresolvedAlerts.find(a => a.module === m);
+      return {
+        name: m,
+        status: alert ? (alert.severity === "critical" ? "down" : "degraded") : "operational",
+        alert: alert ? { id: alert.id, title: alert.title, severity: alert.severity } : null,
+      };
+    });
+
+    res.json({
+      uptime,
+      activeSessions,
+      totalCompanies: companiesList.length,
+      activeCompanies,
+      newCompanies,
+      totalPlatformUsers: platformUsersList.length,
+      activeUsers,
+      newUsers,
+      totalEmployees: empsList.length,
+      negativeCreditsCompanies,
+      activePaymentMethods: paymentMethodsList.filter(p => p.status === "active").length,
+      totalRevenue,
+      pendingInvoices,
+      overdueInvoices,
+      unresolvedAlerts: unresolvedAlerts.length,
+      alerts: unresolvedAlerts.slice(0, 10).map(a => ({
+        id: a.id, type: a.type, severity: a.severity, title: a.title,
+        module: a.module, region: a.region, createdAt: a.createdAt,
+      })),
+      moduleStatus,
+      regionDistribution,
+      platformUsageByCountry,
+    });
+  });
+
+  app.get("/api/observability/alerts", requireAdmin, async (_req, res) => {
+    const alerts = await storage.getPlatformAlerts();
+    res.json(alerts);
+  });
+
+  app.post("/api/observability/alerts", requireAdmin, async (req, res) => {
+    const parsed = insertPlatformAlertSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const alert = await storage.createPlatformAlert(parsed.data);
+    res.status(201).json(alert);
+  });
+
+  app.post("/api/observability/alerts/:id/resolve", requireAdmin, async (req, res) => {
+    const alert = await storage.resolveAlert(req.params.id);
+    if (!alert) return res.status(404).json({ message: "Alert not found" });
+    res.json(alert);
   });
 
   // --- Data Handling Statement ---

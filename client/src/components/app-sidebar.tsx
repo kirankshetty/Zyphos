@@ -13,7 +13,8 @@ import {
 } from "@/components/ui/sidebar";
 import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
-  DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog
+  DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
+  Megaphone, Activity, Globe, FileText, CreditCard
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,20 @@ const adminNav = [
   { title: "Companies", url: "/companies", icon: Building2 },
   { title: "Platform Users", url: "/platform-users", icon: UserCog },
   { title: "Roles", url: "/roles", icon: ShieldCheck },
+];
+
+const notificationsNav = [
+  { title: "Announcements", url: "/announcements", icon: Megaphone },
+];
+
+const financeNav = [
+  { title: "Country Payroll", url: "/country-payroll", icon: Globe },
+  { title: "Invoicing", url: "/invoicing", icon: FileText },
+  { title: "Payment Methods", url: "/payment-methods", icon: CreditCard },
+];
+
+const operationsNav = [
+  { title: "Observability", url: "/observability", icon: Activity },
 ];
 
 const settingsNav = [
@@ -85,6 +100,78 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               {adminNav.map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Notifications</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {notificationsNav.map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Finance</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {financeNav.map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Operations</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {operationsNav.map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>

@@ -1,8 +1,10 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
   companies, roles, platformUsers, userRoles, userHashcodes,
+  announcements, countryPayrollConfigs, invoiceTemplates, invoices,
+  paymentMethods, platformAlerts,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -14,6 +16,12 @@ import {
   type PlatformUser, type InsertPlatformUser,
   type UserRole, type InsertUserRole,
   type UserHashcode, type InsertUserHashcode,
+  type Announcement, type InsertAnnouncement,
+  type CountryPayrollConfig, type InsertCountryPayrollConfig,
+  type InvoiceTemplate, type InsertInvoiceTemplate,
+  type Invoice, type InsertInvoice,
+  type PaymentMethod, type InsertPaymentMethod,
+  type PlatformAlert, type InsertPlatformAlert,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -73,6 +81,41 @@ export interface IStorage {
   getPayrollRecords(): Promise<PayrollRecord[]>;
   getPayrollByEmployee(employeeId: string): Promise<PayrollRecord[]>;
   createPayrollRecord(rec: InsertPayrollRecord): Promise<PayrollRecord>;
+
+  getAnnouncements(): Promise<Announcement[]>;
+  getAnnouncement(id: string): Promise<Announcement | undefined>;
+  createAnnouncement(ann: InsertAnnouncement): Promise<Announcement>;
+  updateAnnouncement(id: string, ann: Partial<InsertAnnouncement>): Promise<Announcement | undefined>;
+  publishAnnouncement(id: string): Promise<Announcement | undefined>;
+  deleteAnnouncement(id: string): Promise<void>;
+
+  getCountryPayrollConfigs(): Promise<CountryPayrollConfig[]>;
+  getCountryPayrollConfig(id: string): Promise<CountryPayrollConfig | undefined>;
+  createCountryPayrollConfig(config: InsertCountryPayrollConfig): Promise<CountryPayrollConfig>;
+  updateCountryPayrollConfig(id: string, config: Partial<InsertCountryPayrollConfig>): Promise<CountryPayrollConfig | undefined>;
+  deleteCountryPayrollConfig(id: string): Promise<void>;
+
+  getInvoiceTemplates(): Promise<InvoiceTemplate[]>;
+  getInvoiceTemplate(id: string): Promise<InvoiceTemplate | undefined>;
+  createInvoiceTemplate(tmpl: InsertInvoiceTemplate): Promise<InvoiceTemplate>;
+  updateInvoiceTemplate(id: string, tmpl: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate | undefined>;
+  deleteInvoiceTemplate(id: string): Promise<void>;
+
+  getInvoices(): Promise<Invoice[]>;
+  getInvoice(id: string): Promise<Invoice | undefined>;
+  createInvoice(inv: InsertInvoice): Promise<Invoice>;
+  updateInvoice(id: string, inv: Partial<InsertInvoice>): Promise<Invoice | undefined>;
+  deleteInvoice(id: string): Promise<void>;
+
+  getPaymentMethods(): Promise<PaymentMethod[]>;
+  getPaymentMethod(id: string): Promise<PaymentMethod | undefined>;
+  createPaymentMethod(pm: InsertPaymentMethod): Promise<PaymentMethod>;
+  updatePaymentMethod(id: string, pm: Partial<InsertPaymentMethod>): Promise<PaymentMethod | undefined>;
+  deletePaymentMethod(id: string): Promise<void>;
+
+  getPlatformAlerts(): Promise<PlatformAlert[]>;
+  createPlatformAlert(alert: InsertPlatformAlert): Promise<PlatformAlert>;
+  resolveAlert(id: string): Promise<PlatformAlert | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -286,6 +329,144 @@ export class DatabaseStorage implements IStorage {
   async createPayrollRecord(rec: InsertPayrollRecord): Promise<PayrollRecord> {
     const [created] = await db.insert(payrollRecords).values(rec).returning();
     return created;
+  }
+
+  async getAnnouncements(): Promise<Announcement[]> {
+    return db.select().from(announcements).orderBy(desc(announcements.createdAt));
+  }
+
+  async getAnnouncement(id: string): Promise<Announcement | undefined> {
+    const [a] = await db.select().from(announcements).where(eq(announcements.id, id));
+    return a;
+  }
+
+  async createAnnouncement(ann: InsertAnnouncement): Promise<Announcement> {
+    const [created] = await db.insert(announcements).values(ann).returning();
+    return created;
+  }
+
+  async updateAnnouncement(id: string, ann: Partial<InsertAnnouncement>): Promise<Announcement | undefined> {
+    const [updated] = await db.update(announcements).set(ann).where(eq(announcements.id, id)).returning();
+    return updated;
+  }
+
+  async publishAnnouncement(id: string): Promise<Announcement | undefined> {
+    const [updated] = await db.update(announcements)
+      .set({ status: "published", publishedAt: new Date() })
+      .where(eq(announcements.id, id)).returning();
+    return updated;
+  }
+
+  async deleteAnnouncement(id: string): Promise<void> {
+    await db.delete(announcements).where(eq(announcements.id, id));
+  }
+
+  async getCountryPayrollConfigs(): Promise<CountryPayrollConfig[]> {
+    return db.select().from(countryPayrollConfigs);
+  }
+
+  async getCountryPayrollConfig(id: string): Promise<CountryPayrollConfig | undefined> {
+    const [c] = await db.select().from(countryPayrollConfigs).where(eq(countryPayrollConfigs.id, id));
+    return c;
+  }
+
+  async createCountryPayrollConfig(config: InsertCountryPayrollConfig): Promise<CountryPayrollConfig> {
+    const [created] = await db.insert(countryPayrollConfigs).values(config).returning();
+    return created;
+  }
+
+  async updateCountryPayrollConfig(id: string, config: Partial<InsertCountryPayrollConfig>): Promise<CountryPayrollConfig | undefined> {
+    const [updated] = await db.update(countryPayrollConfigs).set(config).where(eq(countryPayrollConfigs.id, id)).returning();
+    return updated;
+  }
+
+  async deleteCountryPayrollConfig(id: string): Promise<void> {
+    await db.delete(countryPayrollConfigs).where(eq(countryPayrollConfigs.id, id));
+  }
+
+  async getInvoiceTemplates(): Promise<InvoiceTemplate[]> {
+    return db.select().from(invoiceTemplates);
+  }
+
+  async getInvoiceTemplate(id: string): Promise<InvoiceTemplate | undefined> {
+    const [t] = await db.select().from(invoiceTemplates).where(eq(invoiceTemplates.id, id));
+    return t;
+  }
+
+  async createInvoiceTemplate(tmpl: InsertInvoiceTemplate): Promise<InvoiceTemplate> {
+    const [created] = await db.insert(invoiceTemplates).values(tmpl).returning();
+    return created;
+  }
+
+  async updateInvoiceTemplate(id: string, tmpl: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate | undefined> {
+    const [updated] = await db.update(invoiceTemplates).set(tmpl).where(eq(invoiceTemplates.id, id)).returning();
+    return updated;
+  }
+
+  async deleteInvoiceTemplate(id: string): Promise<void> {
+    await db.delete(invoiceTemplates).where(eq(invoiceTemplates.id, id));
+  }
+
+  async getInvoices(): Promise<Invoice[]> {
+    return db.select().from(invoices).orderBy(desc(invoices.createdAt));
+  }
+
+  async getInvoice(id: string): Promise<Invoice | undefined> {
+    const [inv] = await db.select().from(invoices).where(eq(invoices.id, id));
+    return inv;
+  }
+
+  async createInvoice(inv: InsertInvoice): Promise<Invoice> {
+    const [created] = await db.insert(invoices).values(inv).returning();
+    return created;
+  }
+
+  async updateInvoice(id: string, inv: Partial<InsertInvoice>): Promise<Invoice | undefined> {
+    const [updated] = await db.update(invoices).set(inv).where(eq(invoices.id, id)).returning();
+    return updated;
+  }
+
+  async deleteInvoice(id: string): Promise<void> {
+    await db.delete(invoices).where(eq(invoices.id, id));
+  }
+
+  async getPaymentMethods(): Promise<PaymentMethod[]> {
+    return db.select().from(paymentMethods);
+  }
+
+  async getPaymentMethod(id: string): Promise<PaymentMethod | undefined> {
+    const [pm] = await db.select().from(paymentMethods).where(eq(paymentMethods.id, id));
+    return pm;
+  }
+
+  async createPaymentMethod(pm: InsertPaymentMethod): Promise<PaymentMethod> {
+    const [created] = await db.insert(paymentMethods).values(pm).returning();
+    return created;
+  }
+
+  async updatePaymentMethod(id: string, pm: Partial<InsertPaymentMethod>): Promise<PaymentMethod | undefined> {
+    const [updated] = await db.update(paymentMethods).set(pm).where(eq(paymentMethods.id, id)).returning();
+    return updated;
+  }
+
+  async deletePaymentMethod(id: string): Promise<void> {
+    await db.delete(paymentMethods).where(eq(paymentMethods.id, id));
+  }
+
+  async getPlatformAlerts(): Promise<PlatformAlert[]> {
+    return db.select().from(platformAlerts).orderBy(desc(platformAlerts.createdAt));
+  }
+
+  async createPlatformAlert(alert: InsertPlatformAlert): Promise<PlatformAlert> {
+    const [created] = await db.insert(platformAlerts).values(alert).returning();
+    return created;
+  }
+
+  async resolveAlert(id: string): Promise<PlatformAlert | undefined> {
+    const [updated] = await db.update(platformAlerts)
+      .set({ isResolved: true, resolvedAt: new Date() })
+      .where(eq(platformAlerts.id, id)).returning();
+    return updated;
   }
 }
 

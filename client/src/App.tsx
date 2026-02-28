@@ -18,6 +18,11 @@ import DataHandlingPage from "@/pages/data-handling";
 import CompaniesPage from "@/pages/companies";
 import RolesPage from "@/pages/roles";
 import PlatformUsersPage from "@/pages/platform-users";
+import AnnouncementsPage from "@/pages/announcements";
+import ObservabilityPage from "@/pages/observability";
+import CountryPayrollPage from "@/pages/country-payroll";
+import InvoicingPage from "@/pages/invoicing";
+import PaymentMethodsPage from "@/pages/payment-methods";
 import { Skeleton } from "@/components/ui/skeleton";
 
 function AuthenticatedLayout() {
@@ -64,6 +69,11 @@ function AuthenticatedLayout() {
               <Route path="/companies" component={CompaniesPage} />
               <Route path="/roles" component={RolesPage} />
               <Route path="/platform-users" component={PlatformUsersPage} />
+              <Route path="/announcements" component={AnnouncementsPage} />
+              <Route path="/observability" component={ObservabilityPage} />
+              <Route path="/country-payroll" component={CountryPayrollPage} />
+              <Route path="/invoicing" component={InvoicingPage} />
+              <Route path="/payment-methods" component={PaymentMethodsPage} />
               <Route component={NotFound} />
             </Switch>
           </main>

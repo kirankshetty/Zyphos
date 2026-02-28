@@ -22,6 +22,11 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Roles management (CRUD with granular permissions)
 - User hashcodes (SHA-256 per pay period, auto-generated on user creation)
 - Data Handling Statement page (/data-handling)
+- Announcements management (CRUD with publish action)
+- Observability dashboard (uptime, module health, alerts, region distribution, revenue stats)
+- Country payroll configuration (per-country tax/salary/deduction setup)
+- Invoice management with templates (line items, auto-calc totals)
+- Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
@@ -49,12 +54,13 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - `server/seed.ts` - Seed data for demo
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
-- `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, and Compliance sections
-- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, roles, platform-users)
+- `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Notifications, Finance, Operations, and Compliance sections
+- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, roles, platform-users, announcements, observability, country-payroll, invoicing, payment-methods)
 
 ## Database Tables
 - users, employees, leave_requests, attendance, job_postings, payroll_records
 - companies, roles, platform_users, user_roles, user_hashcodes
+- announcements, country_payroll_configs, invoice_templates, invoices, payment_methods, platform_alerts
 
 ## Important Notes
 - Use direct SQL (executeSql) for schema changes — drizzle db:push prompts interactively and fails in non-TTY

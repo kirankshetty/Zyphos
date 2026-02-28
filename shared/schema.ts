@@ -147,6 +147,88 @@ export const payrollRecords = pgTable("payroll_records", {
   paidAt: timestamp("paid_at"),
 });
 
+export const announcements = pgTable("announcements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  priority: text("priority").notNull().default("medium"),
+  targetAudience: text("target_audience").notNull().default("all"),
+  status: text("status").notNull().default("draft"),
+  createdAt: timestamp("created_at").defaultNow(),
+  publishedAt: timestamp("published_at"),
+});
+
+export const countryPayrollConfigs = pgTable("country_payroll_configs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  countryCode: text("country_code").notNull().unique(),
+  countryName: text("country_name").notNull(),
+  currency: text("currency").notNull(),
+  taxStructure: jsonb("tax_structure").notNull().default({}),
+  salaryComponents: jsonb("salary_components").notNull().default([]),
+  deductions: jsonb("deductions").notNull().default([]),
+  statutoryRequirements: jsonb("statutory_requirements").notNull().default([]),
+  fiscalYearStart: text("fiscal_year_start").notNull().default("January"),
+  payFrequency: text("pay_frequency").notNull().default("monthly"),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const invoiceTemplates = pgTable("invoice_templates", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  layout: jsonb("layout").notNull().default({}),
+  headerText: text("header_text"),
+  footerText: text("footer_text"),
+  isDefault: boolean("is_default").notNull().default(false),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const invoices = pgTable("invoices", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  invoiceNumber: text("invoice_number").notNull().unique(),
+  companyId: varchar("company_id"),
+  templateId: varchar("template_id"),
+  items: jsonb("items").notNull().default([]),
+  subtotal: decimal("subtotal", { precision: 12, scale: 2 }).notNull().default("0"),
+  taxRate: decimal("tax_rate", { precision: 5, scale: 2 }).notNull().default("0"),
+  taxAmount: decimal("tax_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  discount: decimal("discount", { precision: 12, scale: 2 }).notNull().default("0"),
+  totalAmount: decimal("total_amount", { precision: 12, scale: 2 }).notNull(),
+  currency: text("currency").notNull().default("INR"),
+  dueDate: date("due_date").notNull(),
+  notes: text("notes"),
+  status: text("status").notNull().default("draft"),
+  createdAt: timestamp("created_at").defaultNow(),
+  paidAt: timestamp("paid_at"),
+});
+
+export const paymentMethods = pgTable("payment_methods", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  provider: text("provider"),
+  accountDetails: jsonb("account_details").notNull().default({}),
+  isDefault: boolean("is_default").notNull().default(false),
+  supportedCurrencies: text("supported_currencies").array(),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const platformAlerts = pgTable("platform_alerts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  type: text("type").notNull(),
+  severity: text("severity").notNull().default("info"),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  module: text("module"),
+  region: text("region"),
+  isResolved: boolean("is_resolved").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+});
+
 export const insertUserSchema = createInsertSchema(users).omit({ id: true });
 export const insertCompanySchema = createInsertSchema(companies).omit({ id: true, createdAt: true });
 export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
@@ -158,6 +240,12 @@ export const insertLeaveRequestSchema = createInsertSchema(leaveRequests).omit({
 export const insertAttendanceSchema = createInsertSchema(attendance).omit({ id: true });
 export const insertJobPostingSchema = createInsertSchema(jobPostings).omit({ id: true, postedAt: true });
 export const insertPayrollRecordSchema = createInsertSchema(payrollRecords).omit({ id: true, paidAt: true });
+export const insertAnnouncementSchema = createInsertSchema(announcements).omit({ id: true, createdAt: true, publishedAt: true });
+export const insertCountryPayrollConfigSchema = createInsertSchema(countryPayrollConfigs).omit({ id: true, createdAt: true });
+export const insertInvoiceTemplateSchema = createInsertSchema(invoiceTemplates).omit({ id: true, createdAt: true });
+export const insertInvoiceSchema = createInsertSchema(invoices).omit({ id: true, createdAt: true, paidAt: true });
+export const insertPaymentMethodSchema = createInsertSchema(paymentMethods).omit({ id: true, createdAt: true });
+export const insertPlatformAlertSchema = createInsertSchema(platformAlerts).omit({ id: true, createdAt: true, resolvedAt: true });
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -186,4 +274,16 @@ export type InsertJobPosting = z.infer<typeof insertJobPostingSchema>;
 export type JobPosting = typeof jobPostings.$inferSelect;
 export type InsertPayrollRecord = z.infer<typeof insertPayrollRecordSchema>;
 export type PayrollRecord = typeof payrollRecords.$inferSelect;
+export type InsertAnnouncement = z.infer<typeof insertAnnouncementSchema>;
+export type Announcement = typeof announcements.$inferSelect;
+export type InsertCountryPayrollConfig = z.infer<typeof insertCountryPayrollConfigSchema>;
+export type CountryPayrollConfig = typeof countryPayrollConfigs.$inferSelect;
+export type InsertInvoiceTemplate = z.infer<typeof insertInvoiceTemplateSchema>;
+export type InvoiceTemplate = typeof invoiceTemplates.$inferSelect;
+export type InsertInvoice = z.infer<typeof insertInvoiceSchema>;
+export type Invoice = typeof invoices.$inferSelect;
+export type InsertPaymentMethod = z.infer<typeof insertPaymentMethodSchema>;
+export type PaymentMethod = typeof paymentMethods.$inferSelect;
+export type InsertPlatformAlert = z.infer<typeof insertPlatformAlertSchema>;
+export type PlatformAlert = typeof platformAlerts.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
