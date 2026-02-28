@@ -14,6 +14,70 @@ export const users = pgTable("users", {
   isActive: boolean("is_active").notNull().default(true),
 });
 
+export const companies = pgTable("companies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orgName: text("org_name").notNull(),
+  orgType: text("org_type").notNull(),
+  address: text("address").notNull(),
+  country: text("country").notNull(),
+  state: text("state").notNull(),
+  city: text("city").notNull(),
+  postalCode: text("postal_code").notNull(),
+  companyProfile: text("company_profile"),
+  clientContact: text("client_contact"),
+  emailId: text("email_id").notNull(),
+  contactNumber: text("contact_number"),
+  gstNumber: text("gst_number"),
+  companyLogoUrl: text("company_logo_url"),
+  url: text("url"),
+  customerType: text("customer_type").notNull().default("trial"),
+  billingSpoc: text("billing_spoc"),
+  billingAddress: text("billing_address"),
+  shipToAddress: text("ship_to_address"),
+  currency: text("currency").notNull().default("INR"),
+  creditsBased: boolean("credits_based").notNull().default(false),
+  pauseBilling: boolean("pause_billing").notNull().default(false),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const roles = pgTable("roles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull().unique(),
+  description: text("description"),
+  permissions: text("permissions").array(),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const platformUsers = pgTable("platform_users", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  code: text("code").notNull().unique(),
+  name: text("name").notNull(),
+  designation: text("designation").notNull(),
+  emailId: text("email_id").notNull().unique(),
+  mobileNumber: text("mobile_number"),
+  location: text("location"),
+  password: text("password").notNull(),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const userRoles = pgTable("user_roles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull(),
+  roleId: varchar("role_id").notNull(),
+});
+
+export const userHashcodes = pgTable("user_hashcodes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull(),
+  payPeriod: text("pay_period").notNull(),
+  year: integer("year").notNull(),
+  hashcode: text("hashcode").notNull().unique(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const employees = pgTable("employees", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   employeeId: text("employee_id").notNull().unique(),
@@ -84,6 +148,11 @@ export const payrollRecords = pgTable("payroll_records", {
 });
 
 export const insertUserSchema = createInsertSchema(users).omit({ id: true });
+export const insertCompanySchema = createInsertSchema(companies).omit({ id: true, createdAt: true });
+export const insertRoleSchema = createInsertSchema(roles).omit({ id: true, createdAt: true });
+export const insertPlatformUserSchema = createInsertSchema(platformUsers).omit({ id: true, createdAt: true });
+export const insertUserRoleSchema = createInsertSchema(userRoles).omit({ id: true });
+export const insertUserHashcodeSchema = createInsertSchema(userHashcodes).omit({ id: true, createdAt: true });
 export const insertEmployeeSchema = createInsertSchema(employees).omit({ id: true, createdAt: true });
 export const insertLeaveRequestSchema = createInsertSchema(leaveRequests).omit({ id: true, appliedAt: true });
 export const insertAttendanceSchema = createInsertSchema(attendance).omit({ id: true });
@@ -97,6 +166,16 @@ export const loginSchema = z.object({
 
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
+export type InsertCompany = z.infer<typeof insertCompanySchema>;
+export type Company = typeof companies.$inferSelect;
+export type InsertRole = z.infer<typeof insertRoleSchema>;
+export type Role = typeof roles.$inferSelect;
+export type InsertPlatformUser = z.infer<typeof insertPlatformUserSchema>;
+export type PlatformUser = typeof platformUsers.$inferSelect;
+export type InsertUserRole = z.infer<typeof insertUserRoleSchema>;
+export type UserRole = typeof userRoles.$inferSelect;
+export type InsertUserHashcode = z.infer<typeof insertUserHashcodeSchema>;
+export type UserHashcode = typeof userHashcodes.$inferSelect;
 export type InsertEmployee = z.infer<typeof insertEmployeeSchema>;
 export type Employee = typeof employees.$inferSelect;
 export type InsertLeaveRequest = z.infer<typeof insertLeaveRequestSchema>;

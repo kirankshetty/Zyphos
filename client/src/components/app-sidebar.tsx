@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/sidebar";
 import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
-  DollarSign, Shield, LogOut, Settings
+  DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,12 @@ const mainNav = [
   { title: "Leave", url: "/leave", icon: CalendarDays },
   { title: "Attendance", url: "/attendance", icon: Clock },
   { title: "Payroll", url: "/payroll", icon: DollarSign },
+];
+
+const adminNav = [
+  { title: "Companies", url: "/companies", icon: Building2 },
+  { title: "Platform Users", url: "/platform-users", icon: UserCog },
+  { title: "Roles", url: "/roles", icon: ShieldCheck },
 ];
 
 const settingsNav = [
@@ -62,6 +68,30 @@ export function AppSidebar() {
                       asChild
                       isActive={isActive}
                       data-testid={`nav-${item.title.toLowerCase()}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Administration</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {adminNav.map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
                     >
                       <Link href={item.url}>
                         <item.icon className="w-4 h-4" />

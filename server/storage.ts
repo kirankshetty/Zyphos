@@ -1,19 +1,53 @@
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
+  companies, roles, platformUsers, userRoles, userHashcodes,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
   type Attendance, type InsertAttendance,
   type JobPosting, type InsertJobPosting,
   type PayrollRecord, type InsertPayrollRecord,
+  type Company, type InsertCompany,
+  type Role, type InsertRole,
+  type PlatformUser, type InsertPlatformUser,
+  type UserRole, type InsertUserRole,
+  type UserHashcode, type InsertUserHashcode,
 } from "@shared/schema";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+
+  getCompanies(): Promise<Company[]>;
+  getCompany(id: string): Promise<Company | undefined>;
+  createCompany(company: InsertCompany): Promise<Company>;
+  updateCompany(id: string, company: Partial<InsertCompany>): Promise<Company | undefined>;
+  deleteCompany(id: string): Promise<void>;
+
+  getRoles(): Promise<Role[]>;
+  getRole(id: string): Promise<Role | undefined>;
+  createRole(role: InsertRole): Promise<Role>;
+  updateRole(id: string, role: Partial<InsertRole>): Promise<Role | undefined>;
+  deleteRole(id: string): Promise<void>;
+
+  getPlatformUsers(): Promise<PlatformUser[]>;
+  getPlatformUser(id: string): Promise<PlatformUser | undefined>;
+  getPlatformUserByEmail(email: string): Promise<PlatformUser | undefined>;
+  createPlatformUser(user: InsertPlatformUser): Promise<PlatformUser>;
+  updatePlatformUser(id: string, user: Partial<InsertPlatformUser>): Promise<PlatformUser | undefined>;
+  deletePlatformUser(id: string): Promise<void>;
+
+  getUserRoles(userId: string): Promise<UserRole[]>;
+  assignRole(userRole: InsertUserRole): Promise<UserRole>;
+  removeRole(userId: string, roleId: string): Promise<void>;
+  removeAllUserRoles(userId: string): Promise<void>;
+
+  getUserHashcodes(userId: string): Promise<UserHashcode[]>;
+  getHashcodeByPeriod(userId: string, payPeriod: string, year: number): Promise<UserHashcode | undefined>;
+  createHashcode(hashcode: InsertUserHashcode): Promise<UserHashcode>;
 
   getEmployees(): Promise<Employee[]>;
   getEmployee(id: string): Promise<Employee | undefined>;
@@ -54,6 +88,112 @@ export class DatabaseStorage implements IStorage {
 
   async createUser(user: InsertUser): Promise<User> {
     const [created] = await db.insert(users).values(user).returning();
+    return created;
+  }
+
+  async getCompanies(): Promise<Company[]> {
+    return db.select().from(companies);
+  }
+
+  async getCompany(id: string): Promise<Company | undefined> {
+    const [c] = await db.select().from(companies).where(eq(companies.id, id));
+    return c;
+  }
+
+  async createCompany(company: InsertCompany): Promise<Company> {
+    const [created] = await db.insert(companies).values(company).returning();
+    return created;
+  }
+
+  async updateCompany(id: string, company: Partial<InsertCompany>): Promise<Company | undefined> {
+    const [updated] = await db.update(companies).set(company).where(eq(companies.id, id)).returning();
+    return updated;
+  }
+
+  async deleteCompany(id: string): Promise<void> {
+    await db.delete(companies).where(eq(companies.id, id));
+  }
+
+  async getRoles(): Promise<Role[]> {
+    return db.select().from(roles);
+  }
+
+  async getRole(id: string): Promise<Role | undefined> {
+    const [r] = await db.select().from(roles).where(eq(roles.id, id));
+    return r;
+  }
+
+  async createRole(role: InsertRole): Promise<Role> {
+    const [created] = await db.insert(roles).values(role).returning();
+    return created;
+  }
+
+  async updateRole(id: string, role: Partial<InsertRole>): Promise<Role | undefined> {
+    const [updated] = await db.update(roles).set(role).where(eq(roles.id, id)).returning();
+    return updated;
+  }
+
+  async deleteRole(id: string): Promise<void> {
+    await db.delete(roles).where(eq(roles.id, id));
+  }
+
+  async getPlatformUsers(): Promise<PlatformUser[]> {
+    return db.select().from(platformUsers);
+  }
+
+  async getPlatformUser(id: string): Promise<PlatformUser | undefined> {
+    const [u] = await db.select().from(platformUsers).where(eq(platformUsers.id, id));
+    return u;
+  }
+
+  async getPlatformUserByEmail(email: string): Promise<PlatformUser | undefined> {
+    const [u] = await db.select().from(platformUsers).where(eq(platformUsers.emailId, email));
+    return u;
+  }
+
+  async createPlatformUser(user: InsertPlatformUser): Promise<PlatformUser> {
+    const [created] = await db.insert(platformUsers).values(user).returning();
+    return created;
+  }
+
+  async updatePlatformUser(id: string, user: Partial<InsertPlatformUser>): Promise<PlatformUser | undefined> {
+    const [updated] = await db.update(platformUsers).set(user).where(eq(platformUsers.id, id)).returning();
+    return updated;
+  }
+
+  async deletePlatformUser(id: string): Promise<void> {
+    await db.delete(platformUsers).where(eq(platformUsers.id, id));
+  }
+
+  async getUserRoles(userId: string): Promise<UserRole[]> {
+    return db.select().from(userRoles).where(eq(userRoles.userId, userId));
+  }
+
+  async assignRole(userRole: InsertUserRole): Promise<UserRole> {
+    const [created] = await db.insert(userRoles).values(userRole).returning();
+    return created;
+  }
+
+  async removeRole(userId: string, roleId: string): Promise<void> {
+    await db.delete(userRoles).where(and(eq(userRoles.userId, userId), eq(userRoles.roleId, roleId)));
+  }
+
+  async removeAllUserRoles(userId: string): Promise<void> {
+    await db.delete(userRoles).where(eq(userRoles.userId, userId));
+  }
+
+  async getUserHashcodes(userId: string): Promise<UserHashcode[]> {
+    return db.select().from(userHashcodes).where(eq(userHashcodes.userId, userId));
+  }
+
+  async getHashcodeByPeriod(userId: string, payPeriod: string, year: number): Promise<UserHashcode | undefined> {
+    const [h] = await db.select().from(userHashcodes)
+      .where(and(eq(userHashcodes.userId, userId), eq(userHashcodes.payPeriod, payPeriod), eq(userHashcodes.year, year)));
+    return h;
+  }
+
+  async createHashcode(hashcode: InsertUserHashcode): Promise<UserHashcode> {
+    const [created] = await db.insert(userHashcodes).values(hashcode).returning();
     return created;
   }
 
