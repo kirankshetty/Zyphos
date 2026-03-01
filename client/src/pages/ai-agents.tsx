@@ -54,7 +54,6 @@ const DEFAULT_FORM = {
   systemPrompt: "",
   temperature: "0.7",
   maxTokens: 2048,
-  tools: "[]",
   isActive: true,
 };
 
@@ -151,7 +150,6 @@ export default function AIAgentsPage() {
       systemPrompt: agent.systemPrompt || "",
       temperature: agent.temperature,
       maxTokens: agent.maxTokens,
-      tools: JSON.stringify(agent.tools, null, 2),
       isActive: agent.isActive,
     });
     setDialogOpen(true);
@@ -165,14 +163,6 @@ export default function AIAgentsPage() {
   }
 
   function handleSubmit() {
-    let toolsParsed: any = [];
-    try {
-      toolsParsed = JSON.parse(formData.tools);
-    } catch {
-      toast({ title: "Invalid JSON in tools field", variant: "destructive" });
-      return;
-    }
-
     const payload = {
       name: formData.name,
       description: formData.description || null,
@@ -180,7 +170,7 @@ export default function AIAgentsPage() {
       systemPrompt: formData.systemPrompt || null,
       temperature: String(formData.temperature || "0.7"),
       maxTokens: typeof formData.maxTokens === "string" ? parseInt(formData.maxTokens, 10) || 2048 : formData.maxTokens,
-      tools: toolsParsed,
+      tools: [],
       isActive: formData.isActive,
       module: selectedModule,
     };
@@ -438,17 +428,6 @@ export default function AIAgentsPage() {
                   }
                 />
               </div>
-            </div>
-            <div>
-              <Label htmlFor="agent-tools">Tools (JSON)</Label>
-              <Textarea
-                id="agent-tools"
-                data-testid="input-agent-tools"
-                value={formData.tools}
-                onChange={(e) => setFormData({ ...formData, tools: e.target.value })}
-                placeholder="[]"
-                rows={3}
-              />
             </div>
             <div className="flex items-center gap-2">
               <Checkbox
