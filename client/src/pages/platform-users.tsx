@@ -50,6 +50,8 @@ type UserHashcode = {
 
 export default function PlatformUsersPage() {
   const [createOpen, setCreateOpen] = useState(false);
+  const [editUser, setEditUser] = useState<SafePlatformUser | null>(null);
+  const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
   const [detailUser, setDetailUser] = useState<SafePlatformUser | null>(null);
   const [passwordDialogUser, setPasswordDialogUser] = useState<SafePlatformUser | null>(null);
   const [search, setSearch] = useState("");
@@ -99,6 +101,60 @@ export default function PlatformUsersPage() {
     },
     onError: () => toast({ title: "Failed to change password", variant: "destructive" }),
   });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const res = await apiRequest("PATCH", `/api/platform-users/${id}`, data);
+      return res.json();
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/platform-users"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/platform-users", variables.id, "roles"] });
+      setEditUser(null);
+      setEditRoleIds([]);
+      toast({ title: "User updated successfully" });
+    },
+    onError: (err: Error) => toast({ title: "Failed to update user", description: err.message, variant: "destructive" }),
+  });
+
+  const [editRolesLoading, setEditRolesLoading] = useState(false);
+
+  const openEditDialog = async (user: SafePlatformUser) => {
+    setEditUser(user);
+    setEditRolesLoading(true);
+    try {
+      const userRolesData = await queryClient.fetchQuery<UserRoleAssignment[]>({
+        queryKey: ["/api/platform-users", user.id, "roles"],
+      });
+      setEditRoleIds(userRolesData ? userRolesData.map(ur => ur.roleId) : []);
+    } catch {
+      setEditRoleIds([]);
+    } finally {
+      setEditRolesLoading(false);
+    }
+  };
+
+  const handleEdit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editUser) return;
+    const fd = new FormData(e.currentTarget);
+    const data: any = {
+      name: fd.get("editName"),
+      designation: fd.get("editDesignation"),
+      emailId: fd.get("editEmailId"),
+      mobileNumber: fd.get("editMobileNumber") || null,
+      location: fd.get("editLocation") || null,
+      status: fd.get("editStatus"),
+      roleIds: editRoleIds,
+    };
+    updateMutation.mutate({ id: editUser.id, data });
+  };
+
+  const toggleEditRole = (roleId: string) => {
+    setEditRoleIds(prev =>
+      prev.includes(roleId) ? prev.filter(r => r !== roleId) : [...prev, roleId]
+    );
+  };
 
   const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -270,6 +326,82 @@ export default function PlatformUsersPage() {
         </DialogContent>
       </Dialog>
 
+      {/* Edit User Dialog */}
+      <Dialog open={!!editUser} onOpenChange={(o) => { if (!o) { setEditUser(null); setEditRoleIds([]); } }}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit User</DialogTitle>
+          </DialogHeader>
+          {editUser && (
+            <form key={editUser.id} onSubmit={handleEdit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="editCode">User Code</Label>
+                  <Input id="editCode" value={editUser.code} disabled className="bg-muted/50" data-testid="input-edit-user-code" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="editName">Full Name *</Label>
+                  <Input id="editName" name="editName" required defaultValue={editUser.name} data-testid="input-edit-user-name" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="editDesignation">Designation *</Label>
+                  <Input id="editDesignation" name="editDesignation" required defaultValue={editUser.designation} data-testid="input-edit-user-designation" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="editEmailId">Email ID *</Label>
+                  <Input id="editEmailId" name="editEmailId" type="email" required defaultValue={editUser.emailId} data-testid="input-edit-user-email" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="editMobileNumber">Mobile Number</Label>
+                  <Input id="editMobileNumber" name="editMobileNumber" defaultValue={editUser.mobileNumber || ""} data-testid="input-edit-user-mobile" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="editLocation">Location</Label>
+                  <Input id="editLocation" name="editLocation" defaultValue={editUser.location || ""} data-testid="input-edit-user-location" />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="editStatus">Status</Label>
+                <select name="editStatus" id="editStatus" defaultValue={editUser.status} className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" data-testid="select-edit-user-status">
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label>Assign Roles</Label>
+                {editRolesLoading ? (
+                  <div className="p-3 rounded-md border"><Skeleton className="h-8" /></div>
+                ) : roles.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No roles created yet.</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5 p-2 rounded-md border max-h-36 overflow-y-auto">
+                    {roles.map(role => (
+                      <label key={role.id} className="flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs hover:bg-muted/50">
+                        <input
+                          type="checkbox"
+                          checked={editRoleIds.includes(role.id)}
+                          onChange={() => toggleEditRole(role.id)}
+                          className="h-3.5 w-3.5 rounded border-input"
+                          data-testid={`checkbox-edit-role-${role.id}`}
+                        />
+                        <span>{role.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Button type="submit" className="w-full" disabled={updateMutation.isPending || editRolesLoading} data-testid="button-submit-edit-user">
+                {updateMutation.isPending ? "Updating..." : "Update User"}
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* User Detail Dialog */}
       <Dialog open={!!detailUser} onOpenChange={(o) => { if (!o) setDetailUser(null); }}>
         <DialogContent className="max-w-lg">
@@ -314,6 +446,9 @@ export default function PlatformUsersPage() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditDialog(user)} data-testid={`button-edit-user-${user.id}`}>
+                        <Pencil className="w-3.5 h-3.5 mr-2" /> Edit User
+                      </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => setDetailUser(user)}>
                         <Hash className="w-3.5 h-3.5 mr-2" /> View Details & Hashcodes
                       </DropdownMenuItem>
