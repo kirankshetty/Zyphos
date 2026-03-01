@@ -65,7 +65,7 @@ export default function AIAgentsPage() {
   const [formData, setFormData] = useState(DEFAULT_FORM);
   const [executeDialogOpen, setExecuteDialogOpen] = useState(false);
   const [executingAgent, setExecutingAgent] = useState<AiAgent | null>(null);
-  const [executeInput, setExecuteInput] = useState("{}");
+  const [executeInput, setExecuteInput] = useState("");
   const [executeResult, setExecuteResult] = useState<string | null>(null);
   const { toast } = useToast();
 
@@ -159,7 +159,7 @@ export default function AIAgentsPage() {
 
   function openExecuteDialog(agent: AiAgent) {
     setExecutingAgent(agent);
-    setExecuteInput("{}");
+    setExecuteInput("");
     setExecuteResult(null);
     setExecuteDialogOpen(true);
   }
@@ -194,12 +194,11 @@ export default function AIAgentsPage() {
 
   function handleExecute() {
     if (!executingAgent) return;
-    try {
-      const input = JSON.parse(executeInput);
-      executeMutation.mutate({ id: executingAgent.id, input });
-    } catch {
-      toast({ title: "Invalid JSON input", variant: "destructive" });
+    if (!executeInput.trim()) {
+      toast({ title: "Please enter a prompt", variant: "destructive" });
+      return;
     }
+    executeMutation.mutate({ id: executingAgent.id, input: { prompt: executeInput.trim() } });
   }
 
   const selectedModuleLabel = MODULES.find((m) => m.value === selectedModule)?.label || "";
@@ -496,19 +495,19 @@ export default function AIAgentsPage() {
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label htmlFor="execute-input">Input (JSON)</Label>
+              <Label htmlFor="execute-input">Prompt</Label>
               <Textarea
                 id="execute-input"
-                data-testid="input-execute-json"
+                data-testid="input-execute-prompt"
                 value={executeInput}
                 onChange={(e) => setExecuteInput(e.target.value)}
-                placeholder="{}"
-                rows={5}
+                placeholder="Type your request here..."
+                rows={4}
               />
             </div>
             <Button
               onClick={handleExecute}
-              disabled={executeMutation.isPending}
+              disabled={executeMutation.isPending || !executeInput.trim()}
               data-testid="button-run-execute"
             >
               <Play className="w-4 h-4 mr-1" />
@@ -516,13 +515,13 @@ export default function AIAgentsPage() {
             </Button>
             {executeResult && (
               <div>
-                <Label>Result</Label>
-                <pre
-                  className="text-xs bg-muted/50 p-3 rounded-md overflow-auto max-h-64 whitespace-pre-wrap"
+                <Label>Response</Label>
+                <div
+                  className="text-sm bg-muted/50 p-4 rounded-md overflow-auto max-h-64 whitespace-pre-wrap"
                   data-testid="text-execute-result"
                 >
                   {executeResult}
-                </pre>
+                </div>
               </div>
             )}
           </div>

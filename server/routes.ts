@@ -1308,6 +1308,7 @@ Ticket Details:
     if (!agent.isActive) return res.status(400).json({ message: "Agent is inactive" });
 
     const { action, input } = req.body;
+    const prompt = input?.prompt || (typeof input === "string" ? input : JSON.stringify(input || {}));
     const log = await storage.createAiExecutionLog({
       agentId: agent.id,
       agentName: agent.name,
@@ -1328,7 +1329,7 @@ Ticket Details:
         model: agent.model,
         messages: [
           ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
-          { role: "user", content: JSON.stringify({ action: action || "execute", ...input }) },
+          { role: "user", content: prompt },
         ],
         max_tokens: agent.maxTokens,
       });
