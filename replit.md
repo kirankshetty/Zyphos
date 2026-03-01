@@ -32,6 +32,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country)
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
+- AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats)
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
@@ -61,14 +62,15 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - `server/webhookHandlers.ts` - Stripe webhook processing
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
-- `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Notifications, Finance, Operations, and Compliance sections
-- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, roles, platform-users, announcements, observability, country-payroll, invoicing, payment-methods)
+- `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Support, Notifications, Finance, Operations, Configuration, and Compliance sections
+- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, roles, platform-users, announcements, observability, country-payroll, invoicing, payment-methods, helpdesk, email-service, ai-agents, orchestrator, execution-logs)
 
 ## Database Tables
 - users, employees, leave_requests, attendance, job_postings, payroll_records
 - companies, roles, platform_users, user_roles, user_hashcodes
 - announcements, country_payroll_configs, invoice_templates, invoices, payment_methods, platform_alerts
-- helpdesk_tickets, helpdesk_messages, conversations, messages
+- helpdesk_tickets, helpdesk_messages, conversations, messages, email_configs
+- ai_agents, ai_orchestrator_workflows, ai_execution_logs
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes

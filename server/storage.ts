@@ -5,6 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
+  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -25,6 +26,9 @@ import {
   type HelpdeskTicket, type InsertHelpdeskTicket,
   type HelpdeskMessage, type InsertHelpdeskMessage,
   type EmailConfig, type InsertEmailConfig,
+  type AiAgent, type InsertAiAgent,
+  type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
+  type AiExecutionLog, type InsertAiExecutionLog,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -134,6 +138,23 @@ export interface IStorage {
   createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
   updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
   deleteEmailConfig(id: string): Promise<void>;
+
+  getAiAgents(): Promise<AiAgent[]>;
+  getAiAgentsByModule(module: string): Promise<AiAgent[]>;
+  getAiAgent(id: string): Promise<AiAgent | undefined>;
+  createAiAgent(agent: InsertAiAgent): Promise<AiAgent>;
+  updateAiAgent(id: string, agent: Partial<InsertAiAgent>): Promise<AiAgent | undefined>;
+  deleteAiAgent(id: string): Promise<void>;
+
+  getAiWorkflows(): Promise<AiOrchestratorWorkflow[]>;
+  getAiWorkflow(id: string): Promise<AiOrchestratorWorkflow | undefined>;
+  createAiWorkflow(wf: InsertAiOrchestratorWorkflow): Promise<AiOrchestratorWorkflow>;
+  updateAiWorkflow(id: string, wf: Partial<InsertAiOrchestratorWorkflow>): Promise<AiOrchestratorWorkflow | undefined>;
+  deleteAiWorkflow(id: string): Promise<void>;
+
+  getAiExecutionLogs(): Promise<AiExecutionLog[]>;
+  createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog>;
+  updateAiExecutionLog(id: string, data: Partial<AiExecutionLog>): Promise<AiExecutionLog | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -556,6 +577,70 @@ export class DatabaseStorage implements IStorage {
 
   async deleteEmailConfig(id: string): Promise<void> {
     await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
+  }
+
+  async getAiAgents(): Promise<AiAgent[]> {
+    return db.select().from(aiAgents).orderBy(aiAgents.module, aiAgents.name);
+  }
+
+  async getAiAgentsByModule(module: string): Promise<AiAgent[]> {
+    return db.select().from(aiAgents).where(eq(aiAgents.module, module)).orderBy(aiAgents.name);
+  }
+
+  async getAiAgent(id: string): Promise<AiAgent | undefined> {
+    const [agent] = await db.select().from(aiAgents).where(eq(aiAgents.id, id));
+    return agent;
+  }
+
+  async createAiAgent(agent: InsertAiAgent): Promise<AiAgent> {
+    const [created] = await db.insert(aiAgents).values(agent).returning();
+    return created;
+  }
+
+  async updateAiAgent(id: string, agent: Partial<InsertAiAgent>): Promise<AiAgent | undefined> {
+    const [updated] = await db.update(aiAgents).set({ ...agent, updatedAt: new Date() }).where(eq(aiAgents.id, id)).returning();
+    return updated;
+  }
+
+  async deleteAiAgent(id: string): Promise<void> {
+    await db.delete(aiAgents).where(eq(aiAgents.id, id));
+  }
+
+  async getAiWorkflows(): Promise<AiOrchestratorWorkflow[]> {
+    return db.select().from(aiOrchestratorWorkflows).orderBy(desc(aiOrchestratorWorkflows.createdAt));
+  }
+
+  async getAiWorkflow(id: string): Promise<AiOrchestratorWorkflow | undefined> {
+    const [wf] = await db.select().from(aiOrchestratorWorkflows).where(eq(aiOrchestratorWorkflows.id, id));
+    return wf;
+  }
+
+  async createAiWorkflow(wf: InsertAiOrchestratorWorkflow): Promise<AiOrchestratorWorkflow> {
+    const [created] = await db.insert(aiOrchestratorWorkflows).values(wf).returning();
+    return created;
+  }
+
+  async updateAiWorkflow(id: string, wf: Partial<InsertAiOrchestratorWorkflow>): Promise<AiOrchestratorWorkflow | undefined> {
+    const [updated] = await db.update(aiOrchestratorWorkflows).set({ ...wf, updatedAt: new Date() }).where(eq(aiOrchestratorWorkflows.id, id)).returning();
+    return updated;
+  }
+
+  async deleteAiWorkflow(id: string): Promise<void> {
+    await db.delete(aiOrchestratorWorkflows).where(eq(aiOrchestratorWorkflows.id, id));
+  }
+
+  async getAiExecutionLogs(): Promise<AiExecutionLog[]> {
+    return db.select().from(aiExecutionLogs).orderBy(desc(aiExecutionLogs.startedAt));
+  }
+
+  async createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog> {
+    const [created] = await db.insert(aiExecutionLogs).values(log).returning();
+    return created;
+  }
+
+  async updateAiExecutionLog(id: string, data: Partial<AiExecutionLog>): Promise<AiExecutionLog | undefined> {
+    const [updated] = await db.update(aiExecutionLogs).set(data).where(eq(aiExecutionLogs.id, id)).returning();
+    return updated;
   }
 }
 

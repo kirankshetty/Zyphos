@@ -298,9 +298,55 @@ export const emailConfigs = pgTable("email_configs", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+export const aiAgents = pgTable("ai_agents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  module: text("module").notNull(),
+  description: text("description"),
+  model: text("model").notNull().default("gpt-4o-mini"),
+  systemPrompt: text("system_prompt"),
+  tools: jsonb("tools").notNull().default([]),
+  temperature: decimal("temperature", { precision: 3, scale: 2 }).notNull().default("0.7"),
+  maxTokens: integer("max_tokens").notNull().default(2048),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const aiOrchestratorWorkflows = pgTable("ai_orchestrator_workflows", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  triggerType: text("trigger_type").notNull().default("manual"),
+  steps: jsonb("steps").notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const aiExecutionLogs = pgTable("ai_execution_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agentId: varchar("agent_id"),
+  workflowId: varchar("workflow_id"),
+  agentName: text("agent_name").notNull(),
+  module: text("module").notNull(),
+  action: text("action").notNull(),
+  status: text("status").notNull().default("running"),
+  input: jsonb("input").notNull().default({}),
+  output: jsonb("output"),
+  errorMessage: text("error_message"),
+  durationMs: integer("duration_ms"),
+  triggeredBy: text("triggered_by").notNull().default("manual"),
+  startedAt: timestamp("started_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+});
+
 export const insertHelpdeskTicketSchema = createInsertSchema(helpdeskTickets).omit({ id: true, createdAt: true, updatedAt: true, resolvedAt: true, closedAt: true });
 export const insertHelpdeskMessageSchema = createInsertSchema(helpdeskMessages).omit({ id: true, createdAt: true });
 export const insertEmailConfigSchema = createInsertSchema(emailConfigs).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertAiAgentSchema = createInsertSchema(aiAgents).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertAiOrchestratorWorkflowSchema = createInsertSchema(aiOrchestratorWorkflows).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertAiExecutionLogSchema = createInsertSchema(aiExecutionLogs).omit({ id: true, startedAt: true, completedAt: true });
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -347,6 +393,12 @@ export type InsertHelpdeskMessage = z.infer<typeof insertHelpdeskMessageSchema>;
 export type HelpdeskMessage = typeof helpdeskMessages.$inferSelect;
 export type InsertEmailConfig = z.infer<typeof insertEmailConfigSchema>;
 export type EmailConfig = typeof emailConfigs.$inferSelect;
+export type InsertAiAgent = z.infer<typeof insertAiAgentSchema>;
+export type AiAgent = typeof aiAgents.$inferSelect;
+export type InsertAiOrchestratorWorkflow = z.infer<typeof insertAiOrchestratorWorkflowSchema>;
+export type AiOrchestratorWorkflow = typeof aiOrchestratorWorkflows.$inferSelect;
+export type InsertAiExecutionLog = z.infer<typeof insertAiExecutionLogSchema>;
+export type AiExecutionLog = typeof aiExecutionLogs.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

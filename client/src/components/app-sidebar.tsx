@@ -14,7 +14,8 @@ import {
 import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
-  Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail
+  Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
+  Bot, GitBranch, ScrollText
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,12 @@ const supportNav = [
 
 const operationsNav = [
   { title: "Observability", url: "/observability", icon: Activity },
+];
+
+const configurationNav = [
+  { title: "AI Agents", url: "/ai-agents", icon: Bot },
+  { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
+  { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
 ];
 
 const settingsNav = [
@@ -201,6 +208,30 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               {operationsNav.map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Configuration</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {configurationNav.map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>

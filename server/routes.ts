@@ -16,6 +16,7 @@ import {
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
+  insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -1262,6 +1263,198 @@ Ticket Details:
     } catch (error: any) {
       res.status(500).json({ message: "AI response failed" });
     }
+  });
+
+  // --- AI Agents ---
+  app.get("/api/ai-agents", requireAdmin, async (_req, res) => {
+    const agents = await storage.getAiAgents();
+    res.json(agents);
+  });
+
+  app.get("/api/ai-agents/module/:module", requireAdmin, async (req, res) => {
+    const agents = await storage.getAiAgentsByModule(req.params.module);
+    res.json(agents);
+  });
+
+  app.get("/api/ai-agents/:id", requireAdmin, async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    res.json(agent);
+  });
+
+  app.post("/api/ai-agents", requireAdmin, async (req, res) => {
+    const parsed = insertAiAgentSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+    const agent = await storage.createAiAgent(parsed.data);
+    res.json(agent);
+  });
+
+  app.patch("/api/ai-agents/:id", requireAdmin, async (req, res) => {
+    const parsed = insertAiAgentSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const agent = await storage.updateAiAgent(req.params.id, parsed.data);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    res.json(agent);
+  });
+
+  app.delete("/api/ai-agents/:id", requireAdmin, async (req, res) => {
+    await storage.deleteAiAgent(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.post("/api/ai-agents/:id/execute", requireAdmin, async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    if (!agent.isActive) return res.status(400).json({ message: "Agent is inactive" });
+
+    const { action, input } = req.body;
+    const log = await storage.createAiExecutionLog({
+      agentId: agent.id,
+      agentName: agent.name,
+      module: agent.module,
+      action: action || "execute",
+      status: "running",
+      input: input || {},
+      triggeredBy: "manual",
+    });
+
+    try {
+      const openai = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+      const startTime = Date.now();
+      const response = await openai.chat.completions.create({
+        model: agent.model,
+        messages: [
+          ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+          { role: "user", content: JSON.stringify({ action: action || "execute", ...input }) },
+        ],
+        max_tokens: agent.maxTokens,
+      });
+      const durationMs = Date.now() - startTime;
+      const content = response.choices[0]?.message?.content || "";
+      let output: any;
+      try {
+        output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
+      } catch {
+        output = { response: content };
+      }
+      await storage.updateAiExecutionLog(log.id, {
+        status: "completed",
+        output,
+        durationMs,
+        completedAt: new Date(),
+      });
+      res.json({ logId: log.id, status: "completed", output, durationMs });
+    } catch (error: any) {
+      await storage.updateAiExecutionLog(log.id, {
+        status: "failed",
+        errorMessage: error.message,
+        durationMs: 0,
+        completedAt: new Date(),
+      });
+      res.status(500).json({ logId: log.id, status: "failed", message: error.message });
+    }
+  });
+
+  // --- AI Orchestrator Workflows ---
+  app.get("/api/ai-workflows", requireAdmin, async (_req, res) => {
+    const workflows = await storage.getAiWorkflows();
+    res.json(workflows);
+  });
+
+  app.get("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
+    const wf = await storage.getAiWorkflow(req.params.id);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    res.json(wf);
+  });
+
+  app.post("/api/ai-workflows", requireAdmin, async (req, res) => {
+    const parsed = insertAiOrchestratorWorkflowSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+    const wf = await storage.createAiWorkflow(parsed.data);
+    res.json(wf);
+  });
+
+  app.patch("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
+    const parsed = insertAiOrchestratorWorkflowSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const wf = await storage.updateAiWorkflow(req.params.id, parsed.data);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    res.json(wf);
+  });
+
+  app.delete("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
+    await storage.deleteAiWorkflow(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.post("/api/ai-workflows/:id/execute", requireAdmin, async (req, res) => {
+    const wf = await storage.getAiWorkflow(req.params.id);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    if (!wf.isActive) return res.status(400).json({ message: "Workflow is inactive" });
+
+    const steps = (wf.steps as any[]) || [];
+    const results: any[] = [];
+
+    for (const step of steps) {
+      if (!step.agentId) continue;
+      const agent = await storage.getAiAgent(step.agentId);
+      if (!agent || !agent.isActive) {
+        results.push({ step: step.name, status: "skipped", reason: "Agent not found or inactive" });
+        continue;
+      }
+
+      const log = await storage.createAiExecutionLog({
+        agentId: agent.id,
+        workflowId: wf.id,
+        agentName: agent.name,
+        module: agent.module,
+        action: step.action || "execute",
+        status: "running",
+        input: step.input || {},
+        triggeredBy: "workflow",
+      });
+
+      try {
+        const openai = new OpenAI({
+          apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+          baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+        });
+        const startTime = Date.now();
+        const response = await openai.chat.completions.create({
+          model: agent.model,
+          messages: [
+            ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+            { role: "user", content: JSON.stringify({ action: step.action || "execute", ...(step.input || {}) }) },
+          ],
+          max_tokens: agent.maxTokens,
+        });
+        const durationMs = Date.now() - startTime;
+        const content = response.choices[0]?.message?.content || "";
+        let output: any;
+        try {
+          output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
+        } catch {
+          output = { response: content };
+        }
+        await storage.updateAiExecutionLog(log.id, { status: "completed", output, durationMs, completedAt: new Date() });
+        results.push({ step: step.name, status: "completed", output, durationMs });
+      } catch (error: any) {
+        await storage.updateAiExecutionLog(log.id, { status: "failed", errorMessage: error.message, durationMs: 0, completedAt: new Date() });
+        results.push({ step: step.name, status: "failed", error: error.message });
+        if (step.stopOnError) break;
+      }
+    }
+
+    res.json({ workflowId: wf.id, results });
+  });
+
+  // --- AI Execution Logs ---
+  app.get("/api/ai-execution-logs", requireAdmin, async (_req, res) => {
+    const logs = await storage.getAiExecutionLogs();
+    res.json(logs);
   });
 
   // --- Email Service Configuration ---
