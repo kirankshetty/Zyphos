@@ -27,6 +27,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Country payroll configuration (per-country tax/salary/deduction setup)
 - Invoice management with templates (line items, auto-calc totals)
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
+- Stripe payment processing integration (products, prices, customers, subscriptions, payment intents, balance)
+- Helpdesk with AI-powered ticket management
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
@@ -47,11 +49,13 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 
 ## File Structure
 - `shared/schema.ts` - All database schemas and types
-- `server/index.ts` - Express app with redacted logging middleware
-- `server/routes.ts` - API endpoints with session auth + data handling statement
+- `server/index.ts` - Express app with Stripe init, webhook route (before JSON middleware), redacted logging
+- `server/routes.ts` - API endpoints with session auth + Stripe payment routes + data handling statement
 - `server/storage.ts` - Database storage layer (DatabaseStorage)
 - `server/db.ts` - PostgreSQL connection
 - `server/seed.ts` - Seed data for demo
+- `server/stripeClient.ts` - Stripe client (via Replit connectors), StripeSync singleton
+- `server/webhookHandlers.ts` - Stripe webhook processing
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
 - `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Notifications, Finance, Operations, and Compliance sections
@@ -61,6 +65,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - users, employees, leave_requests, attendance, job_postings, payroll_records
 - companies, roles, platform_users, user_roles, user_hashcodes
 - announcements, country_payroll_configs, invoice_templates, invoices, payment_methods, platform_alerts
+- helpdesk_tickets, helpdesk_messages, conversations, messages
+- stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes
 - Use direct SQL (executeSql) for schema changes — drizzle db:push prompts interactively and fails in non-TTY
@@ -68,3 +74,6 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Platform user passwords hashed with bcryptjs (10 rounds); never returned in API responses
 - apiRequest(method, url, data) — 3 params, not fetch-style
 - Sensitive API paths are redacted in logs
+- Stripe webhook route MUST be registered BEFORE express.json() middleware (in index.ts)
+- Stripe data lives in `stripe.*` schema — never INSERT/UPDATE/DELETE directly, use Stripe API
+- Companies table has stripe_customer_id and stripe_subscription_id columns for linking to Stripe
