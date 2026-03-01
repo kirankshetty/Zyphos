@@ -1398,14 +1398,40 @@ Ticket Details:
 
     const steps = (wf.steps as any[]) || [];
     const results: any[] = [];
+    const stepOutputs: Record<string, any> = {};
 
-    for (const step of steps) {
+    const allEmployees = await storage.getEmployees();
+    const allAttendance = await storage.getAttendanceRecords();
+    const employeeData = allEmployees.map(e => ({
+      id: e.id, firstName: e.firstName, lastName: e.lastName,
+      department: e.department, salary: e.salary,
+      employmentType: e.employmentType, status: e.status,
+    }));
+    const attendanceData = allAttendance.map(a => ({
+      employeeId: a.employeeId, date: a.date, checkIn: a.checkIn,
+      checkOut: a.checkOut, status: a.status,
+    }));
+    const platformData = `\n\n--- PLATFORM DATA ---\nEmployees:\n${JSON.stringify(employeeData, null, 2)}\n\nAttendance Records:\n${JSON.stringify(attendanceData, null, 2)}`;
+
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
       if (!step.agentId) continue;
       const agent = await storage.getAiAgent(step.agentId);
       if (!agent || !agent.isActive) {
         results.push({ step: step.name, status: "skipped", reason: "Agent not found or inactive" });
         continue;
       }
+
+      const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
+      let contextFromPrevious = "";
+      if (Object.keys(stepOutputs).length > 0) {
+        contextFromPrevious = "\n\n--- OUTPUT FROM PREVIOUS STEPS ---\n" +
+          Object.entries(stepOutputs).map(([name, out]) =>
+            `Step "${name}":\n${typeof out === "string" ? out : JSON.stringify(out, null, 2)}`
+          ).join("\n\n");
+      }
+
+      const fullPrompt = stepPrompt + platformData + contextFromPrevious;
 
       const log = await storage.createAiExecutionLog({
         agentId: agent.id,
@@ -1414,7 +1440,7 @@ Ticket Details:
         module: agent.module,
         action: step.action || "execute",
         status: "running",
-        input: step.input || {},
+        input: { prompt: stepPrompt },
         triggeredBy: "workflow",
       });
 
@@ -1428,7 +1454,7 @@ Ticket Details:
           model: agent.model,
           messages: [
             ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
-            { role: "user", content: step.input?.prompt || (typeof step.input === "string" ? step.input : JSON.stringify(step.input || {})) },
+            { role: "user", content: fullPrompt },
           ],
           max_tokens: agent.maxTokens,
         });
@@ -1440,6 +1466,7 @@ Ticket Details:
         } catch {
           output = { response: content };
         }
+        stepOutputs[step.name] = output;
         await storage.updateAiExecutionLog(log.id, { status: "completed", output, durationMs, completedAt: new Date() });
         results.push({ step: step.name, status: "completed", output, durationMs });
       } catch (error: any) {

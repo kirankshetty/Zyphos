@@ -606,18 +606,54 @@ export default function OrchestratorPage() {
       </Dialog>
 
       <Dialog open={resultsDialogOpen} onOpenChange={setResultsDialogOpen}>
-        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle data-testid="text-results-dialog-title">
               Execution Results
             </DialogTitle>
           </DialogHeader>
-          <pre
-            className="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-96"
-            data-testid="text-execution-result"
-          >
-            {executeResult}
-          </pre>
+          <div className="space-y-4" data-testid="text-execution-result">
+            {(() => {
+              try {
+                const parsed = JSON.parse(executeResult || "{}");
+                const stepResults = parsed.results || [];
+                return stepResults.map((r: any, idx: number) => (
+                  <div key={idx} className="border rounded-lg p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-medium text-sm">{r.step}</h4>
+                      <Badge variant={r.status === "completed" ? "default" : r.status === "failed" ? "destructive" : "secondary"}>
+                        {r.status}
+                      </Badge>
+                    </div>
+                    {r.durationMs && (
+                      <p className="text-xs text-muted-foreground">{(r.durationMs / 1000).toFixed(1)}s</p>
+                    )}
+                    {r.output && (
+                      <div className="bg-muted/50 p-3 rounded-md overflow-auto max-h-60">
+                        <pre className="text-xs whitespace-pre-wrap">
+                          {typeof r.output === "object" && r.output.response
+                            ? r.output.response
+                            : JSON.stringify(r.output, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                    {r.error && (
+                      <p className="text-xs text-destructive">{r.error}</p>
+                    )}
+                    {r.reason && (
+                      <p className="text-xs text-muted-foreground">{r.reason}</p>
+                    )}
+                  </div>
+                ));
+              } catch {
+                return (
+                  <pre className="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-96">
+                    {executeResult}
+                  </pre>
+                );
+              }
+            })()}
+          </div>
         </DialogContent>
       </Dialog>
     </div>
