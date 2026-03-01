@@ -167,7 +167,7 @@ export default function OrchestratorPage() {
         name: s.name || "",
         agentId: s.agentId || "",
         action: s.action || "",
-        input: typeof s.input === "string" ? s.input : JSON.stringify(s.input || {}, null, 2),
+        input: typeof s.input === "object" && s.input?.prompt ? s.input.prompt : (typeof s.input === "string" ? s.input : ""),
         stopOnError: s.stopOnError || false,
       })),
     );
@@ -175,23 +175,13 @@ export default function OrchestratorPage() {
   }
 
   function handleSubmit() {
-    const parsedSteps: any[] = [];
-    for (const step of formSteps) {
-      let parsedInput = {};
-      try {
-        parsedInput = JSON.parse(step.input || "{}");
-      } catch {
-        toast({ title: `Invalid JSON in step "${step.name || "unnamed"}" input`, variant: "destructive" });
-        return;
-      }
-      parsedSteps.push({
-        name: step.name,
-        agentId: step.agentId,
-        action: step.action,
-        input: parsedInput,
-        stopOnError: step.stopOnError,
-      });
-    }
+    const parsedSteps = formSteps.map((step) => ({
+      name: step.name,
+      agentId: step.agentId,
+      action: step.action,
+      input: step.input.trim() ? { prompt: step.input.trim() } : {},
+      stopOnError: step.stopOnError,
+    }));
 
     const payload = {
       name: formName,
@@ -536,15 +526,15 @@ export default function OrchestratorPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label>Input (JSON)</Label>
+                      <Label>Prompt</Label>
                       <Textarea
                         value={step.input}
                         onChange={(e) =>
                           updateStep(idx, "input", e.target.value)
                         }
-                        placeholder="{}"
-                        className="font-mono text-xs"
-                        data-testid={`input-step-input-${idx}`}
+                        placeholder="Describe what this step should do..."
+                        className="text-sm"
+                        data-testid={`input-step-prompt-${idx}`}
                       />
                     </div>
                     <div className="flex items-center gap-2">

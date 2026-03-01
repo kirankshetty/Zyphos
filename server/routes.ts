@@ -1428,7 +1428,7 @@ Ticket Details:
           model: agent.model,
           messages: [
             ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
-            { role: "user", content: JSON.stringify({ action: step.action || "execute", ...(step.input || {}) }) },
+            { role: "user", content: step.input?.prompt || (typeof step.input === "string" ? step.input : JSON.stringify(step.input || {})) },
           ],
           max_tokens: agent.maxTokens,
         });
