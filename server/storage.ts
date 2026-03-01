@@ -4,7 +4,7 @@ import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
-  paymentMethods, platformAlerts,
+  paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -22,6 +22,8 @@ import {
   type Invoice, type InsertInvoice,
   type PaymentMethod, type InsertPaymentMethod,
   type PlatformAlert, type InsertPlatformAlert,
+  type HelpdeskTicket, type InsertHelpdeskTicket,
+  type HelpdeskMessage, type InsertHelpdeskMessage,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -116,6 +118,15 @@ export interface IStorage {
   getPlatformAlerts(): Promise<PlatformAlert[]>;
   createPlatformAlert(alert: InsertPlatformAlert): Promise<PlatformAlert>;
   resolveAlert(id: string): Promise<PlatformAlert | undefined>;
+
+  getHelpdeskTickets(): Promise<HelpdeskTicket[]>;
+  getHelpdeskTicket(id: string): Promise<HelpdeskTicket | undefined>;
+  createHelpdeskTicket(ticket: InsertHelpdeskTicket): Promise<HelpdeskTicket>;
+  updateHelpdeskTicket(id: string, ticket: Partial<InsertHelpdeskTicket>): Promise<HelpdeskTicket | undefined>;
+  updateTicketStatus(id: string, status: string): Promise<HelpdeskTicket | undefined>;
+  deleteHelpdeskTicket(id: string): Promise<void>;
+  getTicketMessages(ticketId: string): Promise<HelpdeskMessage[]>;
+  createTicketMessage(msg: InsertHelpdeskMessage): Promise<HelpdeskMessage>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -467,6 +478,48 @@ export class DatabaseStorage implements IStorage {
       .set({ isResolved: true, resolvedAt: new Date() })
       .where(eq(platformAlerts.id, id)).returning();
     return updated;
+  }
+
+  async getHelpdeskTickets(): Promise<HelpdeskTicket[]> {
+    return db.select().from(helpdeskTickets).orderBy(desc(helpdeskTickets.createdAt));
+  }
+
+  async getHelpdeskTicket(id: string): Promise<HelpdeskTicket | undefined> {
+    const [t] = await db.select().from(helpdeskTickets).where(eq(helpdeskTickets.id, id));
+    return t;
+  }
+
+  async createHelpdeskTicket(ticket: InsertHelpdeskTicket): Promise<HelpdeskTicket> {
+    const [created] = await db.insert(helpdeskTickets).values(ticket).returning();
+    return created;
+  }
+
+  async updateHelpdeskTicket(id: string, ticket: Partial<InsertHelpdeskTicket>): Promise<HelpdeskTicket | undefined> {
+    const [updated] = await db.update(helpdeskTickets).set({ ...ticket, updatedAt: new Date() }).where(eq(helpdeskTickets.id, id)).returning();
+    return updated;
+  }
+
+  async updateTicketStatus(id: string, status: string): Promise<HelpdeskTicket | undefined> {
+    const now = new Date();
+    const extra: Record<string, any> = { status, updatedAt: now };
+    if (status === "resolved") extra.resolvedAt = now;
+    if (status === "closed") extra.closedAt = now;
+    const [updated] = await db.update(helpdeskTickets).set(extra).where(eq(helpdeskTickets.id, id)).returning();
+    return updated;
+  }
+
+  async deleteHelpdeskTicket(id: string): Promise<void> {
+    await db.delete(helpdeskMessages).where(eq(helpdeskMessages.ticketId, id));
+    await db.delete(helpdeskTickets).where(eq(helpdeskTickets.id, id));
+  }
+
+  async getTicketMessages(ticketId: string): Promise<HelpdeskMessage[]> {
+    return db.select().from(helpdeskMessages).where(eq(helpdeskMessages.ticketId, ticketId)).orderBy(helpdeskMessages.createdAt);
+  }
+
+  async createTicketMessage(msg: InsertHelpdeskMessage): Promise<HelpdeskMessage> {
+    const [created] = await db.insert(helpdeskMessages).values(msg).returning();
+    return created;
   }
 }
 

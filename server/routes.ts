@@ -14,9 +14,10 @@ import {
   insertCompanySchema, insertRoleSchema, insertPlatformUserSchema,
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
-  insertPlatformAlertSchema,
+  insertPlatformAlertSchema, insertHelpdeskTicketSchema,
 } from "@shared/schema";
 import { pool } from "./db";
+import OpenAI from "openai";
 
 declare module "express-session" {
   interface SessionData {
@@ -710,6 +711,187 @@ export async function registerRoutes(
     const alert = await storage.resolveAlert(req.params.id);
     if (!alert) return res.status(404).json({ message: "Alert not found" });
     res.json(alert);
+  });
+
+  // --- Helpdesk ---
+  const openai = new OpenAI({
+    apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+  });
+
+  app.get("/api/helpdesk/tickets", requireAdmin, async (_req, res) => {
+    const tickets = await storage.getHelpdeskTickets();
+    res.json(tickets);
+  });
+
+  app.get("/api/helpdesk/stats", requireAdmin, async (_req, res) => {
+    const tickets = await storage.getHelpdeskTickets();
+    const now = new Date();
+    const total = tickets.length;
+    const open = tickets.filter(t => t.status === "open").length;
+    const inProgress = tickets.filter(t => t.status === "in_progress").length;
+    const resolved = tickets.filter(t => t.status === "resolved").length;
+    const closed = tickets.filter(t => t.status === "closed").length;
+    const escalated = tickets.filter(t => t.status === "escalated").length;
+    const aiHandled = tickets.filter(t => t.isAiHandled).length;
+    const needingAttention = tickets.filter(t => {
+      if (t.status === "escalated") return true;
+      if (t.priority === "critical" && t.status === "open") return true;
+      if (t.priority === "high" && t.status === "open") {
+        const created = new Date(t.createdAt!);
+        const hoursSinceCreation = (now.getTime() - created.getTime()) / (1000 * 60 * 60);
+        return hoursSinceCreation > 4;
+      }
+      return false;
+    }).length;
+    const avgResolutionTime = tickets.filter(t => t.resolvedAt && t.createdAt).reduce((sum, t) => {
+      const created = new Date(t.createdAt!).getTime();
+      const resolved = new Date(t.resolvedAt!).getTime();
+      return sum + (resolved - created);
+    }, 0) / (resolved || 1);
+    const avgResolutionHours = Math.round(avgResolutionTime / (1000 * 60 * 60) * 10) / 10;
+
+    const categoryBreakdown: Record<string, number> = {};
+    tickets.forEach(t => { categoryBreakdown[t.category] = (categoryBreakdown[t.category] || 0) + 1; });
+
+    const priorityBreakdown: Record<string, number> = {};
+    tickets.forEach(t => { priorityBreakdown[t.priority] = (priorityBreakdown[t.priority] || 0) + 1; });
+
+    const ratedTickets = tickets.filter(t => t.satisfactionRating !== null);
+    const avgSatisfaction = ratedTickets.length > 0
+      ? Math.round(ratedTickets.reduce((sum, t) => sum + (t.satisfactionRating || 0), 0) / ratedTickets.length * 10) / 10
+      : null;
+
+    res.json({
+      total, open, inProgress, resolved, closed, escalated,
+      aiHandled, needingAttention, avgResolutionHours,
+      categoryBreakdown, priorityBreakdown, avgSatisfaction,
+      aiHandledPercentage: total > 0 ? Math.round((aiHandled / total) * 100) : 0,
+    });
+  });
+
+  app.get("/api/helpdesk/tickets/:id", requireAdmin, async (req, res) => {
+    const ticket = await storage.getHelpdeskTicket(req.params.id);
+    if (!ticket) return res.status(404).json({ message: "Ticket not found" });
+    const messages = await storage.getTicketMessages(req.params.id);
+    res.json({ ...ticket, messages });
+  });
+
+  app.post("/api/helpdesk/tickets", requireAdmin, async (req, res) => {
+    const ticketNumber = `HD-${Date.now().toString(36).toUpperCase()}`;
+    const parsed = insertHelpdeskTicketSchema.safeParse({ ...req.body, ticketNumber });
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const ticket = await storage.createHelpdeskTicket(parsed.data);
+    await storage.createTicketMessage({
+      ticketId: ticket.id,
+      senderType: "user",
+      senderName: parsed.data.raisedBy,
+      message: parsed.data.description,
+      isAiResponse: false,
+    });
+    res.status(201).json(ticket);
+  });
+
+  app.patch("/api/helpdesk/tickets/:id", requireAdmin, async (req, res) => {
+    const ticket = await storage.updateHelpdeskTicket(req.params.id, req.body);
+    if (!ticket) return res.status(404).json({ message: "Ticket not found" });
+    res.json(ticket);
+  });
+
+  app.post("/api/helpdesk/tickets/:id/status", requireAdmin, async (req, res) => {
+    const { status } = req.body;
+    if (!["open", "in_progress", "resolved", "closed", "escalated"].includes(status)) {
+      return res.status(400).json({ message: "Invalid status" });
+    }
+    const ticket = await storage.updateTicketStatus(req.params.id, status);
+    if (!ticket) return res.status(404).json({ message: "Ticket not found" });
+    res.json(ticket);
+  });
+
+  app.delete("/api/helpdesk/tickets/:id", requireAdmin, async (req, res) => {
+    await storage.deleteHelpdeskTicket(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.get("/api/helpdesk/tickets/:id/messages", requireAdmin, async (req, res) => {
+    const messages = await storage.getTicketMessages(req.params.id);
+    res.json(messages);
+  });
+
+  app.post("/api/helpdesk/tickets/:id/messages", requireAdmin, async (req, res) => {
+    const { message, senderType, senderName } = req.body;
+    if (!message) return res.status(400).json({ message: "Message required" });
+    const msg = await storage.createTicketMessage({
+      ticketId: req.params.id,
+      senderType: senderType || "admin",
+      senderName: senderName || "Admin",
+      message,
+      isAiResponse: false,
+    });
+    res.status(201).json(msg);
+  });
+
+  app.post("/api/helpdesk/tickets/:id/ai-respond", requireAdmin, async (req, res) => {
+    const ticket = await storage.getHelpdeskTicket(req.params.id);
+    if (!ticket) return res.status(404).json({ message: "Ticket not found" });
+
+    const messages = await storage.getTicketMessages(req.params.id);
+    const conversationHistory = messages.map(m => ({
+      role: (m.senderType === "user" ? "user" : "assistant") as "user" | "assistant",
+      content: m.message,
+    }));
+
+    try {
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        max_completion_tokens: 8192,
+        messages: [
+          {
+            role: "system",
+            content: `You are an AI helpdesk agent for AgentHR, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
+
+Guidelines:
+- Be professional, helpful, and concise
+- Provide actionable solutions when possible
+- If the issue requires human intervention (e.g., billing disputes, account access issues, data corrections), clearly state that and recommend escalating to a human agent
+- Reference relevant platform features and settings when applicable
+- Categories include: general, technical, billing, account, payroll, leave, attendance, recruitment, onboarding, compliance
+- Never share sensitive information or make promises about refunds/credits
+- If you can fully resolve the query, end with "This ticket can be marked as resolved."
+- If you cannot resolve it, suggest escalation
+
+Ticket Details:
+- Subject: ${ticket.subject}
+- Category: ${ticket.category}
+- Priority: ${ticket.priority}
+- Raised by: ${ticket.raisedBy}`,
+          },
+          ...conversationHistory,
+        ],
+      });
+
+      const aiResponse = completion.choices[0]?.message?.content || "I apologize, but I was unable to generate a response. Please escalate this ticket to a human agent.";
+
+      const aiMsg = await storage.createTicketMessage({
+        ticketId: req.params.id,
+        senderType: "ai_agent",
+        senderName: "AI Assistant",
+        message: aiResponse,
+        isAiResponse: true,
+      });
+
+      await storage.updateHelpdeskTicket(req.params.id, { isAiHandled: true });
+
+      if (aiResponse.includes("This ticket can be marked as resolved.")) {
+        await storage.updateTicketStatus(req.params.id, "resolved");
+      } else if (ticket.status === "open") {
+        await storage.updateTicketStatus(req.params.id, "in_progress");
+      }
+
+      res.json(aiMsg);
+    } catch (error: any) {
+      res.status(500).json({ message: "AI response failed" });
+    }
   });
 
   // --- Data Handling Statement ---

@@ -247,6 +247,40 @@ export const insertInvoiceSchema = createInsertSchema(invoices).omit({ id: true,
 export const insertPaymentMethodSchema = createInsertSchema(paymentMethods).omit({ id: true, createdAt: true });
 export const insertPlatformAlertSchema = createInsertSchema(platformAlerts).omit({ id: true, createdAt: true, resolvedAt: true });
 
+export const helpdeskTickets = pgTable("helpdesk_tickets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ticketNumber: varchar("ticket_number").notNull().unique(),
+  subject: text("subject").notNull(),
+  description: text("description").notNull(),
+  category: text("category").notNull().default("general"),
+  priority: text("priority").notNull().default("medium"),
+  status: text("status").notNull().default("open"),
+  raisedBy: text("raised_by").notNull(),
+  raisedByEmail: text("raised_by_email"),
+  companyId: varchar("company_id"),
+  assignedTo: text("assigned_to"),
+  tags: text("tags").array(),
+  isAiHandled: boolean("is_ai_handled").notNull().default(false),
+  satisfactionRating: integer("satisfaction_rating"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+  closedAt: timestamp("closed_at"),
+});
+
+export const helpdeskMessages = pgTable("helpdesk_messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  ticketId: varchar("ticket_id").notNull(),
+  senderType: text("sender_type").notNull().default("user"),
+  senderName: text("sender_name").notNull(),
+  message: text("message").notNull(),
+  isAiResponse: boolean("is_ai_response").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertHelpdeskTicketSchema = createInsertSchema(helpdeskTickets).omit({ id: true, createdAt: true, updatedAt: true, resolvedAt: true, closedAt: true });
+export const insertHelpdeskMessageSchema = createInsertSchema(helpdeskMessages).omit({ id: true, createdAt: true });
+
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
@@ -286,4 +320,10 @@ export type InsertPaymentMethod = z.infer<typeof insertPaymentMethodSchema>;
 export type PaymentMethod = typeof paymentMethods.$inferSelect;
 export type InsertPlatformAlert = z.infer<typeof insertPlatformAlertSchema>;
 export type PlatformAlert = typeof platformAlerts.$inferSelect;
+export type InsertHelpdeskTicket = z.infer<typeof insertHelpdeskTicketSchema>;
+export type HelpdeskTicket = typeof helpdeskTickets.$inferSelect;
+export type InsertHelpdeskMessage = z.infer<typeof insertHelpdeskMessageSchema>;
+export type HelpdeskMessage = typeof helpdeskMessages.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
+
+export { conversations, messages } from "./models/chat";
