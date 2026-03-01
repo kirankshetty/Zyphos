@@ -29,6 +29,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
 - Stripe payment processing integration (products, prices, customers, subscriptions, payment intents, balance)
 - Helpdesk with AI-powered ticket management
+- AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country)
+- Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)

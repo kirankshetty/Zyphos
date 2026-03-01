@@ -3,12 +3,13 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { CountryPayrollConfig } from "@shared/schema";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +33,15 @@ import {
   Banknote,
   CalendarDays,
   Clock,
+  Sparkles,
+  Calculator,
+  Loader2,
+  ArrowRight,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Building2,
+  FileText,
 } from "lucide-react";
 
 const MONTHS = [
@@ -58,12 +68,347 @@ const defaultFormData = {
   status: "active",
 };
 
+function formatAmount(amount: number, currency: string) {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}
+
+function SalaryCalculatorDialog({
+  open,
+  onOpenChange,
+  configs,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  configs: CountryPayrollConfig[];
+}) {
+  const { toast } = useToast();
+  const [selectedCountryId, setSelectedCountryId] = useState("");
+  const [grossSalary, setGrossSalary] = useState("");
+  const [payFrequency, setPayFrequency] = useState("monthly");
+  const [result, setResult] = useState<any>(null);
+
+  const selectedConfig = configs.find((c) => c.id === selectedCountryId);
+
+  const calculateMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/country-payroll/calculate-salary", {
+        countryId: selectedCountryId,
+        grossSalary: parseFloat(grossSalary),
+        payFrequency,
+      });
+      return await res.json();
+    },
+    onSuccess: (data: any) => {
+      setResult(data);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Calculation failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  function handleReset() {
+    setResult(null);
+    setSelectedCountryId("");
+    setGrossSalary("");
+    setPayFrequency("monthly");
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) { handleReset(); } onOpenChange(o); }}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2" data-testid="text-calculator-title">
+            <Calculator className="h-5 w-5" />
+            Salary Calculator
+          </DialogTitle>
+        </DialogHeader>
+
+        {!result ? (
+          <div className="space-y-5">
+            <p className="text-sm text-muted-foreground">
+              Select a country and enter a gross salary to compute the full salary breakdown including taxes, deductions, and net pay using AI-powered calculations.
+            </p>
+
+            <div className="space-y-2">
+              <Label>Country</Label>
+              <Select value={selectedCountryId} onValueChange={(v) => { setSelectedCountryId(v); const c = configs.find(cfg => cfg.id === v); if (c) setPayFrequency(c.payFrequency); }}>
+                <SelectTrigger data-testid="select-calc-country">
+                  <SelectValue placeholder="Select a country..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {configs.filter((c) => c.status === "active").map((c) => (
+                    <SelectItem key={c.id} value={c.id} data-testid={`option-calc-country-${c.id}`}>
+                      {c.countryName} ({c.countryCode}) — {c.currency}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Gross Salary {selectedConfig ? `(${selectedConfig.currency})` : ""}</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="100"
+                  value={grossSalary}
+                  onChange={(e) => setGrossSalary(e.target.value)}
+                  placeholder="e.g. 50000"
+                  data-testid="input-calc-gross-salary"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Pay Frequency</Label>
+                <Select value={payFrequency} onValueChange={setPayFrequency}>
+                  <SelectTrigger data-testid="select-calc-frequency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAY_FREQUENCIES.map((f) => (
+                      <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <Button
+              className="w-full"
+              onClick={() => calculateMutation.mutate()}
+              disabled={!selectedCountryId || !grossSalary || calculateMutation.isPending}
+              data-testid="button-calculate-salary"
+            >
+              {calculateMutation.isPending ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Calculating with AI...</>
+              ) : (
+                <><Calculator className="h-4 w-4 mr-2" />Calculate Salary</>
+              )}
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">
+                  {selectedConfig?.countryName} ({selectedConfig?.countryCode}) • {payFrequency} pay
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={handleReset} data-testid="button-new-calculation">
+                New Calculation
+              </Button>
+            </div>
+
+            {result.summary && (
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                <Card>
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Gross Salary</p>
+                    <p className="text-lg font-bold" data-testid="text-result-gross">
+                      {formatAmount(result.summary.grossSalary, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Total Deductions</p>
+                    <p className="text-lg font-bold text-red-600" data-testid="text-result-deductions">
+                      {formatAmount(result.summary.totalDeductions, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card className="border-primary">
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Net Salary</p>
+                    <p className="text-lg font-bold text-primary" data-testid="text-result-net">
+                      {formatAmount(result.summary.netSalary, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Total Tax</p>
+                    <p className="text-lg font-bold" data-testid="text-result-tax">
+                      {formatAmount(result.summary.totalTax, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Employer Cost</p>
+                    <p className="text-lg font-bold" data-testid="text-result-employer-cost">
+                      {formatAmount(result.summary.employerCost, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="py-3 px-4">
+                    <p className="text-xs text-muted-foreground">Total Earnings</p>
+                    <p className="text-lg font-bold" data-testid="text-result-earnings">
+                      {formatAmount(result.summary.totalEarnings, result.summary.currency)}
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+
+            {result.earnings && result.earnings.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-green-600" />Earnings Breakdown
+                </h4>
+                <div className="border rounded-lg overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Component</th>
+                        <th className="px-3 py-2 text-left font-medium">Type</th>
+                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                        <th className="px-3 py-2 text-center font-medium">Taxable</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.earnings.map((e: any, i: number) => (
+                        <tr key={i} className="border-t" data-testid={`row-earning-${i}`}>
+                          <td className="px-3 py-2">{e.name}</td>
+                          <td className="px-3 py-2"><Badge variant="outline" className="text-xs">{e.type}</Badge></td>
+                          <td className="px-3 py-2 text-right font-mono">{formatAmount(e.amount, result.summary.currency)}</td>
+                          <td className="px-3 py-2 text-center">{e.taxable ? "Yes" : "No"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {result.employeeDeductions && result.employeeDeductions.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                  <TrendingDown className="h-4 w-4 text-red-600" />Employee Deductions
+                </h4>
+                <div className="border rounded-lg overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Deduction</th>
+                        <th className="px-3 py-2 text-left font-medium">Type</th>
+                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.employeeDeductions.map((d: any, i: number) => (
+                        <tr key={i} className="border-t" data-testid={`row-deduction-${i}`}>
+                          <td className="px-3 py-2">{d.name}</td>
+                          <td className="px-3 py-2"><Badge variant={d.type === "statutory" ? "default" : "secondary"} className="text-xs">{d.type}</Badge></td>
+                          <td className="px-3 py-2 text-right font-mono text-red-600">{formatAmount(d.amount, result.summary.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {result.taxBreakdown && result.taxBreakdown.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                  <FileText className="h-4 w-4" />Tax Breakdown
+                </h4>
+                <div className="border rounded-lg overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Description</th>
+                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.taxBreakdown.map((t: any, i: number) => (
+                        <tr key={i} className="border-t" data-testid={`row-tax-${i}`}>
+                          <td className="px-3 py-2">{t.description}</td>
+                          <td className="px-3 py-2 text-right font-mono">{formatAmount(t.amount, result.summary.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {result.employerContributions && result.employerContributions.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                  <Building2 className="h-4 w-4" />Employer Contributions
+                </h4>
+                <div className="border rounded-lg overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Contribution</th>
+                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {result.employerContributions.map((c: any, i: number) => (
+                        <tr key={i} className="border-t" data-testid={`row-employer-${i}`}>
+                          <td className="px-3 py-2">{c.name}</td>
+                          <td className="px-3 py-2 text-right font-mono">{formatAmount(c.amount, result.summary.currency)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {result.annualProjection && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2">Annual Projection</h4>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-lg border bg-muted/30">
+                    <p className="text-xs text-muted-foreground">Gross Annual</p>
+                    <p className="font-semibold" data-testid="text-annual-gross">{formatAmount(result.annualProjection.grossAnnual, result.summary.currency)}</p>
+                  </div>
+                  <div className="p-3 rounded-lg border bg-muted/30">
+                    <p className="text-xs text-muted-foreground">Net Annual</p>
+                    <p className="font-semibold text-primary" data-testid="text-annual-net">{formatAmount(result.annualProjection.netAnnual, result.summary.currency)}</p>
+                  </div>
+                  <div className="p-3 rounded-lg border bg-muted/30">
+                    <p className="text-xs text-muted-foreground">Tax Annual</p>
+                    <p className="font-semibold" data-testid="text-annual-tax">{formatAmount(result.annualProjection.totalTaxAnnual, result.summary.currency)}</p>
+                  </div>
+                  <div className="p-3 rounded-lg border bg-muted/30">
+                    <p className="text-xs text-muted-foreground">Deductions Annual</p>
+                    <p className="font-semibold" data-testid="text-annual-deductions">{formatAmount(result.annualProjection.totalDeductionsAnnual, result.summary.currency)}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function CountryPayrollPage() {
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState(defaultFormData);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [generatingFor, setGeneratingFor] = useState<string | null>(null);
 
   const { data: configs, isLoading } = useQuery<CountryPayrollConfig[]>({
     queryKey: ["/api/country-payroll"],
@@ -108,6 +453,60 @@ export default function CountryPayrollPage() {
     },
     onError: (err: Error) => {
       toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const generateEngineMutation = useMutation({
+    mutationFn: async (config: CountryPayrollConfig) => {
+      setGeneratingFor(config.id);
+      const res = await apiRequest("POST", "/api/country-payroll/generate-engine", {
+        countryCode: config.countryCode,
+        countryName: config.countryName,
+        currency: config.currency,
+        payFrequency: config.payFrequency,
+      });
+      const engine = await res.json();
+      await apiRequest("PATCH", `/api/country-payroll/${config.id}`, {
+        taxStructure: engine.taxStructure,
+        salaryComponents: engine.salaryComponents,
+        deductions: engine.deductions,
+        statutoryRequirements: engine.statutoryRequirements,
+      });
+      return config.id;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/country-payroll"] });
+      toast({ title: "Pay calculation engine generated", description: "Tax structure, salary components, deductions, and statutory requirements have been updated with AI-generated data." });
+      setGeneratingFor(null);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Generation failed", description: err.message, variant: "destructive" });
+      setGeneratingFor(null);
+    },
+  });
+
+  const generateForFormMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/country-payroll/generate-engine", {
+        countryCode: formData.countryCode,
+        countryName: formData.countryName,
+        currency: formData.currency,
+        payFrequency: formData.payFrequency,
+      });
+      return await res.json();
+    },
+    onSuccess: (engine: any) => {
+      setFormData({
+        ...formData,
+        taxStructure: JSON.stringify(engine.taxStructure, null, 2),
+        salaryComponents: JSON.stringify(engine.salaryComponents, null, 2),
+        deductions: JSON.stringify(engine.deductions, null, 2),
+        statutoryRequirements: JSON.stringify(engine.statutoryRequirements, null, 2),
+      });
+      toast({ title: "Engine generated", description: "Review the generated configuration below before saving." });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Generation failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -174,6 +573,13 @@ export default function CountryPayrollPage() {
 
   const isPending = createMutation.isPending || updateMutation.isPending;
 
+  function hasEngineData(config: CountryPayrollConfig) {
+    const tax = config.taxStructure as any;
+    const comps = config.salaryComponents as any;
+    return (tax && Object.keys(tax).length > 0 && JSON.stringify(tax) !== "{}") ||
+           (Array.isArray(comps) && comps.length > 0);
+  }
+
   return (
     <div className="p-6 space-y-6 overflow-auto h-full">
       <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -182,26 +588,27 @@ export default function CountryPayrollPage() {
             Country Payroll Setup
           </h1>
           <p className="text-sm text-muted-foreground" data-testid="text-page-description">
-            Manage payroll configurations for different countries
+            Manage payroll configurations for different countries with AI-powered calculation engines
           </p>
         </div>
-        <Button onClick={openCreate} data-testid="button-create-config">
-          <Plus className="mr-2 h-4 w-4" />
-          Add Country
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setCalculatorOpen(true)} disabled={!configs?.length} data-testid="button-salary-calculator">
+            <Calculator className="mr-2 h-4 w-4" />
+            Salary Calculator
+          </Button>
+          <Button onClick={openCreate} data-testid="button-create-config">
+            <Plus className="mr-2 h-4 w-4" />
+            Add Country
+          </Button>
+        </div>
       </div>
 
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1, 2, 3].map((i) => (
             <Card key={i}>
-              <CardHeader>
-                <Skeleton className="h-6 w-3/4" />
-              </CardHeader>
-              <CardContent>
-                <Skeleton className="h-4 w-1/2 mb-2" />
-                <Skeleton className="h-4 w-2/3" />
-              </CardContent>
+              <CardHeader><Skeleton className="h-6 w-3/4" /></CardHeader>
+              <CardContent><Skeleton className="h-4 w-1/2 mb-2" /><Skeleton className="h-4 w-2/3" /></CardContent>
             </Card>
           ))}
         </div>
@@ -213,8 +620,7 @@ export default function CountryPayrollPage() {
               No country payroll configurations yet
             </p>
             <Button className="mt-4" onClick={openCreate} data-testid="button-empty-create">
-              <Plus className="mr-2 h-4 w-4" />
-              Add Country
+              <Plus className="mr-2 h-4 w-4" />Add Country
             </Button>
           </CardContent>
         </Card>
@@ -244,19 +650,36 @@ export default function CountryPayrollPage() {
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge variant="outline" data-testid={`badge-currency-${config.id}`}>
-                    <Banknote className="mr-1 h-3 w-3" />
-                    {config.currency}
+                    <Banknote className="mr-1 h-3 w-3" />{config.currency}
                   </Badge>
                   <Badge variant="outline" data-testid={`badge-frequency-${config.id}`}>
-                    <Clock className="mr-1 h-3 w-3" />
-                    {config.payFrequency}
+                    <Clock className="mr-1 h-3 w-3" />{config.payFrequency}
                   </Badge>
                   <Badge variant="outline" data-testid={`badge-fiscal-${config.id}`}>
-                    <CalendarDays className="mr-1 h-3 w-3" />
-                    {config.fiscalYearStart}
+                    <CalendarDays className="mr-1 h-3 w-3" />{config.fiscalYearStart}
                   </Badge>
                 </div>
-                <div className="flex items-center gap-1 pt-2">
+
+                {hasEngineData(config) && (
+                  <Badge variant="secondary" className="text-xs" data-testid={`badge-engine-${config.id}`}>
+                    <Sparkles className="mr-1 h-3 w-3" />Engine configured
+                  </Badge>
+                )}
+
+                <div className="flex items-center gap-1 pt-2 flex-wrap">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => generateEngineMutation.mutate(config)}
+                    disabled={generatingFor === config.id || generateEngineMutation.isPending}
+                    data-testid={`button-generate-engine-${config.id}`}
+                  >
+                    {generatingFor === config.id ? (
+                      <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
+                    ) : (
+                      <><Sparkles className="h-3 w-3 mr-1" />AI Engine</>
+                    )}
+                  </Button>
                   <Button
                     size="icon"
                     variant="ghost"
@@ -328,9 +751,7 @@ export default function CountryPayrollPage() {
                   value={formData.status}
                   onValueChange={(v) => setFormData({ ...formData, status: v })}
                 >
-                  <SelectTrigger data-testid="select-status">
-                    <SelectValue />
-                  </SelectTrigger>
+                  <SelectTrigger data-testid="select-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="active">Active</SelectItem>
                     <SelectItem value="inactive">Inactive</SelectItem>
@@ -346,14 +767,10 @@ export default function CountryPayrollPage() {
                   value={formData.fiscalYearStart}
                   onValueChange={(v) => setFormData({ ...formData, fiscalYearStart: v })}
                 >
-                  <SelectTrigger data-testid="select-fiscal-year">
-                    <SelectValue />
-                  </SelectTrigger>
+                  <SelectTrigger data-testid="select-fiscal-year"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {MONTHS.map((month) => (
-                      <SelectItem key={month} value={month}>
-                        {month}
-                      </SelectItem>
+                      <SelectItem key={month} value={month}>{month}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -364,18 +781,34 @@ export default function CountryPayrollPage() {
                   value={formData.payFrequency}
                   onValueChange={(v) => setFormData({ ...formData, payFrequency: v })}
                 >
-                  <SelectTrigger data-testid="select-pay-frequency">
-                    <SelectValue />
-                  </SelectTrigger>
+                  <SelectTrigger data-testid="select-pay-frequency"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {PAY_FREQUENCIES.map((freq) => (
-                      <SelectItem key={freq.value} value={freq.value}>
-                        {freq.label}
-                      </SelectItem>
+                      <SelectItem key={freq.value} value={freq.value}>{freq.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            <Separator />
+
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium">Payroll Engine Configuration</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => generateForFormMutation.mutate()}
+                disabled={!formData.countryCode || !formData.countryName || !formData.currency || generateForFormMutation.isPending}
+                data-testid="button-generate-in-form"
+              >
+                {generateForFormMutation.isPending ? (
+                  <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
+                ) : (
+                  <><Sparkles className="h-3 w-3 mr-1" />Generate with AI</>
+                )}
+              </Button>
             </div>
 
             <div className="space-y-2">
@@ -427,9 +860,7 @@ export default function CountryPayrollPage() {
             </div>
           </div>
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={closeDialog} data-testid="button-cancel">
-              Cancel
-            </Button>
+            <Button variant="outline" onClick={closeDialog} data-testid="button-cancel">Cancel</Button>
             <Button onClick={handleSubmit} disabled={isPending} data-testid="button-submit">
               {isPending ? "Saving..." : editingId ? "Update" : "Create"}
             </Button>
@@ -446,13 +877,7 @@ export default function CountryPayrollPage() {
             Are you sure you want to delete this country payroll configuration? This action cannot be undone.
           </p>
           <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setDeleteConfirmId(null)}
-              data-testid="button-cancel-delete"
-            >
-              Cancel
-            </Button>
+            <Button variant="outline" onClick={() => setDeleteConfirmId(null)} data-testid="button-cancel-delete">Cancel</Button>
             <Button
               variant="destructive"
               onClick={() => deleteConfirmId && deleteMutation.mutate(deleteConfirmId)}
@@ -464,6 +889,14 @@ export default function CountryPayrollPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {configs && (
+        <SalaryCalculatorDialog
+          open={calculatorOpen}
+          onOpenChange={setCalculatorOpen}
+          configs={configs}
+        />
+      )}
     </div>
   );
 }

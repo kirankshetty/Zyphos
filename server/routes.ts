@@ -528,6 +528,178 @@ export async function registerRoutes(
     res.json({ message: "Deleted" });
   });
 
+  app.post("/api/country-payroll/generate-engine", requireAdmin, async (req, res) => {
+    try {
+      const { countryCode, countryName, currency, payFrequency } = req.body;
+      if (!countryCode || !countryName || !currency) {
+        return res.status(400).json({ message: "Country code, name, and currency are required" });
+      }
+
+      const openaiClient = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const prompt = `You are an expert payroll consultant. Generate a complete pay calculation engine configuration for ${countryName} (${countryCode}) with currency ${currency} and pay frequency ${payFrequency || "monthly"}.
+
+Return a JSON object with exactly these keys:
+{
+  "taxStructure": { ... },
+  "salaryComponents": [ ... ],
+  "deductions": [ ... ],
+  "statutoryRequirements": [ ... ]
+}
+
+Requirements:
+1. **taxStructure**: Include all applicable income tax slabs/brackets with rates, any surcharges, cess, or additional taxes. Use the current/latest tax regime. Include fields: slabs (array of {from, to, rate}), standardDeduction, additionalTaxes (array).
+
+2. **salaryComponents**: Array of salary components typical for this country. Each component should have: {name, type: "earning"|"allowance"|"reimbursement", percentage (of gross/base), isStatutory: boolean, description, taxable: boolean}. Include at minimum: Basic Salary, HRA/Housing (if applicable), Transport/Conveyance, Medical, Special Allowance, and any country-specific components.
+
+3. **deductions**: Array of statutory and common deductions. Each: {name, type: "statutory"|"voluntary", calculationMethod: "percentage"|"fixed"|"slab", rate (if percentage), maxLimit (if applicable), employeeContribution: number, employerContribution: number, description}. Include social security, pension, insurance, and any country-specific statutory deductions.
+
+4. **statutoryRequirements**: Array of statutory compliance items. Each: {name, description, frequency: "monthly"|"quarterly"|"annual", deadline, applicability, penaltyForNonCompliance}.
+
+Be accurate and comprehensive for ${countryName}. Use real statutory rates and rules.
+Return ONLY the JSON object, no markdown formatting, no code blocks.`;
+
+      const response = await openaiClient.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 4000,
+      });
+
+      const content = response.choices[0]?.message?.content?.trim();
+      if (!content) {
+        return res.status(500).json({ message: "AI returned empty response" });
+      }
+
+      let parsed;
+      try {
+        const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "");
+        parsed = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response", raw: content });
+      }
+
+      if (!parsed.taxStructure || !parsed.salaryComponents || !parsed.deductions || !parsed.statutoryRequirements) {
+        return res.status(500).json({ message: "AI response missing required fields (taxStructure, salaryComponents, deductions, statutoryRequirements)" });
+      }
+      if (!Array.isArray(parsed.salaryComponents)) parsed.salaryComponents = [];
+      if (!Array.isArray(parsed.deductions)) parsed.deductions = [];
+      if (!Array.isArray(parsed.statutoryRequirements)) parsed.statutoryRequirements = [];
+      if (typeof parsed.taxStructure !== "object") parsed.taxStructure = {};
+
+      res.json(parsed);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/country-payroll/calculate-salary", requireAdmin, async (req, res) => {
+    try {
+      const { countryId, grossSalary, payFrequency } = req.body;
+      if (!countryId || grossSalary === undefined || grossSalary === null) {
+        return res.status(400).json({ message: "Country config ID and gross salary are required" });
+      }
+      const numericGross = Number(grossSalary);
+      if (isNaN(numericGross) || numericGross <= 0) {
+        return res.status(400).json({ message: "Gross salary must be a positive number" });
+      }
+
+      const config = await storage.getCountryPayrollConfig(countryId);
+      if (!config) {
+        return res.status(404).json({ message: "Country payroll config not found" });
+      }
+
+      const openaiClient = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const freq = payFrequency || config.payFrequency || "monthly";
+
+      const prompt = `You are an expert payroll calculator. Given the following country payroll configuration for ${config.countryName} (${config.countryCode}), calculate the complete salary breakdown for a sample employee.
+
+**Country Configuration:**
+- Currency: ${config.currency}
+- Pay Frequency: ${freq}
+- Tax Structure: ${JSON.stringify(config.taxStructure)}
+- Salary Components: ${JSON.stringify(config.salaryComponents)}
+- Deductions: ${JSON.stringify(config.deductions)}
+- Statutory Requirements: ${JSON.stringify(config.statutoryRequirements)}
+
+**Employee Input:**
+- Gross Salary (${freq}): ${grossSalary} ${config.currency}
+
+Calculate and return a JSON object with:
+{
+  "summary": {
+    "grossSalary": <number>,
+    "totalEarnings": <number>,
+    "totalDeductions": <number>,
+    "totalTax": <number>,
+    "netSalary": <number>,
+    "employerCost": <number>,
+    "currency": "${config.currency}",
+    "payFrequency": "${freq}"
+  },
+  "earnings": [
+    { "name": "...", "amount": <number>, "type": "...", "taxable": <boolean> }
+  ],
+  "employeeDeductions": [
+    { "name": "...", "amount": <number>, "type": "statutory|voluntary" }
+  ],
+  "employerContributions": [
+    { "name": "...", "amount": <number> }
+  ],
+  "taxBreakdown": [
+    { "description": "...", "amount": <number> }
+  ],
+  "annualProjection": {
+    "grossAnnual": <number>,
+    "netAnnual": <number>,
+    "totalTaxAnnual": <number>,
+    "totalDeductionsAnnual": <number>
+  }
+}
+
+Use the salary components, deductions, and tax structure from the configuration to compute real numbers. All amounts should be numeric (not strings). Apply the tax slabs correctly.
+Return ONLY the JSON object, no markdown, no code blocks.`;
+
+      const response = await openaiClient.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 3000,
+      });
+
+      const content = response.choices[0]?.message?.content?.trim();
+      if (!content) {
+        return res.status(500).json({ message: "AI returned empty response" });
+      }
+
+      let parsed;
+      try {
+        const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "");
+        parsed = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI calculation", raw: content });
+      }
+
+      if (!parsed.summary || typeof parsed.summary.netSalary !== "number") {
+        return res.status(500).json({ message: "AI response missing required salary summary" });
+      }
+      if (!parsed.summary.currency) parsed.summary.currency = config.currency;
+      if (!Array.isArray(parsed.earnings)) parsed.earnings = [];
+      if (!Array.isArray(parsed.employeeDeductions)) parsed.employeeDeductions = [];
+      if (!Array.isArray(parsed.taxBreakdown)) parsed.taxBreakdown = [];
+      if (!Array.isArray(parsed.employerContributions)) parsed.employerContributions = [];
+
+      res.json(parsed);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // --- Invoice Templates ---
   app.get("/api/invoice-templates", requireAdmin, async (_req, res) => {
     const list = await storage.getInvoiceTemplates();
