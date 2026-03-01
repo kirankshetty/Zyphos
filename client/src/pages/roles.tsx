@@ -2,33 +2,195 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Role } from "@shared/schema";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, ShieldCheck, MoreVertical, Users, Pencil
+  Plus, ShieldCheck, MoreVertical, Pencil
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 
-const PERMISSION_OPTIONS = [
-  "employees:read", "employees:write", "employees:delete",
-  "recruitment:read", "recruitment:write",
-  "leave:read", "leave:manage",
-  "attendance:read", "attendance:write",
-  "payroll:read", "payroll:manage",
-  "companies:read", "companies:write",
-  "users:read", "users:write", "users:delete",
-  "roles:manage",
-  "reports:view", "settings:manage",
+const MODULES = [
+  "employees",
+  "recruitment",
+  "leave",
+  "attendance",
+  "payroll",
+  "companies",
+  "users",
+  "roles",
+  "reports",
+  "settings",
 ];
+
+const ACTIONS = ["read", "write", "view", "delete", "manage"];
+
+const PERMISSION_MATRIX: Record<string, string[]> = {
+  employees: ["read", "write", "delete"],
+  recruitment: ["read", "write"],
+  leave: ["read", "manage"],
+  attendance: ["read", "write"],
+  payroll: ["read", "manage"],
+  companies: ["read", "write"],
+  users: ["read", "write", "delete"],
+  roles: ["manage"],
+  reports: ["view"],
+  settings: ["manage"],
+};
+
+const ALL_PERMISSIONS = MODULES.flatMap(mod =>
+  (PERMISSION_MATRIX[mod] || []).map(action => `${mod}:${action}`)
+);
+
+function PermissionMatrix({
+  selectedPerms,
+  setSelectedPerms,
+}: {
+  selectedPerms: string[];
+  setSelectedPerms: (perms: string[]) => void;
+}) {
+  const allSelected = ALL_PERMISSIONS.every(p => selectedPerms.includes(p));
+  const someSelected = ALL_PERMISSIONS.some(p => selectedPerms.includes(p));
+
+  const togglePerm = (perm: string) => {
+    setSelectedPerms(
+      selectedPerms.includes(perm)
+        ? selectedPerms.filter(p => p !== perm)
+        : [...selectedPerms, perm]
+    );
+  };
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedPerms([]);
+    } else {
+      setSelectedPerms([...ALL_PERMISSIONS]);
+    }
+  };
+
+  const toggleRow = (mod: string) => {
+    const modPerms = (PERMISSION_MATRIX[mod] || []).map(a => `${mod}:${a}`);
+    const allRowSelected = modPerms.every(p => selectedPerms.includes(p));
+    if (allRowSelected) {
+      setSelectedPerms(selectedPerms.filter(p => !modPerms.includes(p)));
+    } else {
+      const newPerms = new Set([...selectedPerms, ...modPerms]);
+      setSelectedPerms([...newPerms]);
+    }
+  };
+
+  const toggleColumn = (action: string) => {
+    const colPerms = MODULES
+      .filter(mod => (PERMISSION_MATRIX[mod] || []).includes(action))
+      .map(mod => `${mod}:${action}`);
+    const allColSelected = colPerms.every(p => selectedPerms.includes(p));
+    if (allColSelected) {
+      setSelectedPerms(selectedPerms.filter(p => !colPerms.includes(p)));
+    } else {
+      const newPerms = new Set([...selectedPerms, ...colPerms]);
+      setSelectedPerms([...newPerms]);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <Label>Permissions</Label>
+        <label className="flex items-center gap-2 cursor-pointer text-xs" data-testid="checkbox-select-all">
+          <Checkbox
+            checked={allSelected ? true : someSelected ? "indeterminate" : false}
+            onCheckedChange={toggleSelectAll}
+          />
+          <span className="font-medium">Select All</span>
+        </label>
+      </div>
+      <div className="rounded-md border overflow-x-auto">
+        <table className="w-full text-xs" data-testid="table-permissions">
+          <thead>
+            <tr className="border-b bg-muted/40">
+              <th className="text-left px-3 py-2.5 font-semibold text-muted-foreground uppercase tracking-wider text-[11px] min-w-[120px]">Module</th>
+              {ACTIONS.map(action => {
+                const colPerms = MODULES
+                  .filter(mod => (PERMISSION_MATRIX[mod] || []).includes(action))
+                  .map(mod => `${mod}:${action}`);
+                const hasAnyInCol = colPerms.length > 0;
+                const allColSelected = hasAnyInCol && colPerms.every(p => selectedPerms.includes(p));
+                const someColSelected = hasAnyInCol && colPerms.some(p => selectedPerms.includes(p));
+                return (
+                  <th key={action} className="text-center px-2 py-2.5 font-semibold text-muted-foreground uppercase tracking-wider text-[11px] min-w-[70px]">
+                    <div className="flex flex-col items-center gap-1">
+                      <span>{action}</span>
+                      {hasAnyInCol && (
+                        <Checkbox
+                          checked={allColSelected ? true : someColSelected ? "indeterminate" : false}
+                          onCheckedChange={() => toggleColumn(action)}
+                          className="h-3.5 w-3.5"
+                          data-testid={`checkbox-col-${action}`}
+                        />
+                      )}
+                    </div>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {MODULES.map((mod, idx) => {
+              const modActions = PERMISSION_MATRIX[mod] || [];
+              const modPerms = modActions.map(a => `${mod}:${a}`);
+              const allRowSelected = modPerms.every(p => selectedPerms.includes(p));
+              const someRowSelected = modPerms.some(p => selectedPerms.includes(p));
+              return (
+                <tr key={mod} className={idx % 2 === 0 ? "bg-background" : "bg-muted/20"}>
+                  <td className="px-3 py-2.5 font-medium capitalize">
+                    <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-row-${mod}`}>
+                      <Checkbox
+                        checked={allRowSelected ? true : someRowSelected ? "indeterminate" : false}
+                        onCheckedChange={() => toggleRow(mod)}
+                        className="h-3.5 w-3.5"
+                      />
+                      <span>{mod}</span>
+                    </label>
+                  </td>
+                  {ACTIONS.map(action => {
+                    const perm = `${mod}:${action}`;
+                    const available = modActions.includes(action);
+                    return (
+                      <td key={action} className="text-center px-2 py-2.5">
+                        {available ? (
+                          <div className="flex justify-center">
+                            <Checkbox
+                              checked={selectedPerms.includes(perm)}
+                              onCheckedChange={() => togglePerm(perm)}
+                              className="h-3.5 w-3.5"
+                              data-testid={`checkbox-perm-${perm}`}
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground/30">—</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground" data-testid="text-perm-count">{selectedPerms.length} permissions selected</p>
+    </div>
+  );
+}
 
 export default function RolesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -106,12 +268,6 @@ export default function RolesPage() {
     setDialogOpen(true);
   };
 
-  const togglePerm = (perm: string) => {
-    setSelectedPerms(prev =>
-      prev.includes(perm) ? prev.filter(p => p !== perm) : [...prev, perm]
-    );
-  };
-
   if (isLoading) {
     return (
       <div className="p-6 space-y-6">
@@ -138,11 +294,11 @@ export default function RolesPage() {
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={(o) => { setDialogOpen(o); if (!o) setEditingRole(null); }}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingRole ? "Edit Role" : "Create Role"}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form key={editingRole?.id || "create"} onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="name">Role Name *</Label>
               <Input id="name" name="name" required defaultValue={editingRole?.name || ""} data-testid="input-role-name" />
@@ -158,23 +314,7 @@ export default function RolesPage() {
                 <option value="inactive">Inactive</option>
               </select>
             </div>
-            <div className="space-y-2">
-              <Label>Permissions</Label>
-              <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto p-2 rounded-md border">
-                {PERMISSION_OPTIONS.map(perm => (
-                  <label key={perm} className="flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs hover:bg-muted/50">
-                    <input
-                      type="checkbox"
-                      checked={selectedPerms.includes(perm)}
-                      onChange={() => togglePerm(perm)}
-                      className="h-3.5 w-3.5 rounded border-input"
-                    />
-                    <span className="font-mono">{perm}</span>
-                  </label>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">{selectedPerms.length} permissions selected</p>
-            </div>
+            <PermissionMatrix selectedPerms={selectedPerms} setSelectedPerms={setSelectedPerms} />
             <Button type="submit" className="w-full" disabled={createMutation.isPending || updateMutation.isPending} data-testid="button-submit-role">
               {editingRole ? "Update Role" : "Create Role"}
             </Button>
@@ -214,10 +354,10 @@ export default function RolesPage() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => openEdit(role)}>
+                      <DropdownMenuItem onClick={() => openEdit(role)} data-testid={`button-edit-role-${role.id}`}>
                         <Pencil className="w-3.5 h-3.5 mr-2" /> Edit
                       </DropdownMenuItem>
-                      <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(role.id)}>
+                      <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(role.id)} data-testid={`button-delete-role-${role.id}`}>
                         Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
