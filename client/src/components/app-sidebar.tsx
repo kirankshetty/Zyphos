@@ -47,6 +47,7 @@ const financeNav = [
 
 const supportNav = [
   { title: "Helpdesk", url: "/helpdesk", icon: Headphones },
+  { title: "Email Service", url: "/email-service", icon: Mail },
 ];
 
 const operationsNav = [
@@ -54,7 +55,6 @@ const operationsNav = [
 ];
 
 const settingsNav = [
-  { title: "Email Service", url: "/email-service", icon: Mail },
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 
