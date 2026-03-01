@@ -280,8 +280,27 @@ export const helpdeskMessages = pgTable("helpdesk_messages", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+export const emailConfigs = pgTable("email_configs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  provider: text("provider").notNull().default("smtp"),
+  host: text("host").notNull(),
+  port: integer("port").notNull().default(587),
+  username: text("username").notNull(),
+  password: text("password").notNull(),
+  encryption: text("encryption").notNull().default("tls"),
+  fromName: text("from_name").notNull(),
+  fromEmail: text("from_email").notNull(),
+  replyToEmail: text("reply_to_email"),
+  isDefault: boolean("is_default").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 export const insertHelpdeskTicketSchema = createInsertSchema(helpdeskTickets).omit({ id: true, createdAt: true, updatedAt: true, resolvedAt: true, closedAt: true });
 export const insertHelpdeskMessageSchema = createInsertSchema(helpdeskMessages).omit({ id: true, createdAt: true });
+export const insertEmailConfigSchema = createInsertSchema(emailConfigs).omit({ id: true, createdAt: true, updatedAt: true });
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -326,6 +345,8 @@ export type InsertHelpdeskTicket = z.infer<typeof insertHelpdeskTicketSchema>;
 export type HelpdeskTicket = typeof helpdeskTickets.$inferSelect;
 export type InsertHelpdeskMessage = z.infer<typeof insertHelpdeskMessageSchema>;
 export type HelpdeskMessage = typeof helpdeskMessages.$inferSelect;
+export type InsertEmailConfig = z.infer<typeof insertEmailConfigSchema>;
+export type EmailConfig = typeof emailConfigs.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

@@ -4,7 +4,7 @@ import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
-  paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages,
+  paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -24,6 +24,7 @@ import {
   type PlatformAlert, type InsertPlatformAlert,
   type HelpdeskTicket, type InsertHelpdeskTicket,
   type HelpdeskMessage, type InsertHelpdeskMessage,
+  type EmailConfig, type InsertEmailConfig,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -127,6 +128,12 @@ export interface IStorage {
   deleteHelpdeskTicket(id: string): Promise<void>;
   getTicketMessages(ticketId: string): Promise<HelpdeskMessage[]>;
   createTicketMessage(msg: InsertHelpdeskMessage): Promise<HelpdeskMessage>;
+
+  getEmailConfigs(): Promise<EmailConfig[]>;
+  getEmailConfig(id: string): Promise<EmailConfig | undefined>;
+  createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
+  updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
+  deleteEmailConfig(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -520,6 +527,35 @@ export class DatabaseStorage implements IStorage {
   async createTicketMessage(msg: InsertHelpdeskMessage): Promise<HelpdeskMessage> {
     const [created] = await db.insert(helpdeskMessages).values(msg).returning();
     return created;
+  }
+
+  async getEmailConfigs(): Promise<EmailConfig[]> {
+    return db.select().from(emailConfigs).orderBy(desc(emailConfigs.createdAt));
+  }
+
+  async getEmailConfig(id: string): Promise<EmailConfig | undefined> {
+    const [config] = await db.select().from(emailConfigs).where(eq(emailConfigs.id, id));
+    return config;
+  }
+
+  async createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig> {
+    if (config.isDefault) {
+      await db.update(emailConfigs).set({ isDefault: false });
+    }
+    const [created] = await db.insert(emailConfigs).values(config).returning();
+    return created;
+  }
+
+  async updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined> {
+    if (config.isDefault) {
+      await db.update(emailConfigs).set({ isDefault: false });
+    }
+    const [updated] = await db.update(emailConfigs).set({ ...config, updatedAt: new Date() }).where(eq(emailConfigs.id, id)).returning();
+    return updated;
+  }
+
+  async deleteEmailConfig(id: string): Promise<void> {
+    await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
   }
 }
 

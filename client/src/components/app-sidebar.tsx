@@ -14,7 +14,7 @@ import {
 import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
-  Megaphone, Activity, Globe, FileText, CreditCard, Headphones
+  Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,7 @@ const operationsNav = [
 ];
 
 const settingsNav = [
+  { title: "Email Service", url: "/email-service", icon: Mail },
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 

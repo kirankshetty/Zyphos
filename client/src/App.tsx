@@ -24,6 +24,7 @@ import CountryPayrollPage from "@/pages/country-payroll";
 import InvoicingPage from "@/pages/invoicing";
 import PaymentMethodsPage from "@/pages/payment-methods";
 import HelpdeskPage from "@/pages/helpdesk";
+import EmailServicePage from "@/pages/email-service";
 import { Skeleton } from "@/components/ui/skeleton";
 
 function AuthenticatedLayout() {
@@ -76,6 +77,7 @@ function AuthenticatedLayout() {
               <Route path="/invoicing" component={InvoicingPage} />
               <Route path="/payment-methods" component={PaymentMethodsPage} />
               <Route path="/helpdesk" component={HelpdeskPage} />
+              <Route path="/email-service" component={EmailServicePage} />
               <Route component={NotFound} />
             </Switch>
           </main>

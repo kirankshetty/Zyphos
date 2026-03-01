@@ -15,7 +15,7 @@ import {
   insertCompanySchema, insertRoleSchema, insertPlatformUserSchema,
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
-  insertPlatformAlertSchema, insertHelpdeskTicketSchema,
+  insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -1261,6 +1261,71 @@ Ticket Details:
       res.json(aiMsg);
     } catch (error: any) {
       res.status(500).json({ message: "AI response failed" });
+    }
+  });
+
+  // --- Email Service Configuration ---
+  app.get("/api/email-configs", requireAdmin, async (_req, res) => {
+    const configs = await storage.getEmailConfigs();
+    const safe = configs.map(c => ({ ...c, password: "••••••••" }));
+    res.json(safe);
+  });
+
+  app.get("/api/email-configs/:id", requireAdmin, async (req, res) => {
+    const config = await storage.getEmailConfig(req.params.id);
+    if (!config) return res.status(404).json({ message: "Email config not found" });
+    res.json({ ...config, password: "••••••••" });
+  });
+
+  app.post("/api/email-configs", requireAdmin, async (req, res) => {
+    const parsed = insertEmailConfigSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+    const config = await storage.createEmailConfig(parsed.data);
+    res.json({ ...config, password: "••••••••" });
+  });
+
+  app.patch("/api/email-configs/:id", requireAdmin, async (req, res) => {
+    const { password, ...rest } = req.body;
+    const updateData: any = { ...rest };
+    if (password && password !== "••••••••") {
+      updateData.password = password;
+    }
+    const parsed = insertEmailConfigSchema.partial().safeParse(updateData);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const config = await storage.updateEmailConfig(req.params.id, parsed.data);
+    if (!config) return res.status(404).json({ message: "Email config not found" });
+    res.json({ ...config, password: "••••••••" });
+  });
+
+  app.delete("/api/email-configs/:id", requireAdmin, async (req, res) => {
+    await storage.deleteEmailConfig(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.post("/api/email-configs/:id/test", requireAdmin, async (req, res) => {
+    const config = await storage.getEmailConfig(req.params.id);
+    if (!config) return res.status(404).json({ message: "Email config not found" });
+    const { testEmail } = req.body;
+    if (!testEmail) return res.status(400).json({ message: "Test email address is required" });
+    try {
+      const nodemailer = await import("nodemailer");
+      const transporter = nodemailer.createTransport({
+        host: config.host,
+        port: config.port,
+        secure: config.encryption === "ssl",
+        auth: { user: config.username, pass: config.password },
+      });
+      await transporter.verify();
+      await transporter.sendMail({
+        from: `"${config.fromName}" <${config.fromEmail}>`,
+        to: testEmail,
+        subject: "AgentHR - Email Service Test",
+        text: "This is a test email from AgentHR. Your email service configuration is working correctly.",
+        html: `<div style="font-family:sans-serif;padding:20px;"><h2>AgentHR Email Test</h2><p>This is a test email. Your email service configuration <strong>${config.name}</strong> is working correctly.</p><p style="color:#666;font-size:12px;">Sent at ${new Date().toISOString()}</p></div>`,
+      });
+      res.json({ success: true, message: "Test email sent successfully" });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: `Connection failed: ${error.message}` });
     }
   });
 
