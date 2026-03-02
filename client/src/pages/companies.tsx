@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
@@ -25,6 +25,7 @@ import {
 
 export default function CompaniesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [search, setSearch] = useState("");
   const { toast } = useToast();
 
@@ -48,7 +49,30 @@ export default function CompaniesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
       setDialogOpen(false);
+      setEditingCompany(null);
       toast({ title: "Company added successfully" });
+    },
+    onError: (err: Error) => toast({ title: err.message, variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, formData }: { id: string; formData: FormData }) => {
+      const res = await fetch(`/api/companies/${id}`, {
+        method: "PATCH",
+        body: formData,
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Failed to update company");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/companies"] });
+      setDialogOpen(false);
+      setEditingCompany(null);
+      toast({ title: "Company updated successfully" });
     },
     onError: (err: Error) => toast({ title: err.message, variant: "destructive" }),
   });
@@ -68,7 +92,11 @@ export default function CompaniesPage() {
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    createMutation.mutate(fd);
+    if (editingCompany) {
+      updateMutation.mutate({ id: editingCompany.id, formData: fd });
+    } else {
+      createMutation.mutate(fd);
+    }
   };
 
   const filtered = companies.filter(c =>
@@ -95,170 +123,9 @@ export default function CompaniesPage() {
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-companies-title">Companies</h1>
           <p className="text-muted-foreground text-sm mt-1">Manage organisation details and billing</p>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button data-testid="button-add-company">
-              <Plus className="w-4 h-4 mr-2" /> Add Company
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Add New Company</DialogTitle>
-            </DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <Tabs defaultValue="basic">
-                <TabsList className="grid w-full grid-cols-3">
-                  <TabsTrigger value="basic">Basic Info</TabsTrigger>
-                  <TabsTrigger value="contact">Contact</TabsTrigger>
-                  <TabsTrigger value="billing">Billing</TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="basic" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="orgName">Organisation Name *</Label>
-                      <Input id="orgName" name="orgName" required data-testid="input-org-name" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="orgType">Organisation Type *</Label>
-                      <select name="orgType" id="orgType" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" required data-testid="select-org-type">
-                        <option value="private">Private Limited</option>
-                        <option value="public">Public Limited</option>
-                        <option value="partnership">Partnership</option>
-                        <option value="llp">LLP</option>
-                        <option value="proprietorship">Proprietorship</option>
-                        <option value="ngo">NGO</option>
-                        <option value="government">Government</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="shortCode">Short Code</Label>
-                    <Input id="shortCode" name="shortCode" placeholder="e.g. hfactor" data-testid="input-short-code" />
-                    <p className="text-xs text-muted-foreground">Used to generate a unique login URL for this company's users</p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="companyProfile">Company Profile</Label>
-                    <Textarea name="companyProfile" id="companyProfile" className="resize-none" rows={2} data-testid="input-company-profile" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="companyLogo">Company Logo</Label>
-                    <Input name="companyLogo" id="companyLogo" type="file" accept="image/*" data-testid="input-company-logo" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="url">Website URL</Label>
-                      <Input name="url" id="url" placeholder="https://example.com" data-testid="input-url" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="gstNumber">GST Number</Label>
-                      <Input name="gstNumber" id="gstNumber" data-testid="input-gst" />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="status">Status *</Label>
-                    <select name="status" id="status" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" required data-testid="select-status">
-                      <option value="active">Active</option>
-                      <option value="inactive">Inactive</option>
-                      <option value="suspended">Suspended</option>
-                    </select>
-                  </div>
-                </TabsContent>
-
-                <TabsContent value="contact" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="address">Address *</Label>
-                    <Textarea name="address" id="address" className="resize-none" rows={2} data-testid="input-address" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="country">Country *</Label>
-                      <Input name="country" id="country" data-testid="input-country" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="state">State *</Label>
-                      <Input name="state" id="state" data-testid="input-state" />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="city">City *</Label>
-                      <Input name="city" id="city" data-testid="input-city" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="postalCode">Postal Code *</Label>
-                      <Input name="postalCode" id="postalCode" data-testid="input-postal" />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="emailId">Email ID *</Label>
-                      <Input name="emailId" id="emailId" type="email" data-testid="input-company-email" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="contactNumber">Contact Number</Label>
-                      <Input name="contactNumber" id="contactNumber" data-testid="input-contact-number" />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="clientContact">Client Contact Person</Label>
-                    <Input name="clientContact" id="clientContact" data-testid="input-client-contact" />
-                  </div>
-                </TabsContent>
-
-                <TabsContent value="billing" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="customerType">Customer Type *</Label>
-                      <select name="customerType" id="customerType" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" data-testid="select-customer-type">
-                        <option value="trial">Trial</option>
-                        <option value="paying">Paying Customer</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="currency">Currency *</Label>
-                      <select name="currency" id="currency" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" data-testid="select-currency">
-                        <option value="INR">INR</option>
-                        <option value="USD">USD</option>
-                        <option value="EUR">EUR</option>
-                        <option value="GBP">GBP</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="billingSpoc">Billing SPOC</Label>
-                    <Input name="billingSpoc" id="billingSpoc" data-testid="input-billing-spoc" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="billingAddress">Billing Address</Label>
-                    <Textarea name="billingAddress" id="billingAddress" className="resize-none" rows={2} data-testid="input-billing-address" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="shipToAddress">Ship To Address</Label>
-                    <Textarea name="shipToAddress" id="shipToAddress" className="resize-none" rows={2} data-testid="input-ship-address" />
-                  </div>
-                  <div className="flex items-center gap-6">
-                    <div className="flex items-center gap-2">
-                      <input type="hidden" name="creditsBased" value="false" />
-                      <input type="checkbox" name="creditsBased" value="true" id="creditsBased" className="h-4 w-4 rounded border-input" data-testid="check-credits" />
-                      <Label htmlFor="creditsBased" className="text-sm">Credits Based</Label>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input type="hidden" name="pauseBilling" value="false" />
-                      <input type="checkbox" name="pauseBilling" value="true" id="pauseBilling" className="h-4 w-4 rounded border-input" data-testid="check-pause" />
-                      <Label htmlFor="pauseBilling" className="text-sm">Pause Billing</Label>
-                    </div>
-                  </div>
-                </TabsContent>
-              </Tabs>
-
-              <Button type="submit" className="w-full" disabled={createMutation.isPending} data-testid="button-submit-company">
-                {createMutation.isPending ? "Adding..." : "Add Company"}
-              </Button>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <Button onClick={() => { setEditingCompany(null); setDialogOpen(true); }} data-testid="button-add-company">
+          <Plus className="w-4 h-4 mr-2" /> Add Company
+        </Button>
       </div>
 
       <div className="relative max-w-md">
@@ -313,6 +180,12 @@ export default function CompaniesPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={() => { setEditingCompany(company); setDialogOpen(true); }}
+                          data-testid={`button-edit-company-${company.id}`}
+                        >
+                          Edit Company
+                        </DropdownMenuItem>
                         <DropdownMenuItem
                           className="text-destructive"
                           onClick={() => deleteMutation.mutate(company.id)}
@@ -386,6 +259,166 @@ export default function CompaniesPage() {
           ))}
         </div>
       )}
+
+      <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) setEditingCompany(null); }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="text-company-dialog-title">{editingCompany ? "Edit Company" : "Add New Company"}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmit} key={editingCompany?.id || "create"} className="space-y-5">
+            <Tabs defaultValue="basic">
+              <TabsList className="grid w-full grid-cols-3">
+                <TabsTrigger value="basic">Basic Info</TabsTrigger>
+                <TabsTrigger value="contact">Contact</TabsTrigger>
+                <TabsTrigger value="billing">Billing</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="basic" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="orgName">Organisation Name *</Label>
+                    <Input id="orgName" name="orgName" required defaultValue={editingCompany?.orgName || ""} data-testid="input-org-name" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="orgType">Organisation Type *</Label>
+                    <select name="orgType" id="orgType" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" required defaultValue={editingCompany?.orgType || "private"} data-testid="select-org-type">
+                      <option value="private">Private Limited</option>
+                      <option value="public">Public Limited</option>
+                      <option value="partnership">Partnership</option>
+                      <option value="llp">LLP</option>
+                      <option value="proprietorship">Proprietorship</option>
+                      <option value="ngo">NGO</option>
+                      <option value="government">Government</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="shortCode">Short Code</Label>
+                  <Input id="shortCode" name="shortCode" placeholder="e.g. hfactor" defaultValue={editingCompany?.shortCode || ""} data-testid="input-short-code" />
+                  <p className="text-xs text-muted-foreground">Used to generate a unique login URL for this company's users</p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="companyProfile">Company Profile</Label>
+                  <Textarea name="companyProfile" id="companyProfile" className="resize-none" rows={2} defaultValue={editingCompany?.companyProfile || ""} data-testid="input-company-profile" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="companyLogo">Company Logo</Label>
+                  <Input name="companyLogo" id="companyLogo" type="file" accept="image/*" data-testid="input-company-logo" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="url">Website URL</Label>
+                    <Input name="url" id="url" placeholder="https://example.com" defaultValue={editingCompany?.url || ""} data-testid="input-url" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="gstNumber">GST Number</Label>
+                    <Input name="gstNumber" id="gstNumber" defaultValue={editingCompany?.gstNumber || ""} data-testid="input-gst" />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="status">Status *</Label>
+                  <select name="status" id="status" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" required defaultValue={editingCompany?.status || "active"} data-testid="select-status">
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
+              </TabsContent>
+
+              <TabsContent value="contact" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
+                <div className="space-y-1.5">
+                  <Label htmlFor="address">Address *</Label>
+                  <Textarea name="address" id="address" className="resize-none" rows={2} defaultValue={editingCompany?.address || ""} data-testid="input-address" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="country">Country *</Label>
+                    <Input name="country" id="country" defaultValue={editingCompany?.country || ""} data-testid="input-country" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="state">State *</Label>
+                    <Input name="state" id="state" defaultValue={editingCompany?.state || ""} data-testid="input-state" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="city">City *</Label>
+                    <Input name="city" id="city" defaultValue={editingCompany?.city || ""} data-testid="input-city" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="postalCode">Postal Code *</Label>
+                    <Input name="postalCode" id="postalCode" defaultValue={editingCompany?.postalCode || ""} data-testid="input-postal" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="emailId">Email ID *</Label>
+                    <Input name="emailId" id="emailId" type="email" defaultValue={editingCompany?.emailId || ""} data-testid="input-company-email" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="contactNumber">Contact Number</Label>
+                    <Input name="contactNumber" id="contactNumber" defaultValue={editingCompany?.contactNumber || ""} data-testid="input-contact-number" />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="clientContact">Client Contact Person</Label>
+                  <Input name="clientContact" id="clientContact" defaultValue={editingCompany?.clientContact || ""} data-testid="input-client-contact" />
+                </div>
+              </TabsContent>
+
+              <TabsContent value="billing" forceMount className="space-y-4 mt-4 data-[state=inactive]:hidden">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="customerType">Customer Type *</Label>
+                    <select name="customerType" id="customerType" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" defaultValue={editingCompany?.customerType || "trial"} data-testid="select-customer-type">
+                      <option value="trial">Trial</option>
+                      <option value="paying">Paying Customer</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="currency">Currency *</Label>
+                    <select name="currency" id="currency" className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" defaultValue={editingCompany?.currency || "INR"} data-testid="select-currency">
+                      <option value="INR">INR</option>
+                      <option value="USD">USD</option>
+                      <option value="EUR">EUR</option>
+                      <option value="GBP">GBP</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="billingSpoc">Billing SPOC</Label>
+                  <Input name="billingSpoc" id="billingSpoc" defaultValue={editingCompany?.billingSpoc || ""} data-testid="input-billing-spoc" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="billingAddress">Billing Address</Label>
+                  <Textarea name="billingAddress" id="billingAddress" className="resize-none" rows={2} defaultValue={editingCompany?.billingAddress || ""} data-testid="input-billing-address" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="shipToAddress">Ship To Address</Label>
+                  <Textarea name="shipToAddress" id="shipToAddress" className="resize-none" rows={2} defaultValue={editingCompany?.shipToAddress || ""} data-testid="input-ship-address" />
+                </div>
+                <div className="flex items-center gap-6">
+                  <div className="flex items-center gap-2">
+                    <input type="hidden" name="creditsBased" value="false" />
+                    <input type="checkbox" name="creditsBased" value="true" id="creditsBased" className="h-4 w-4 rounded border-input" defaultChecked={editingCompany?.creditsBased || false} data-testid="check-credits" />
+                    <Label htmlFor="creditsBased" className="text-sm">Credits Based</Label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input type="hidden" name="pauseBilling" value="false" />
+                    <input type="checkbox" name="pauseBilling" value="true" id="pauseBilling" className="h-4 w-4 rounded border-input" defaultChecked={editingCompany?.pauseBilling || false} data-testid="check-pause" />
+                    <Label htmlFor="pauseBilling" className="text-sm">Pause Billing</Label>
+                  </div>
+                </div>
+              </TabsContent>
+            </Tabs>
+
+            <Button type="submit" className="w-full" disabled={createMutation.isPending || updateMutation.isPending} data-testid="button-submit-company">
+              {(createMutation.isPending || updateMutation.isPending) ? "Saving..." : editingCompany ? "Update Company" : "Add Company"}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
