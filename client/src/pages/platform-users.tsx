@@ -176,6 +176,7 @@ export default function PlatformUsersPage() {
       location: fd.get("location") || null,
       password: fd.get("password"),
       status: fd.get("status"),
+      companyId: fd.get("companyId") || null,
       roleIds: selectedRoleIds,
     };
     createMutation.mutate(data);
@@ -285,6 +286,20 @@ export default function PlatformUsersPage() {
                   <option value="inactive">Inactive</option>
                 </select>
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="companyId">Company</Label>
+              <select
+                name="companyId"
+                id="companyId"
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                data-testid="select-user-company"
+              >
+                <option value="">-- No Company --</option>
+                {companies.map(c => (
+                  <option key={c.id} value={c.id}>{c.orgName}</option>
+                ))}
+              </select>
             </div>
             <div className="space-y-2">
               <Label>Assign Roles</Label>
