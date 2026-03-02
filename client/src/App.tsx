@@ -41,6 +41,7 @@ const RESERVED_PATHS = [
 
 function AuthenticatedLayout() {
   const { user, isLoading } = useAuth();
+  const [location] = useLocation();
 
   if (isLoading) {
     return (
@@ -55,6 +56,14 @@ function AuthenticatedLayout() {
 
   if (!user) {
     return <Redirect to="/super-admin" />;
+  }
+
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
+  const SUPER_ADMIN_ONLY = ["/companies", "/observability", "/data-handling"];
+  const isSuperAdminOnlyRoute = SUPER_ADMIN_ONLY.some(p => location.startsWith(p));
+
+  if (isPlatformUser && isSuperAdminOnlyRoute) {
+    return <Redirect to="/" />;
   }
 
   const style = {

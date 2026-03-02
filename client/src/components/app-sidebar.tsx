@@ -65,9 +65,15 @@ const settingsNav = [
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 
+const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"];
+
 export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
+
+  const filterNav = (items: typeof mainNav) =>
+    isPlatformUser ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url)) : items;
 
   return (
     <Sidebar>
@@ -111,7 +117,7 @@ export function AppSidebar() {
           <SidebarGroupLabel>Administration</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {adminNav.map((item) => {
+              {filterNav(adminNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -203,11 +209,12 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        {filterNav(operationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Operations</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {operationsNav.map((item) => {
+              {filterNav(operationsNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -227,6 +234,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         <SidebarGroup>
           <SidebarGroupLabel>Configuration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -251,11 +259,12 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        {filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {settingsNav.map((item) => {
+              {filterNav(settingsNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -275,6 +284,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
       </SidebarContent>
       <SidebarFooter className="p-3">
         <div className="flex items-center gap-3 p-2 rounded-md">
