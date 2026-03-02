@@ -145,6 +145,7 @@ export default function PlatformUsersPage() {
     e.preventDefault();
     if (!editUser) return;
     const fd = new FormData(e.currentTarget);
+    const newPassword = fd.get("editPassword") as string;
     const data: any = {
       name: fd.get("editName"),
       designation: fd.get("editDesignation"),
@@ -155,6 +156,9 @@ export default function PlatformUsersPage() {
       companyId: editCompanyId || null,
       roleIds: editRoleIds,
     };
+    if (newPassword && newPassword.length >= 6) {
+      data.password = newPassword;
+    }
     updateMutation.mutate({ id: editUser.id, data });
   };
 
@@ -386,6 +390,11 @@ export default function PlatformUsersPage() {
                   <Label htmlFor="editLocation">Location</Label>
                   <Input id="editLocation" name="editLocation" defaultValue={editUser.location || ""} data-testid="input-edit-user-location" />
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="editPassword">New Password</Label>
+                <Input id="editPassword" name="editPassword" type="password" minLength={6} placeholder="Leave blank to keep current" data-testid="input-edit-user-password" />
+                <p className="text-xs text-muted-foreground">Minimum 6 characters. Leave empty to keep the existing password.</p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="editStatus">Status</Label>
