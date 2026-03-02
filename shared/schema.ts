@@ -98,6 +98,7 @@ export const employees = pgTable("employees", {
   avatarUrl: text("avatar_url"),
   location: text("location"),
   managerId: varchar("manager_id"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -109,6 +110,7 @@ export const leaveRequests = pgTable("leave_requests", {
   endDate: date("end_date").notNull(),
   reason: text("reason"),
   status: text("status").notNull().default("pending"),
+  companyId: varchar("company_id"),
   appliedAt: timestamp("applied_at").defaultNow(),
 });
 
@@ -121,6 +123,7 @@ export const attendance = pgTable("attendance", {
   status: text("status").notNull().default("present"),
   location: text("location"),
   hoursWorked: decimal("hours_worked", { precision: 4, scale: 2 }),
+  companyId: varchar("company_id"),
 });
 
 export const jobPostings = pgTable("job_postings", {
@@ -135,6 +138,7 @@ export const jobPostings = pgTable("job_postings", {
   salaryMax: decimal("salary_max", { precision: 12, scale: 2 }),
   status: text("status").notNull().default("open"),
   applicantCount: integer("applicant_count").notNull().default(0),
+  companyId: varchar("company_id"),
   postedAt: timestamp("posted_at").defaultNow(),
 });
 
@@ -148,6 +152,7 @@ export const payrollRecords = pgTable("payroll_records", {
   bonus: decimal("bonus", { precision: 12, scale: 2 }).notNull().default("0"),
   netSalary: decimal("net_salary", { precision: 12, scale: 2 }).notNull(),
   status: text("status").notNull().default("pending"),
+  companyId: varchar("company_id"),
   paidAt: timestamp("paid_at"),
 });
 
@@ -158,6 +163,7 @@ export const announcements = pgTable("announcements", {
   priority: text("priority").notNull().default("medium"),
   targetAudience: text("target_audience").notNull().default("all"),
   status: text("status").notNull().default("draft"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   publishedAt: timestamp("published_at"),
 });

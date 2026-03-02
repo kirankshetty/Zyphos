@@ -84,6 +84,14 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   return res.status(403).json({ message: "Forbidden: admin access required" });
 }
 
+async function getSessionCompanyId(req: Request): Promise<string | null> {
+  if (!req.session.userId) return null;
+  const user = await storage.getUser(req.session.userId);
+  if (user) return null;
+  const pu = await storage.getPlatformUser(req.session.userId);
+  return pu?.companyId || null;
+}
+
 function generateHashcode(userId: string, payPeriod: string, year: number): string {
   const raw = `${userId}-${payPeriod}-${year}-${Date.now()}-${crypto.randomBytes(16).toString("hex")}`;
   return crypto.createHash("sha256").update(raw).digest("hex").substring(0, 32);
