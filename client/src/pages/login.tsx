@@ -107,7 +107,7 @@ export default function LoginPage() {
           </div>
 
           <div className="mb-8">
-            <h1 className="text-2xl font-bold tracking-tight" data-testid="text-login-title">Super Administrator</h1>
+            <h1 className="text-2xl font-bold tracking-tight" data-testid="text-login-title">Administrator Login</h1>
             <p className="text-muted-foreground mt-1.5 text-sm">Sign in to access the HRMS platform</p>
           </div>
 

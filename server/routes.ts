@@ -51,15 +51,37 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function normalizePlatformUser(pu: any) {
+  const nameParts = (pu.name || "").split(" ");
+  return {
+    id: pu.id,
+    email: pu.emailId,
+    firstName: nameParts[0] || "",
+    lastName: nameParts.slice(1).join(" ") || "",
+    role: "admin",
+    avatarUrl: null,
+    isActive: pu.status === "active",
+    password: pu.password,
+    _isPlatformUser: true,
+    code: pu.code,
+    designation: pu.designation,
+    companyId: pu.companyId,
+  };
+}
+
 async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!req.session.userId) {
     return res.status(401).json({ message: "Unauthorized" });
   }
   const user = await storage.getUser(req.session.userId);
-  if (!user || user.role !== "admin") {
-    return res.status(403).json({ message: "Forbidden: admin access required" });
+  if (user && (user.role === "admin" || user.role === "super-admin")) {
+    return next();
   }
-  next();
+  const platformUser = await storage.getPlatformUser(req.session.userId);
+  if (platformUser && platformUser.status === "active") {
+    return next();
+  }
+  return res.status(403).json({ message: "Forbidden: admin access required" });
 }
 
 function generateHashcode(userId: string, payPeriod: string, year: number): string {
@@ -101,17 +123,34 @@ export async function registerRoutes(
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid credentials format" });
       }
+
       const user = await storage.getUserByEmail(parsed.data.email);
-      if (!user) {
-        return res.status(401).json({ message: "Invalid email or password" });
+      if (user) {
+        const valid = await bcrypt.compare(parsed.data.password, user.password);
+        if (!valid) {
+          return res.status(401).json({ message: "Invalid email or password" });
+        }
+        req.session.userId = user.id;
+        const { password, ...safeUser } = user;
+        return res.json(safeUser);
       }
-      const valid = await bcrypt.compare(parsed.data.password, user.password);
-      if (!valid) {
-        return res.status(401).json({ message: "Invalid email or password" });
+
+      const platformUser = await storage.getPlatformUserByEmail(parsed.data.email);
+      if (platformUser) {
+        const valid = await bcrypt.compare(parsed.data.password, platformUser.password);
+        if (!valid) {
+          return res.status(401).json({ message: "Invalid email or password" });
+        }
+        if (platformUser.status !== "active") {
+          return res.status(403).json({ message: "Account is inactive" });
+        }
+        req.session.userId = platformUser.id;
+        const normalized = normalizePlatformUser(platformUser);
+        const { password, ...safeUser } = normalized;
+        return res.json(safeUser);
       }
-      req.session.userId = user.id;
-      const { password, ...safeUser } = user;
-      return res.json(safeUser);
+
+      return res.status(401).json({ message: "Invalid email or password" });
     } catch (error) {
       return res.status(500).json({ message: "Login failed" });
     }
@@ -128,11 +167,17 @@ export async function registerRoutes(
       return res.status(401).json({ message: "Not authenticated" });
     }
     const user = await storage.getUser(req.session.userId);
-    if (!user) {
-      return res.status(401).json({ message: "User not found" });
+    if (user) {
+      const { password, ...safeUser } = user;
+      return res.json(safeUser);
     }
-    const { password, ...safeUser } = user;
-    return res.json(safeUser);
+    const platformUser = await storage.getPlatformUser(req.session.userId);
+    if (platformUser) {
+      const normalized = normalizePlatformUser(platformUser);
+      const { password, ...safeUser } = normalized;
+      return res.json(safeUser);
+    }
+    return res.status(401).json({ message: "User not found" });
   });
 
   // --- Companies ---
