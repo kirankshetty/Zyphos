@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Role } from "@shared/schema";
+import type { Role, Company } from "@shared/schema";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ type SafePlatformUser = {
   mobileNumber: string | null;
   location: string | null;
   status: string;
+  companyId: string | null;
   createdAt: string | null;
 };
 
@@ -52,6 +53,7 @@ export default function PlatformUsersPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editUser, setEditUser] = useState<SafePlatformUser | null>(null);
   const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
+  const [editCompanyId, setEditCompanyId] = useState<string>("");
   const [detailUser, setDetailUser] = useState<SafePlatformUser | null>(null);
   const [passwordDialogUser, setPasswordDialogUser] = useState<SafePlatformUser | null>(null);
   const [search, setSearch] = useState("");
@@ -64,6 +66,10 @@ export default function PlatformUsersPage() {
 
   const { data: roles = [] } = useQuery<Role[]>({
     queryKey: ["/api/roles"],
+  });
+
+  const { data: companies = [] } = useQuery<Company[]>({
+    queryKey: ["/api/companies"],
   });
 
   const createMutation = useMutation({
@@ -121,6 +127,7 @@ export default function PlatformUsersPage() {
 
   const openEditDialog = async (user: SafePlatformUser) => {
     setEditUser(user);
+    setEditCompanyId(user.companyId || "");
     setEditRolesLoading(true);
     try {
       const userRolesData = await queryClient.fetchQuery<UserRoleAssignment[]>({
@@ -145,6 +152,7 @@ export default function PlatformUsersPage() {
       mobileNumber: fd.get("editMobileNumber") || null,
       location: fd.get("editLocation") || null,
       status: fd.get("editStatus"),
+      companyId: editCompanyId || null,
       roleIds: editRoleIds,
     };
     updateMutation.mutate({ id: editUser.id, data });
@@ -327,7 +335,7 @@ export default function PlatformUsersPage() {
       </Dialog>
 
       {/* Edit User Dialog */}
-      <Dialog open={!!editUser} onOpenChange={(o) => { if (!o) { setEditUser(null); setEditRoleIds([]); } }}>
+      <Dialog open={!!editUser} onOpenChange={(o) => { if (!o) { setEditUser(null); setEditRoleIds([]); setEditCompanyId(""); } }}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit User</DialogTitle>
@@ -369,6 +377,21 @@ export default function PlatformUsersPage() {
                 <select name="editStatus" id="editStatus" defaultValue={editUser.status} className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" data-testid="select-edit-user-status">
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="editCompanyId">Company</Label>
+                <select
+                  id="editCompanyId"
+                  value={editCompanyId}
+                  onChange={(e) => setEditCompanyId(e.target.value)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  data-testid="select-edit-user-company"
+                >
+                  <option value="">-- No Company --</option>
+                  {companies.map(c => (
+                    <option key={c.id} value={c.id}>{c.orgName}</option>
+                  ))}
                 </select>
               </div>
               <div className="space-y-2">
