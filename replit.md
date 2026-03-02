@@ -17,7 +17,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Leave management (request/approve/reject)
 - Attendance tracking with location
 - Payroll management
-- Company management (CRUD with logo upload via multer)
+- Company management (CRUD with logo upload via multer, short code for unique login URLs)
 - Platform Users management (CRUD, password hashing, role assignment, hashcode generation)
 - Roles management (CRUD with granular permissions)
 - User hashcodes (SHA-256 per pay period, auto-generated on user creation)
@@ -47,9 +47,10 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Session-based auth with PostgreSQL session store, secure cookies in production
 
 ## Login Credentials
-- URL: /super-admin
+- Super Admin URL: /super-admin
 - Email: superadmin@example.com
 - Password: password123
+- Company login URL: /{shortCode} (e.g., /hfactor) — looks up company by short_code column
 
 ## File Structure
 - `shared/schema.ts` - All database schemas and types

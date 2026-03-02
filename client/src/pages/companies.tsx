@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Plus, Building2, Globe, Mail, Phone, MapPin, FileText,
-  MoreVertical, CreditCard, Search
+  MoreVertical, CreditCard, Search, Link2, Copy
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
@@ -132,6 +132,11 @@ export default function CompaniesPage() {
                         <option value="other">Other</option>
                       </select>
                     </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="shortCode">Short Code</Label>
+                    <Input id="shortCode" name="shortCode" placeholder="e.g. hfactor" data-testid="input-short-code" />
+                    <p className="text-xs text-muted-foreground">Used to generate a unique login URL for this company's users</p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="companyProfile">Company Profile</Label>
@@ -353,6 +358,29 @@ export default function CompaniesPage() {
                     </span>
                   )}
                 </div>
+
+                {company.shortCode && (
+                  <div className="mt-3 pt-3 border-t">
+                    <div className="flex items-center gap-2 text-xs">
+                      <Link2 className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                      <span className="text-muted-foreground truncate" data-testid={`text-login-url-${company.id}`}>
+                        {window.location.origin}/{company.shortCode.toLowerCase()}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 flex-shrink-0"
+                        onClick={() => {
+                          navigator.clipboard.writeText(`${window.location.origin}/${company.shortCode!.toLowerCase()}`);
+                          toast({ title: "Login URL copied to clipboard" });
+                        }}
+                        data-testid={`button-copy-url-${company.id}`}
+                      >
+                        <Copy className="w-3 h-3" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}

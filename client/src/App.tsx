@@ -28,7 +28,16 @@ import EmailServicePage from "@/pages/email-service";
 import AiAgentsPage from "@/pages/ai-agents";
 import OrchestratorPage from "@/pages/orchestrator";
 import ExecutionLogsPage from "@/pages/execution-logs";
+import CompanyLoginPage from "@/pages/company-login";
 import { Skeleton } from "@/components/ui/skeleton";
+
+const RESERVED_PATHS = [
+  "/", "/super-admin", "/employees", "/leave", "/attendance", "/recruitment",
+  "/payroll", "/data-handling", "/companies", "/roles", "/platform-users",
+  "/announcements", "/observability", "/country-payroll", "/invoicing",
+  "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
+  "/orchestrator", "/execution-logs", "/api",
+];
 
 function AuthenticatedLayout() {
   const { user, isLoading } = useAuth();
@@ -109,6 +118,21 @@ function AppRoutes() {
       return <Redirect to="/" />;
     }
     return <LoginPage />;
+  }
+
+  const isCompanyLogin = location !== "/" && !RESERVED_PATHS.some(p => p !== "/" && location.startsWith(p)) && /^\/[a-zA-Z0-9_-]+$/.test(location);
+  if (isCompanyLogin) {
+    if (isLoading) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-background">
+          <div className="w-8 h-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+        </div>
+      );
+    }
+    if (user) {
+      return <Redirect to="/" />;
+    }
+    return <CompanyLoginPage />;
   }
 
   return <AuthenticatedLayout />;

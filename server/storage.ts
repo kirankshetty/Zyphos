@@ -38,6 +38,7 @@ export interface IStorage {
 
   getCompanies(): Promise<Company[]>;
   getCompany(id: string): Promise<Company | undefined>;
+  getCompanyByShortCode(shortCode: string): Promise<Company | undefined>;
   createCompany(company: InsertCompany): Promise<Company>;
   updateCompany(id: string, company: Partial<InsertCompany>): Promise<Company | undefined>;
   deleteCompany(id: string): Promise<void>;
@@ -179,6 +180,11 @@ export class DatabaseStorage implements IStorage {
 
   async getCompany(id: string): Promise<Company | undefined> {
     const [c] = await db.select().from(companies).where(eq(companies.id, id));
+    return c;
+  }
+
+  async getCompanyByShortCode(shortCode: string): Promise<Company | undefined> {
+    const [c] = await db.select().from(companies).where(eq(companies.shortCode, shortCode));
     return c;
   }
 

@@ -18,6 +18,7 @@ export const companies = pgTable("companies", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   orgName: text("org_name").notNull(),
   orgType: text("org_type").notNull(),
+  shortCode: text("short_code").unique(),
   address: text("address").notNull(),
   country: text("country").notNull(),
   state: text("state").notNull(),

@@ -186,6 +186,18 @@ export async function registerRoutes(
     res.json(list);
   });
 
+  app.get("/api/companies/by-code/:shortCode", async (req, res) => {
+    const c = await storage.getCompanyByShortCode(req.params.shortCode.toLowerCase());
+    if (!c || c.status !== "active") return res.status(404).json({ message: "Company not found" });
+    res.json({
+      id: c.id,
+      orgName: c.orgName,
+      orgType: c.orgType,
+      shortCode: c.shortCode,
+      companyLogoUrl: c.companyLogoUrl,
+    });
+  });
+
   app.get("/api/companies/:id", requireAdmin, async (req, res) => {
     const c = await storage.getCompany(req.params.id);
     if (!c) return res.status(404).json({ message: "Company not found" });
@@ -199,6 +211,7 @@ export async function registerRoutes(
     }
     if (body.creditsBased !== undefined) body.creditsBased = body.creditsBased === "true" || body.creditsBased === true;
     if (body.pauseBilling !== undefined) body.pauseBilling = body.pauseBilling === "true" || body.pauseBilling === true;
+    if (body.shortCode) body.shortCode = body.shortCode.toLowerCase().trim();
     const parsed = insertCompanySchema.safeParse(body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
     const company = await storage.createCompany(parsed.data);
@@ -212,6 +225,7 @@ export async function registerRoutes(
     }
     if (body.creditsBased !== undefined) body.creditsBased = body.creditsBased === "true" || body.creditsBased === true;
     if (body.pauseBilling !== undefined) body.pauseBilling = body.pauseBilling === "true" || body.pauseBilling === true;
+    if (body.shortCode) body.shortCode = body.shortCode.toLowerCase().trim();
     const parsed = insertCompanySchema.partial().safeParse(body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
     const company = await storage.updateCompany(req.params.id, parsed.data);
