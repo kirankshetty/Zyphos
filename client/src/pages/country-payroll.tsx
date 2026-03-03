@@ -43,6 +43,8 @@ import {
   Minus,
   Building2,
   FileText,
+  Eye,
+  Pause,
 } from "lucide-react";
 
 const MONTHS = [
@@ -510,6 +512,32 @@ export default function CountryPayrollPage() {
       toast({ title: err.message || "Failed to copy", variant: "destructive" }),
   });
 
+  const publishMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/country-payroll/${id}/publish`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/country-payroll"] });
+      toast({ title: "Payroll config published" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to publish", variant: "destructive" }),
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/country-payroll/${id}/pause`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/country-payroll"] });
+      toast({ title: "Payroll config paused" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to pause", variant: "destructive" }),
+  });
+
   const generateEngineMutation = useMutation({
     mutationFn: async (config: CountryPayrollConfig) => {
       setGeneratingFor(config.id);
@@ -693,12 +721,23 @@ export default function CountryPayrollPage() {
                     {config.countryName}
                   </CardTitle>
                 </div>
-                <Badge
-                  variant={config.status === "active" ? "default" : "secondary"}
-                  data-testid={`badge-status-${config.id}`}
-                >
-                  {config.status}
-                </Badge>
+                <div className="flex items-center gap-1">
+                  {!isPlatformUser && (
+                    <Badge
+                      variant={(config as any).publishStatus === "published" ? "default" : "outline"}
+                      className={(config as any).publishStatus === "published" ? "bg-green-600" : ""}
+                      data-testid={`badge-publish-${config.id}`}
+                    >
+                      {(config as any).publishStatus === "published" ? "Published" : (config as any).publishStatus === "paused" ? "Paused" : "Draft"}
+                    </Badge>
+                  )}
+                  <Badge
+                    variant={config.status === "active" ? "default" : "secondary"}
+                    data-testid={`badge-status-${config.id}`}
+                  >
+                    {config.status}
+                  </Badge>
+                </div>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -759,6 +798,29 @@ export default function CountryPayrollPage() {
                     </>
                   ) : (
                     <>
+                      {(config as any).publishStatus === "published" ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => pauseMutation.mutate(config.id)}
+                          disabled={pauseMutation.isPending}
+                          data-testid={`button-pause-${config.id}`}
+                        >
+                          <Pause className="h-3 w-3 mr-1" />
+                          {pauseMutation.isPending ? "Pausing..." : "Pause"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          onClick={() => publishMutation.mutate(config.id)}
+                          disabled={publishMutation.isPending}
+                          data-testid={`button-publish-${config.id}`}
+                        >
+                          <Eye className="h-3 w-3 mr-1" />
+                          {publishMutation.isPending ? "Publishing..." : "Publish"}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
