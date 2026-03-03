@@ -1843,12 +1843,12 @@ Ticket Details:
   app.post("/api/ai-workflows/:id/copy", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
-    const original = await storage.getAiOrchestratorWorkflow(req.params.id);
+    const original = await storage.getAiWorkflow(req.params.id);
     if (!original) return res.status(404).json({ message: "Workflow not found" });
     if ((original as any).publishStatus !== "published" && (original as any).companyId !== companyId) {
       return res.status(403).json({ message: "Can only copy published workflows or your own" });
     }
-    const copy = await storage.createAiOrchestratorWorkflow({
+    const copy = await storage.createAiWorkflow({
       name: `${original.name} (Copy)`,
       description: original.description,
       triggerType: original.triggerType,
