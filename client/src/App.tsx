@@ -28,6 +28,10 @@ import EmailServicePage from "@/pages/email-service";
 import AiAgentsPage from "@/pages/ai-agents";
 import OrchestratorPage from "@/pages/orchestrator";
 import ExecutionLogsPage from "@/pages/execution-logs";
+import SubCompaniesPage from "@/pages/sub-companies";
+import CustomerProfilePage from "@/pages/customer-profile";
+import AccountStatementPage from "@/pages/account-statement";
+import NotificationsPage from "@/pages/notifications";
 import CompanyLoginPage from "@/pages/company-login";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -36,7 +40,8 @@ const RESERVED_PATHS = [
   "/payroll", "/data-handling", "/companies", "/roles", "/platform-users",
   "/announcements", "/observability", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
-  "/orchestrator", "/execution-logs", "/api",
+  "/orchestrator", "/execution-logs", "/sub-companies", "/customer-profile",
+  "/account-statement", "/notifications", "/api",
 ];
 
 function AuthenticatedLayout() {
@@ -102,6 +107,10 @@ function AuthenticatedLayout() {
               <Route path="/ai-agents" component={AiAgentsPage} />
               <Route path="/orchestrator" component={OrchestratorPage} />
               <Route path="/execution-logs" component={ExecutionLogsPage} />
+              <Route path="/sub-companies" component={SubCompaniesPage} />
+              <Route path="/customer-profile" component={CustomerProfilePage} />
+              <Route path="/account-statement" component={AccountStatementPage} />
+              <Route path="/notifications" component={NotificationsPage} />
               <Route component={NotFound} />
             </Switch>
           </main>

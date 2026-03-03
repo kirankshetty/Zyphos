@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
 import type { CountryPayrollConfig } from "@shared/schema";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -401,8 +402,17 @@ function SalaryCalculatorDialog({
   );
 }
 
+type PayrollSubscription = {
+  id: string;
+  configId: string;
+  companyId: string;
+  subscribedAt: string;
+};
+
 export default function CountryPayrollPage() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState(defaultFormData);
@@ -411,7 +421,12 @@ export default function CountryPayrollPage() {
   const [generatingFor, setGeneratingFor] = useState<string | null>(null);
 
   const { data: configs, isLoading } = useQuery<CountryPayrollConfig[]>({
-    queryKey: ["/api/country-payroll"],
+    queryKey: [isPlatformUser ? "/api/country-payroll/published" : "/api/country-payroll"],
+  });
+
+  const { data: mySubscriptions = [] } = useQuery<PayrollSubscription[]>({
+    queryKey: ["/api/payroll-config-subscriptions/my"],
+    enabled: isPlatformUser,
   });
 
   const createMutation = useMutation({
@@ -454,6 +469,45 @@ export default function CountryPayrollPage() {
     onError: (err: Error) => {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     },
+  });
+
+  const subscribeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/country-payroll/${id}/subscribe`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll-config-subscriptions/my"] });
+      toast({ title: "Subscribed to payroll config" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to subscribe", variant: "destructive" }),
+  });
+
+  const unsubscribeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/country-payroll/${id}/subscribe`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/payroll-config-subscriptions/my"] });
+      toast({ title: "Unsubscribed from payroll config" });
+    },
+    onError: () =>
+      toast({ title: "Failed to unsubscribe", variant: "destructive" }),
+  });
+
+  const copyMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/country-payroll/${id}/copy`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/country-payroll"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/country-payroll/published"] });
+      toast({ title: "Payroll config copied as local copy" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to copy", variant: "destructive" }),
   });
 
   const generateEngineMutation = useMutation({
@@ -591,16 +645,18 @@ export default function CountryPayrollPage() {
             Manage payroll configurations for different countries with AI-powered calculation engines
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setCalculatorOpen(true)} disabled={!configs?.length} data-testid="button-salary-calculator">
-            <Calculator className="mr-2 h-4 w-4" />
-            Salary Calculator
-          </Button>
-          <Button onClick={openCreate} data-testid="button-create-config">
-            <Plus className="mr-2 h-4 w-4" />
-            Add Country
-          </Button>
-        </div>
+        {!isPlatformUser && (
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setCalculatorOpen(true)} disabled={!configs?.length} data-testid="button-salary-calculator">
+              <Calculator className="mr-2 h-4 w-4" />
+              Salary Calculator
+            </Button>
+            <Button onClick={openCreate} data-testid="button-create-config">
+              <Plus className="mr-2 h-4 w-4" />
+              Add Country
+            </Button>
+          </div>
+        )}
       </div>
 
       {isLoading ? (
@@ -617,11 +673,13 @@ export default function CountryPayrollPage() {
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Globe className="h-12 w-12 text-muted-foreground mb-4" />
             <p className="text-muted-foreground" data-testid="text-empty-state">
-              No country payroll configurations yet
+              {isPlatformUser ? "No published payroll configurations available" : "No country payroll configurations yet"}
             </p>
-            <Button className="mt-4" onClick={openCreate} data-testid="button-empty-create">
-              <Plus className="mr-2 h-4 w-4" />Add Country
-            </Button>
+            {!isPlatformUser && (
+              <Button className="mt-4" onClick={openCreate} data-testid="button-empty-create">
+                <Plus className="mr-2 h-4 w-4" />Add Country
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -667,35 +725,71 @@ export default function CountryPayrollPage() {
                 )}
 
                 <div className="flex items-center gap-1 pt-2 flex-wrap">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => generateEngineMutation.mutate(config)}
-                    disabled={generatingFor === config.id || generateEngineMutation.isPending}
-                    data-testid={`button-generate-engine-${config.id}`}
-                  >
-                    {generatingFor === config.id ? (
-                      <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
-                    ) : (
-                      <><Sparkles className="h-3 w-3 mr-1" />AI Engine</>
-                    )}
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    onClick={() => openEdit(config)}
-                    data-testid={`button-edit-${config.id}`}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    onClick={() => setDeleteConfirmId(config.id)}
-                    data-testid={`button-delete-${config.id}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {isPlatformUser ? (
+                    <>
+                      {mySubscriptions.some(s => s.configId === config.id) ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => unsubscribeMutation.mutate(config.id)}
+                          disabled={unsubscribeMutation.isPending}
+                          data-testid={`button-unsubscribe-${config.id}`}
+                        >
+                          {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          onClick={() => subscribeMutation.mutate(config.id)}
+                          disabled={subscribeMutation.isPending}
+                          data-testid={`button-subscribe-${config.id}`}
+                        >
+                          {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => copyMutation.mutate(config.id)}
+                        disabled={copyMutation.isPending}
+                        data-testid={`button-copy-${config.id}`}
+                      >
+                        {copyMutation.isPending ? "Copying..." : "Copy"}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => generateEngineMutation.mutate(config)}
+                        disabled={generatingFor === config.id || generateEngineMutation.isPending}
+                        data-testid={`button-generate-engine-${config.id}`}
+                      >
+                        {generatingFor === config.id ? (
+                          <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
+                        ) : (
+                          <><Sparkles className="h-3 w-3 mr-1" />AI Engine</>
+                        )}
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => openEdit(config)}
+                        data-testid={`button-edit-${config.id}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => setDeleteConfirmId(config.id)}
+                        data-testid={`button-delete-${config.id}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
                 </div>
               </CardContent>
             </Card>

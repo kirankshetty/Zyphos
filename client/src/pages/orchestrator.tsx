@@ -205,6 +205,20 @@ export default function OrchestratorPage() {
       toast({ title: "Failed to unsubscribe", variant: "destructive" }),
   });
 
+  const copyMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/ai-workflows/${id}/copy`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
+      toast({ title: "Workflow copied as local draft" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to copy workflow", variant: "destructive" }),
+  });
+
   const executeMutation = useMutation({
     mutationFn: async (id: string) => {
       const res = await apiRequest(
@@ -483,30 +497,41 @@ export default function OrchestratorPage() {
 
                   <div className="flex gap-2 mt-2">
                     {isPlatformUser ? (
-                      subscribed ? (
+                      <>
+                        {subscribed ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex-1"
+                            onClick={() => unsubscribeMutation.mutate(workflow.id)}
+                            disabled={unsubscribeMutation.isPending}
+                            data-testid={`button-unsubscribe-workflow-${workflow.id}`}
+                          >
+                            <BellOff className="h-4 w-4 mr-2" />
+                            {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            className="flex-1"
+                            onClick={() => subscribeMutation.mutate(workflow.id)}
+                            disabled={subscribeMutation.isPending}
+                            data-testid={`button-subscribe-workflow-${workflow.id}`}
+                          >
+                            <Bell className="h-4 w-4 mr-2" />
+                            {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"
-                          className="w-full"
-                          onClick={() => unsubscribeMutation.mutate(workflow.id)}
-                          disabled={unsubscribeMutation.isPending}
-                          data-testid={`button-unsubscribe-workflow-${workflow.id}`}
+                          onClick={() => copyMutation.mutate(workflow.id)}
+                          disabled={copyMutation.isPending}
+                          data-testid={`button-copy-workflow-${workflow.id}`}
                         >
-                          <BellOff className="h-4 w-4 mr-2" />
-                          {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                          {copyMutation.isPending ? "Copying..." : "Copy"}
                         </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          className="w-full"
-                          onClick={() => subscribeMutation.mutate(workflow.id)}
-                          disabled={subscribeMutation.isPending}
-                          data-testid={`button-subscribe-workflow-${workflow.id}`}
-                        >
-                          <Bell className="h-4 w-4 mr-2" />
-                          {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
-                        </Button>
-                      )
+                      </>
                     ) : (
                       workflow.isActive && (
                         <Button

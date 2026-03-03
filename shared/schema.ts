@@ -40,6 +40,7 @@ export const companies = pgTable("companies", {
   pauseBilling: boolean("pause_billing").notNull().default(false),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
+  parentCompanyId: varchar("parent_company_id"),
   status: text("status").notNull().default("active"),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -365,6 +366,40 @@ export const aiExecutionLogs = pgTable("ai_execution_logs", {
   completedAt: timestamp("completed_at"),
 });
 
+export const orchestratorRoleMappings = pgTable("orchestrator_role_mappings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  workflowId: varchar("workflow_id").notNull(),
+  roleId: varchar("role_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const notifications = pgTable("notifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  type: text("type").notNull().default("info"),
+  companyId: varchar("company_id"),
+  isRead: boolean("is_read").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const accountTransactions = pgTable("account_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  type: text("type").notNull(),
+  description: text("description").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  currency: text("currency").notNull().default("INR"),
+  referenceId: varchar("reference_id"),
+  status: text("status").notNull().default("completed"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertOrchestratorRoleMappingSchema = createInsertSchema(orchestratorRoleMappings).omit({ id: true, createdAt: true });
+export const insertNotificationSchema = createInsertSchema(notifications).omit({ id: true, createdAt: true });
+export const insertAccountTransactionSchema = createInsertSchema(accountTransactions).omit({ id: true, createdAt: true });
+
 export const insertHelpdeskTicketSchema = createInsertSchema(helpdeskTickets).omit({ id: true, createdAt: true, updatedAt: true, resolvedAt: true, closedAt: true });
 export const insertHelpdeskMessageSchema = createInsertSchema(helpdeskMessages).omit({ id: true, createdAt: true });
 export const insertEmailConfigSchema = createInsertSchema(emailConfigs).omit({ id: true, createdAt: true, updatedAt: true });
@@ -429,6 +464,12 @@ export type InsertWorkflowSubscription = z.infer<typeof insertWorkflowSubscripti
 export type WorkflowSubscription = typeof workflowSubscriptions.$inferSelect;
 export type InsertPayrollConfigSubscription = z.infer<typeof insertPayrollConfigSubscriptionSchema>;
 export type PayrollConfigSubscription = typeof payrollConfigSubscriptions.$inferSelect;
+export type InsertOrchestratorRoleMapping = z.infer<typeof insertOrchestratorRoleMappingSchema>;
+export type OrchestratorRoleMapping = typeof orchestratorRoleMappings.$inferSelect;
+export type InsertNotification = z.infer<typeof insertNotificationSchema>;
+export type Notification = typeof notifications.$inferSelect;
+export type InsertAccountTransaction = z.infer<typeof insertAccountTransactionSchema>;
+export type AccountTransaction = typeof accountTransactions.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

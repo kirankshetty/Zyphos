@@ -18,22 +18,27 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Attendance tracking with location
 - Payroll management
 - Company management (CRUD with logo upload via multer, short code for unique login URLs)
-- Platform Users management (CRUD, password hashing, role assignment, hashcode generation)
+- Sub-Companies management (platform users can create/edit/delete subsidiary companies under their organization)
+- Platform Users management (CRUD, password hashing, role assignment, hashcode generation, sub-company mapping)
 - Roles management (CRUD with granular permissions)
 - User hashcodes (SHA-256 per pay period, auto-generated on user creation)
 - Data Handling Statement page (/data-handling)
 - Announcements management (CRUD with publish action)
+- Notifications management (CRUD with type filtering and read/unread status)
 - Observability dashboard (uptime, module health, alerts, region distribution, revenue stats)
-- Country payroll configuration (per-country tax/salary/deduction setup)
+- Country payroll configuration (per-country tax/salary/deduction setup, publish/subscribe for platform users, copy functionality)
 - Invoice management with templates (line items, auto-calc totals)
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
+- Account Statement page (invoices, transactions, usage/cost/credit details, credit notes)
+- Customer Profile page (view/edit company profile with logo upload)
 - Stripe payment processing integration (products, prices, customers, subscriptions, payment intents, balance)
 - Helpdesk with AI-powered ticket management
 - AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country)
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
 - AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats)
-- Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe)
+- Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe/copy)
+- Orchestrator-to-Role mapping (platform users can map subscribed/local orchestrators to roles)
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
@@ -65,14 +70,16 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
 - `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Support, Notifications, Finance, Operations, Configuration, and Compliance sections
-- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, roles, platform-users, announcements, observability, country-payroll, invoicing, payment-methods, helpdesk, email-service, ai-agents, orchestrator, execution-logs)
+- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, sub-companies, roles, platform-users, announcements, notifications, observability, country-payroll, invoicing, payment-methods, account-statement, customer-profile, helpdesk, email-service, ai-agents, orchestrator, execution-logs)
 
 ## Database Tables
 - users, employees, leave_requests, attendance, job_postings, payroll_records
-- companies, roles, platform_users, user_roles, user_hashcodes
-- announcements, country_payroll_configs, invoice_templates, invoices, payment_methods, platform_alerts
+- companies (with parent_company_id for sub-companies), roles, platform_users, user_roles, user_hashcodes
+- announcements, country_payroll_configs (with publish_status), payroll_config_subscriptions
+- invoice_templates, invoices, payment_methods, platform_alerts
 - helpdesk_tickets, helpdesk_messages, conversations, messages, email_configs
 - ai_agents, ai_orchestrator_workflows, ai_execution_logs, workflow_subscriptions
+- orchestrator_role_mappings, notifications, account_transactions
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes
@@ -84,3 +91,6 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Stripe webhook route MUST be registered BEFORE express.json() middleware (in index.ts)
 - Stripe data lives in `stripe.*` schema — never INSERT/UPDATE/DELETE directly, use Stripe API
 - Companies table has stripe_customer_id and stripe_subscription_id columns for linking to Stripe
+- `normalizePlatformUser()` in routes.ts adds `_isPlatformUser: true` and `companyId`; frontend uses `(user as any)._isPlatformUser` for access control
+- `getSessionCompanyId(req)` returns null for super admins, companyId for platform users
+- SUPER_ADMIN_ONLY_URLS: ["/companies", "/observability", "/data-handling"] in both App.tsx and app-sidebar.tsx

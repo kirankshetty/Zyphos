@@ -1760,5 +1760,207 @@ Ticket Details:
     });
   });
 
+  // --- Sub-Companies ---
+  app.get("/api/sub-companies", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const subs = await storage.getSubCompanies(companyId);
+    res.json(subs);
+  });
+
+  app.post("/api/sub-companies", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const parsed = insertCompanySchema.safeParse({ ...req.body, parentCompanyId: companyId });
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const sub = await storage.createCompany(parsed.data);
+    res.status(201).json(sub);
+  });
+
+  app.post("/api/sub-companies/with-logo", requireAdmin, upload.single("companyLogo"), async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const body = { ...req.body, parentCompanyId: companyId };
+    if (req.body.creditsBased) body.creditsBased = req.body.creditsBased === "true";
+    if (req.body.pauseBilling) body.pauseBilling = req.body.pauseBilling === "true";
+    if (req.file) body.companyLogoUrl = `/uploads/${req.file.filename}`;
+    const parsed = insertCompanySchema.safeParse(body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const sub = await storage.createCompany(parsed.data);
+    res.status(201).json(sub);
+  });
+
+  app.patch("/api/sub-companies/:id", requireAdmin, upload.single("companyLogo"), async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const existing = await storage.getCompany(req.params.id);
+    if (!existing || existing.parentCompanyId !== companyId) return res.status(404).json({ message: "Sub-company not found" });
+    const body = { ...req.body };
+    if (body.creditsBased) body.creditsBased = body.creditsBased === "true";
+    if (body.pauseBilling) body.pauseBilling = body.pauseBilling === "true";
+    if (req.file) body.companyLogoUrl = `/uploads/${req.file.filename}`;
+    const updated = await storage.updateCompany(req.params.id, body);
+    res.json(updated);
+  });
+
+  app.delete("/api/sub-companies/:id", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const existing = await storage.getCompany(req.params.id);
+    if (!existing || existing.parentCompanyId !== companyId) return res.status(404).json({ message: "Sub-company not found" });
+    await storage.deleteCompany(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Orchestrator Role Mappings ---
+  app.get("/api/orchestrator-role-mappings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const mappings = await storage.getOrchestratorRoleMappings(companyId);
+    res.json(mappings);
+  });
+
+  app.get("/api/orchestrator-role-mappings/:workflowId", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const mappings = await storage.getOrchestratorRoleMappingsByWorkflow(req.params.workflowId, companyId);
+    res.json(mappings);
+  });
+
+  app.post("/api/orchestrator-role-mappings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const mapping = await storage.createOrchestratorRoleMapping({ ...req.body, companyId });
+    res.status(201).json(mapping);
+  });
+
+  app.delete("/api/orchestrator-role-mappings/:id", requireAdmin, async (req, res) => {
+    await storage.deleteOrchestratorRoleMapping(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Copy Orchestrator Workflow ---
+  app.post("/api/ai-workflows/:id/copy", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const original = await storage.getAiOrchestratorWorkflow(req.params.id);
+    if (!original) return res.status(404).json({ message: "Workflow not found" });
+    if ((original as any).publishStatus !== "published" && (original as any).companyId !== companyId) {
+      return res.status(403).json({ message: "Can only copy published workflows or your own" });
+    }
+    const copy = await storage.createAiOrchestratorWorkflow({
+      name: `${original.name} (Copy)`,
+      description: original.description,
+      triggerType: original.triggerType,
+      steps: original.steps,
+      isActive: false,
+      companyId,
+    } as any);
+    res.status(201).json(copy);
+  });
+
+  // --- Copy Country Payroll Config ---
+  app.post("/api/country-payroll/:id/copy", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const original = await storage.getCountryPayrollConfig(req.params.id);
+    if (!original) return res.status(404).json({ message: "Config not found" });
+    if ((original as any).publishStatus !== "published") {
+      return res.status(403).json({ message: "Can only copy published payroll configs" });
+    }
+    const copy = await storage.createCountryPayrollConfig({
+      countryCode: `${original.countryCode}-${companyId.substring(0, 4)}`,
+      countryName: `${original.countryName} (Copy)`,
+      currency: original.currency,
+      taxStructure: original.taxStructure,
+      salaryComponents: original.salaryComponents,
+      deductions: original.deductions,
+      statutoryRequirements: original.statutoryRequirements,
+      fiscalYearStart: original.fiscalYearStart,
+      payFrequency: original.payFrequency,
+      status: original.status,
+    });
+    res.status(201).json(copy);
+  });
+
+  // --- Notifications ---
+  app.get("/api/notifications", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getNotifications(companyId || undefined);
+    res.json(list);
+  });
+
+  app.post("/api/notifications", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const { title, message, type } = req.body;
+    if (!title || !message) return res.status(400).json({ message: "Title and message are required" });
+    const notification = await storage.createNotification({
+      title,
+      message,
+      type: type || "info",
+      companyId: companyId || null,
+    });
+    res.status(201).json(notification);
+  });
+
+  app.post("/api/notifications/:id/read", requireAdmin, async (req, res) => {
+    await storage.markNotificationRead(req.params.id);
+    res.json({ message: "Marked as read" });
+  });
+
+  app.delete("/api/notifications/:id", requireAdmin, async (req, res) => {
+    await storage.deleteNotification(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  // --- Account Statement / Transactions ---
+  app.get("/api/account-transactions", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const txs = await storage.getAccountTransactions(companyId);
+    res.json(txs);
+  });
+
+  app.get("/api/account-statement", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const [transactions, companyInvoices, company] = await Promise.all([
+      storage.getAccountTransactions(companyId),
+      storage.getInvoices(),
+      storage.getCompany(companyId),
+    ]);
+    const filteredInvoices = companyInvoices.filter((inv: any) => inv.companyId === companyId);
+    const totalBilled = filteredInvoices.reduce((sum: number, inv: any) => sum + parseFloat(inv.totalAmount || "0"), 0);
+    const totalPaid = filteredInvoices.filter((inv: any) => inv.status === "paid").reduce((sum: number, inv: any) => sum + parseFloat(inv.totalAmount || "0"), 0);
+    const creditTransactions = transactions.filter((t: any) => t.type === "credit");
+    const totalCredits = creditTransactions.reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
+    res.json({
+      invoices: filteredInvoices,
+      transactions,
+      summary: { totalBilled, totalPaid, outstanding: totalBilled - totalPaid, totalCredits },
+      company: company ? { name: company.orgName, currency: company.currency, creditsBased: company.creditsBased } : null,
+    });
+  });
+
+  // --- Customer Profile ---
+  app.get("/api/customer-profile", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const company = await storage.getCompany(companyId);
+    if (!company) return res.status(404).json({ message: "Company not found" });
+    res.json(company);
+  });
+
+  app.patch("/api/customer-profile", requireAdmin, upload.single("companyLogo"), async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const body = { ...req.body };
+    if (body.creditsBased) body.creditsBased = body.creditsBased === "true";
+    if (body.pauseBilling) body.pauseBilling = body.pauseBilling === "true";
+    if (req.file) body.companyLogoUrl = `/uploads/${req.file.filename}`;
+    const updated = await storage.updateCompany(companyId, body);
+    res.json(updated);
+  });
+
   return httpServer;
 }

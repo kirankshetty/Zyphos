@@ -15,7 +15,7 @@ import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
-  Bot, GitBranch, ScrollText
+  Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -32,18 +32,21 @@ const mainNav = [
 
 const adminNav = [
   { title: "Companies", url: "/companies", icon: Building2 },
+  { title: "Sub-Companies", url: "/sub-companies", icon: Building },
   { title: "Platform Users", url: "/platform-users", icon: UserCog },
   { title: "Roles", url: "/roles", icon: ShieldCheck },
 ];
 
 const notificationsNav = [
   { title: "Announcements", url: "/announcements", icon: Megaphone },
+  { title: "Notifications", url: "/notifications", icon: Bell },
 ];
 
 const financeNav = [
   { title: "Country Payroll", url: "/country-payroll", icon: Globe },
   { title: "Invoicing", url: "/invoicing", icon: FileText },
   { title: "Payment Methods", url: "/payment-methods", icon: CreditCard },
+  { title: "Account Statement", url: "/account-statement", icon: Receipt },
 ];
 
 const supportNav = [
@@ -62,6 +65,7 @@ const configurationNav = [
 ];
 
 const settingsNav = [
+  { title: "Customer Profile", url: "/customer-profile", icon: UserCircle },
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 

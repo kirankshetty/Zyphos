@@ -6,6 +6,7 @@ import {
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
+  orchestratorRoleMappings, notifications, accountTransactions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -31,6 +32,9 @@ import {
   type WorkflowSubscription, type InsertWorkflowSubscription,
   type PayrollConfigSubscription, type InsertPayrollConfigSubscription,
   type AiExecutionLog, type InsertAiExecutionLog,
+  type OrchestratorRoleMapping, type InsertOrchestratorRoleMapping,
+  type Notification, type InsertNotification,
+  type AccountTransaction, type InsertAccountTransaction,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -170,6 +174,21 @@ export interface IStorage {
   getPayrollConfigSubscriptionsByCompany(companyId: string): Promise<PayrollConfigSubscription[]>;
   createPayrollConfigSubscription(sub: InsertPayrollConfigSubscription): Promise<PayrollConfigSubscription>;
   deletePayrollConfigSubscription(configId: string, companyId: string): Promise<void>;
+
+  getSubCompanies(parentCompanyId: string): Promise<Company[]>;
+
+  getOrchestratorRoleMappings(companyId: string): Promise<OrchestratorRoleMapping[]>;
+  getOrchestratorRoleMappingsByWorkflow(workflowId: string, companyId: string): Promise<OrchestratorRoleMapping[]>;
+  createOrchestratorRoleMapping(mapping: InsertOrchestratorRoleMapping): Promise<OrchestratorRoleMapping>;
+  deleteOrchestratorRoleMapping(id: string): Promise<void>;
+
+  getNotifications(companyId?: string): Promise<Notification[]>;
+  createNotification(notification: InsertNotification): Promise<Notification>;
+  markNotificationRead(id: string): Promise<void>;
+  deleteNotification(id: string): Promise<void>;
+
+  getAccountTransactions(companyId: string): Promise<AccountTransaction[]>;
+  createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -707,6 +726,58 @@ export class DatabaseStorage implements IStorage {
     await db.delete(payrollConfigSubscriptions).where(
       and(eq(payrollConfigSubscriptions.configId, configId), eq(payrollConfigSubscriptions.companyId, companyId))
     );
+  }
+
+  async getSubCompanies(parentCompanyId: string): Promise<Company[]> {
+    return db.select().from(companies).where(eq(companies.parentCompanyId, parentCompanyId));
+  }
+
+  async getOrchestratorRoleMappings(companyId: string): Promise<OrchestratorRoleMapping[]> {
+    return db.select().from(orchestratorRoleMappings).where(eq(orchestratorRoleMappings.companyId, companyId));
+  }
+
+  async getOrchestratorRoleMappingsByWorkflow(workflowId: string, companyId: string): Promise<OrchestratorRoleMapping[]> {
+    return db.select().from(orchestratorRoleMappings).where(
+      and(eq(orchestratorRoleMappings.workflowId, workflowId), eq(orchestratorRoleMappings.companyId, companyId))
+    );
+  }
+
+  async createOrchestratorRoleMapping(mapping: InsertOrchestratorRoleMapping): Promise<OrchestratorRoleMapping> {
+    const [created] = await db.insert(orchestratorRoleMappings).values(mapping).returning();
+    return created;
+  }
+
+  async deleteOrchestratorRoleMapping(id: string): Promise<void> {
+    await db.delete(orchestratorRoleMappings).where(eq(orchestratorRoleMappings.id, id));
+  }
+
+  async getNotifications(companyId?: string): Promise<Notification[]> {
+    if (companyId) {
+      return db.select().from(notifications).where(eq(notifications.companyId, companyId)).orderBy(desc(notifications.createdAt));
+    }
+    return db.select().from(notifications).orderBy(desc(notifications.createdAt));
+  }
+
+  async createNotification(notification: InsertNotification): Promise<Notification> {
+    const [created] = await db.insert(notifications).values(notification).returning();
+    return created;
+  }
+
+  async markNotificationRead(id: string): Promise<void> {
+    await db.update(notifications).set({ isRead: true }).where(eq(notifications.id, id));
+  }
+
+  async deleteNotification(id: string): Promise<void> {
+    await db.delete(notifications).where(eq(notifications.id, id));
+  }
+
+  async getAccountTransactions(companyId: string): Promise<AccountTransaction[]> {
+    return db.select().from(accountTransactions).where(eq(accountTransactions.companyId, companyId)).orderBy(desc(accountTransactions.createdAt));
+  }
+
+  async createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction> {
+    const [created] = await db.insert(accountTransactions).values(tx).returning();
+    return created;
   }
 }
 
