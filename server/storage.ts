@@ -5,7 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
-  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs,
+  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -28,6 +28,7 @@ import {
   type EmailConfig, type InsertEmailConfig,
   type AiAgent, type InsertAiAgent,
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
+  type WorkflowSubscription, type InsertWorkflowSubscription,
   type AiExecutionLog, type InsertAiExecutionLog,
 } from "@shared/schema";
 
@@ -156,6 +157,12 @@ export interface IStorage {
   getAiExecutionLogs(): Promise<AiExecutionLog[]>;
   createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog>;
   updateAiExecutionLog(id: string, data: Partial<AiExecutionLog>): Promise<AiExecutionLog | undefined>;
+
+  getPublishedWorkflows(): Promise<AiOrchestratorWorkflow[]>;
+  getWorkflowSubscriptions(workflowId: string): Promise<WorkflowSubscription[]>;
+  getWorkflowSubscriptionsByCompany(companyId: string): Promise<WorkflowSubscription[]>;
+  createWorkflowSubscription(sub: InsertWorkflowSubscription): Promise<WorkflowSubscription>;
+  deleteWorkflowSubscription(workflowId: string, companyId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -647,6 +654,29 @@ export class DatabaseStorage implements IStorage {
   async updateAiExecutionLog(id: string, data: Partial<AiExecutionLog>): Promise<AiExecutionLog | undefined> {
     const [updated] = await db.update(aiExecutionLogs).set(data).where(eq(aiExecutionLogs.id, id)).returning();
     return updated;
+  }
+
+  async getPublishedWorkflows(): Promise<AiOrchestratorWorkflow[]> {
+    return db.select().from(aiOrchestratorWorkflows).where(eq(aiOrchestratorWorkflows.publishStatus, "published"));
+  }
+
+  async getWorkflowSubscriptions(workflowId: string): Promise<WorkflowSubscription[]> {
+    return db.select().from(workflowSubscriptions).where(eq(workflowSubscriptions.workflowId, workflowId));
+  }
+
+  async getWorkflowSubscriptionsByCompany(companyId: string): Promise<WorkflowSubscription[]> {
+    return db.select().from(workflowSubscriptions).where(eq(workflowSubscriptions.companyId, companyId));
+  }
+
+  async createWorkflowSubscription(sub: InsertWorkflowSubscription): Promise<WorkflowSubscription> {
+    const [created] = await db.insert(workflowSubscriptions).values(sub).returning();
+    return created;
+  }
+
+  async deleteWorkflowSubscription(workflowId: string, companyId: string): Promise<void> {
+    await db.delete(workflowSubscriptions).where(
+      and(eq(workflowSubscriptions.workflowId, workflowId), eq(workflowSubscriptions.companyId, companyId))
+    );
   }
 }
 

@@ -1432,6 +1432,11 @@ Ticket Details:
     res.json(workflows);
   });
 
+  app.get("/api/ai-workflows/published", requireAdmin, async (_req, res) => {
+    const workflows = await storage.getPublishedWorkflows();
+    res.json(workflows);
+  });
+
   app.get("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
     const wf = await storage.getAiWorkflow(req.params.id);
     if (!wf) return res.status(404).json({ message: "Workflow not found" });
@@ -1456,6 +1461,57 @@ Ticket Details:
   app.delete("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
     await storage.deleteAiWorkflow(req.params.id);
     res.json({ message: "Deleted" });
+  });
+
+  app.post("/api/ai-workflows/:id/publish", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || (user.role !== "admin" && user.role !== "super-admin")) {
+      return res.status(403).json({ message: "Only super administrators can publish workflows" });
+    }
+    const wf = await storage.updateAiWorkflow(req.params.id, { publishStatus: "published" } as any);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    res.json(wf);
+  });
+
+  app.post("/api/ai-workflows/:id/pause", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || (user.role !== "admin" && user.role !== "super-admin")) {
+      return res.status(403).json({ message: "Only super administrators can pause workflows" });
+    }
+    const wf = await storage.updateAiWorkflow(req.params.id, { publishStatus: "paused" } as any);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    res.json(wf);
+  });
+
+  app.get("/api/ai-workflows/:id/subscriptions", requireAdmin, async (req, res) => {
+    const subs = await storage.getWorkflowSubscriptions(req.params.id);
+    res.json(subs);
+  });
+
+  app.get("/api/workflow-subscriptions/my", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const subs = await storage.getWorkflowSubscriptionsByCompany(companyId);
+    res.json(subs);
+  });
+
+  app.post("/api/ai-workflows/:id/subscribe", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const wf = await storage.getAiWorkflow(req.params.id);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    if (wf.publishStatus !== "published") return res.status(400).json({ message: "Workflow is not published" });
+    const existing = await storage.getWorkflowSubscriptions(req.params.id);
+    if (existing.some(s => s.companyId === companyId)) return res.status(400).json({ message: "Already subscribed" });
+    const sub = await storage.createWorkflowSubscription({ workflowId: req.params.id, companyId });
+    res.json(sub);
+  });
+
+  app.delete("/api/ai-workflows/:id/subscribe", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    await storage.deleteWorkflowSubscription(req.params.id, companyId);
+    res.json({ message: "Unsubscribed" });
   });
 
   app.post("/api/ai-workflows/:id/execute", requireAdmin, async (req, res) => {

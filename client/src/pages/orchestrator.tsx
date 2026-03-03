@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useAuth } from "@/lib/auth";
 import type { AiOrchestratorWorkflow, AiAgent } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,10 @@ import {
   Play,
   ArrowDown,
   Settings,
+  Globe,
+  Pause,
+  Bell,
+  BellOff,
 } from "lucide-react";
 
 interface WorkflowStep {
@@ -49,7 +54,28 @@ interface WorkflowStep {
   stopOnError: boolean;
 }
 
+type WorkflowSubscription = {
+  id: string;
+  workflowId: string;
+  companyId: string;
+  subscribedAt: string;
+};
+
+function getPublishBadge(status: string) {
+  switch (status) {
+    case "published":
+      return <Badge className="bg-emerald-600 dark:bg-emerald-500">Published</Badge>;
+    case "paused":
+      return <Badge variant="secondary" className="text-amber-600 dark:text-amber-400">Paused</Badge>;
+    default:
+      return <Badge variant="outline">Draft</Badge>;
+  }
+}
+
 export default function OrchestratorPage() {
+  const { user } = useAuth();
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingWorkflow, setEditingWorkflow] =
     useState<AiOrchestratorWorkflow | null>(null);
@@ -71,11 +97,16 @@ export default function OrchestratorPage() {
   const { data: workflows = [], isLoading } = useQuery<
     AiOrchestratorWorkflow[]
   >({
-    queryKey: ["/api/ai-workflows"],
+    queryKey: [isPlatformUser ? "/api/ai-workflows/published" : "/api/ai-workflows"],
   });
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
+  });
+
+  const { data: mySubscriptions = [] } = useQuery<WorkflowSubscription[]>({
+    queryKey: ["/api/workflow-subscriptions/my"],
+    enabled: isPlatformUser,
   });
 
   const createMutation = useMutation({
@@ -119,6 +150,59 @@ export default function OrchestratorPage() {
     },
     onError: () =>
       toast({ title: "Failed to delete workflow", variant: "destructive" }),
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/ai-workflows/${id}/publish`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
+      toast({ title: "Workflow published" });
+    },
+    onError: () =>
+      toast({ title: "Failed to publish workflow", variant: "destructive" }),
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/ai-workflows/${id}/pause`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
+      toast({ title: "Workflow paused" });
+    },
+    onError: () =>
+      toast({ title: "Failed to pause workflow", variant: "destructive" }),
+  });
+
+  const subscribeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("POST", `/api/ai-workflows/${id}/subscribe`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/workflow-subscriptions/my"] });
+      toast({ title: "Subscribed to workflow" });
+    },
+    onError: (err: Error) =>
+      toast({ title: err.message || "Failed to subscribe", variant: "destructive" }),
+  });
+
+  const unsubscribeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/ai-workflows/${id}/subscribe`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/workflow-subscriptions/my"] });
+      toast({ title: "Unsubscribed from workflow" });
+    },
+    onError: () =>
+      toast({ title: "Failed to unsubscribe", variant: "destructive" }),
   });
 
   const executeMutation = useMutation({
@@ -220,6 +304,10 @@ export default function OrchestratorPage() {
     return agent?.name || agentId;
   }
 
+  function isSubscribed(workflowId: string) {
+    return mySubscriptions.some((s) => s.workflowId === workflowId);
+  }
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-4" data-testid="loading-orchestrator">
@@ -241,11 +329,16 @@ export default function OrchestratorPage() {
           <h1 className="text-2xl font-semibold" data-testid="text-page-title">
             Orchestrator
           </h1>
+          {isPlatformUser && (
+            <Badge variant="outline" className="ml-2">Subscription View</Badge>
+          )}
         </div>
-        <Button onClick={openCreateDialog} data-testid="button-create-workflow">
-          <Plus className="h-4 w-4 mr-2" />
-          Create Workflow
-        </Button>
+        {!isPlatformUser && (
+          <Button onClick={openCreateDialog} data-testid="button-create-workflow">
+            <Plus className="h-4 w-4 mr-2" />
+            Create Workflow
+          </Button>
+        )}
       </div>
 
       {workflows.length === 0 ? (
@@ -256,7 +349,9 @@ export default function OrchestratorPage() {
               className="text-muted-foreground"
               data-testid="text-empty-state"
             >
-              No workflows yet. Create one to get started.
+              {isPlatformUser
+                ? "No published workflows available for subscription."
+                : "No workflows yet. Create one to get started."}
             </p>
           </CardContent>
         </Card>
@@ -264,6 +359,7 @@ export default function OrchestratorPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {workflows.map((workflow) => {
             const steps = (workflow.steps as any[]) || [];
+            const subscribed = isPlatformUser && isSubscribed(workflow.id);
             return (
               <Card
                 key={workflow.id}
@@ -287,34 +383,54 @@ export default function OrchestratorPage() {
                         </p>
                       )}
                     </div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          data-testid={`button-workflow-menu-${workflow.id}`}
-                        >
-                          <MoreVertical className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => openEditDialog(workflow)}
-                          data-testid={`button-edit-workflow-${workflow.id}`}
-                        >
-                          <Pencil className="h-4 w-4 mr-2" />
-                          Edit
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => deleteMutation.mutate(workflow.id)}
-                          className="text-destructive"
-                          data-testid={`button-delete-workflow-${workflow.id}`}
-                        >
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {!isPlatformUser && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            data-testid={`button-workflow-menu-${workflow.id}`}
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() => openEditDialog(workflow)}
+                            data-testid={`button-edit-workflow-${workflow.id}`}
+                          >
+                            <Pencil className="h-4 w-4 mr-2" />
+                            Edit
+                          </DropdownMenuItem>
+                          {workflow.publishStatus !== "published" && (
+                            <DropdownMenuItem
+                              onClick={() => publishMutation.mutate(workflow.id)}
+                              data-testid={`button-publish-workflow-${workflow.id}`}
+                            >
+                              <Globe className="h-4 w-4 mr-2" />
+                              Publish
+                            </DropdownMenuItem>
+                          )}
+                          {workflow.publishStatus === "published" && (
+                            <DropdownMenuItem
+                              onClick={() => pauseMutation.mutate(workflow.id)}
+                              data-testid={`button-pause-workflow-${workflow.id}`}
+                            >
+                              <Pause className="h-4 w-4 mr-2" />
+                              Pause
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            onClick={() => deleteMutation.mutate(workflow.id)}
+                            className="text-destructive"
+                            data-testid={`button-delete-workflow-${workflow.id}`}
+                          >
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
@@ -336,6 +452,9 @@ export default function OrchestratorPage() {
                     >
                       {steps.length} step{steps.length !== 1 ? "s" : ""}
                     </Badge>
+                    <span data-testid={`badge-workflow-publish-${workflow.id}`}>
+                      {getPublishBadge(workflow.publishStatus)}
+                    </span>
                   </div>
 
                   {steps.length > 0 && (
@@ -362,21 +481,50 @@ export default function OrchestratorPage() {
                     </div>
                   )}
 
-                  {workflow.isActive && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full mt-2"
-                      onClick={() => {
-                        setExecutingWorkflowId(workflow.id);
-                        setExecuteDialogOpen(true);
-                      }}
-                      data-testid={`button-execute-workflow-${workflow.id}`}
-                    >
-                      <Play className="h-4 w-4 mr-2" />
-                      Execute
-                    </Button>
-                  )}
+                  <div className="flex gap-2 mt-2">
+                    {isPlatformUser ? (
+                      subscribed ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => unsubscribeMutation.mutate(workflow.id)}
+                          disabled={unsubscribeMutation.isPending}
+                          data-testid={`button-unsubscribe-workflow-${workflow.id}`}
+                        >
+                          <BellOff className="h-4 w-4 mr-2" />
+                          {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          className="w-full"
+                          onClick={() => subscribeMutation.mutate(workflow.id)}
+                          disabled={subscribeMutation.isPending}
+                          data-testid={`button-subscribe-workflow-${workflow.id}`}
+                        >
+                          <Bell className="h-4 w-4 mr-2" />
+                          {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                        </Button>
+                      )
+                    ) : (
+                      workflow.isActive && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => {
+                            setExecutingWorkflowId(workflow.id);
+                            setExecuteDialogOpen(true);
+                          }}
+                          data-testid={`button-execute-workflow-${workflow.id}`}
+                        >
+                          <Play className="h-4 w-4 mr-2" />
+                          Execute
+                        </Button>
+                      )
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             );

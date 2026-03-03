@@ -33,6 +33,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
 - AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats)
+- Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe)
 
 ## Data Security Guardrails
 - All API response bodies are redacted from logs (`[REDACTED - sensitive data]`)
@@ -71,7 +72,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - companies, roles, platform_users, user_roles, user_hashcodes
 - announcements, country_payroll_configs, invoice_templates, invoices, payment_methods, platform_alerts
 - helpdesk_tickets, helpdesk_messages, conversations, messages, email_configs
-- ai_agents, ai_orchestrator_workflows, ai_execution_logs
+- ai_agents, ai_orchestrator_workflows, ai_execution_logs, workflow_subscriptions
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes

@@ -328,8 +328,16 @@ export const aiOrchestratorWorkflows = pgTable("ai_orchestrator_workflows", {
   triggerType: text("trigger_type").notNull().default("manual"),
   steps: jsonb("steps").notNull().default([]),
   isActive: boolean("is_active").notNull().default(true),
+  publishStatus: text("publish_status").notNull().default("draft"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const workflowSubscriptions = pgTable("workflow_subscriptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  workflowId: varchar("workflow_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  subscribedAt: timestamp("subscribed_at").defaultNow(),
 });
 
 export const aiExecutionLogs = pgTable("ai_execution_logs", {
@@ -355,6 +363,7 @@ export const insertEmailConfigSchema = createInsertSchema(emailConfigs).omit({ i
 export const insertAiAgentSchema = createInsertSchema(aiAgents).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAiOrchestratorWorkflowSchema = createInsertSchema(aiOrchestratorWorkflows).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAiExecutionLogSchema = createInsertSchema(aiExecutionLogs).omit({ id: true, startedAt: true, completedAt: true });
+export const insertWorkflowSubscriptionSchema = createInsertSchema(workflowSubscriptions).omit({ id: true, subscribedAt: true });
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -407,6 +416,8 @@ export type InsertAiOrchestratorWorkflow = z.infer<typeof insertAiOrchestratorWo
 export type AiOrchestratorWorkflow = typeof aiOrchestratorWorkflows.$inferSelect;
 export type InsertAiExecutionLog = z.infer<typeof insertAiExecutionLogSchema>;
 export type AiExecutionLog = typeof aiExecutionLogs.$inferSelect;
+export type InsertWorkflowSubscription = z.infer<typeof insertWorkflowSubscriptionSchema>;
+export type WorkflowSubscription = typeof workflowSubscriptions.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";
