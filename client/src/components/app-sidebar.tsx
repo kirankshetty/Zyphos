@@ -70,6 +70,10 @@ const settingsNav = [
 ];
 
 const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"];
+const PLATFORM_USER_ONLY_URLS = [
+  "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
+  "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
+];
 
 export function AppSidebar() {
   const [location] = useLocation();
@@ -77,7 +81,9 @@ export function AppSidebar() {
   const isPlatformUser = !!(user as any)?._isPlatformUser;
 
   const filterNav = (items: typeof mainNav) =>
-    isPlatformUser ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url)) : items;
+    isPlatformUser
+      ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url))
+      : items.filter(i => !PLATFORM_USER_ONLY_URLS.includes(i.url));
 
   return (
     <Sidebar>
@@ -93,11 +99,12 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent>
+        {filterNav(mainNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Main</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {mainNav.map((item) => {
+              {filterNav(mainNav).map((item) => {
                 const isActive = item.url === "/" ? location === "/" : location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -117,6 +124,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         <SidebarGroup>
           <SidebarGroupLabel>Administration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -165,11 +173,12 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        {filterNav(notificationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Notifications</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {notificationsNav.map((item) => {
+              {filterNav(notificationsNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -189,11 +198,13 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
+        {filterNav(financeNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Finance</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {financeNav.map((item) => {
+              {filterNav(financeNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -213,6 +224,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         {filterNav(operationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Operations</SidebarGroupLabel>

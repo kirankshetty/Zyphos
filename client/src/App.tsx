@@ -65,10 +65,23 @@ function AuthenticatedLayout() {
 
   const isPlatformUser = !!(user as any)?._isPlatformUser;
   const SUPER_ADMIN_ONLY = ["/companies", "/observability", "/data-handling"];
+  const PLATFORM_USER_ONLY = [
+    "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
+    "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
+  ];
   const isSuperAdminOnlyRoute = SUPER_ADMIN_ONLY.some(p => location.startsWith(p));
+  const isPlatformUserOnlyRoute = PLATFORM_USER_ONLY.some(p => location.startsWith(p));
 
   if (isPlatformUser && isSuperAdminOnlyRoute) {
     return <Redirect to="/" />;
+  }
+
+  if (!isPlatformUser && isPlatformUserOnlyRoute) {
+    return <Redirect to="/companies" />;
+  }
+
+  if (!isPlatformUser && location === "/") {
+    return <Redirect to="/companies" />;
   }
 
   const style = {
