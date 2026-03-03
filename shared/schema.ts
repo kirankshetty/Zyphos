@@ -180,7 +180,15 @@ export const countryPayrollConfigs = pgTable("country_payroll_configs", {
   fiscalYearStart: text("fiscal_year_start").notNull().default("January"),
   payFrequency: text("pay_frequency").notNull().default("monthly"),
   status: text("status").notNull().default("active"),
+  publishStatus: text("publish_status").notNull().default("draft"),
   createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const payrollConfigSubscriptions = pgTable("payroll_config_subscriptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  configId: varchar("config_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  subscribedAt: timestamp("subscribed_at").defaultNow(),
 });
 
 export const invoiceTemplates = pgTable("invoice_templates", {
@@ -364,6 +372,7 @@ export const insertAiAgentSchema = createInsertSchema(aiAgents).omit({ id: true,
 export const insertAiOrchestratorWorkflowSchema = createInsertSchema(aiOrchestratorWorkflows).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAiExecutionLogSchema = createInsertSchema(aiExecutionLogs).omit({ id: true, startedAt: true, completedAt: true });
 export const insertWorkflowSubscriptionSchema = createInsertSchema(workflowSubscriptions).omit({ id: true, subscribedAt: true });
+export const insertPayrollConfigSubscriptionSchema = createInsertSchema(payrollConfigSubscriptions).omit({ id: true, subscribedAt: true });
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -418,6 +427,8 @@ export type InsertAiExecutionLog = z.infer<typeof insertAiExecutionLogSchema>;
 export type AiExecutionLog = typeof aiExecutionLogs.$inferSelect;
 export type InsertWorkflowSubscription = z.infer<typeof insertWorkflowSubscriptionSchema>;
 export type WorkflowSubscription = typeof workflowSubscriptions.$inferSelect;
+export type InsertPayrollConfigSubscription = z.infer<typeof insertPayrollConfigSubscriptionSchema>;
+export type PayrollConfigSubscription = typeof payrollConfigSubscriptions.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

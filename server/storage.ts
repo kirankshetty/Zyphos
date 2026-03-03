@@ -5,7 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
-  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions,
+  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -29,6 +29,7 @@ import {
   type AiAgent, type InsertAiAgent,
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
   type WorkflowSubscription, type InsertWorkflowSubscription,
+  type PayrollConfigSubscription, type InsertPayrollConfigSubscription,
   type AiExecutionLog, type InsertAiExecutionLog,
 } from "@shared/schema";
 
@@ -163,6 +164,12 @@ export interface IStorage {
   getWorkflowSubscriptionsByCompany(companyId: string): Promise<WorkflowSubscription[]>;
   createWorkflowSubscription(sub: InsertWorkflowSubscription): Promise<WorkflowSubscription>;
   deleteWorkflowSubscription(workflowId: string, companyId: string): Promise<void>;
+
+  getPublishedPayrollConfigs(): Promise<CountryPayrollConfig[]>;
+  getPayrollConfigSubscriptions(configId: string): Promise<PayrollConfigSubscription[]>;
+  getPayrollConfigSubscriptionsByCompany(companyId: string): Promise<PayrollConfigSubscription[]>;
+  createPayrollConfigSubscription(sub: InsertPayrollConfigSubscription): Promise<PayrollConfigSubscription>;
+  deletePayrollConfigSubscription(configId: string, companyId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -676,6 +683,29 @@ export class DatabaseStorage implements IStorage {
   async deleteWorkflowSubscription(workflowId: string, companyId: string): Promise<void> {
     await db.delete(workflowSubscriptions).where(
       and(eq(workflowSubscriptions.workflowId, workflowId), eq(workflowSubscriptions.companyId, companyId))
+    );
+  }
+
+  async getPublishedPayrollConfigs(): Promise<CountryPayrollConfig[]> {
+    return db.select().from(countryPayrollConfigs).where(eq(countryPayrollConfigs.publishStatus, "published"));
+  }
+
+  async getPayrollConfigSubscriptions(configId: string): Promise<PayrollConfigSubscription[]> {
+    return db.select().from(payrollConfigSubscriptions).where(eq(payrollConfigSubscriptions.configId, configId));
+  }
+
+  async getPayrollConfigSubscriptionsByCompany(companyId: string): Promise<PayrollConfigSubscription[]> {
+    return db.select().from(payrollConfigSubscriptions).where(eq(payrollConfigSubscriptions.companyId, companyId));
+  }
+
+  async createPayrollConfigSubscription(sub: InsertPayrollConfigSubscription): Promise<PayrollConfigSubscription> {
+    const [created] = await db.insert(payrollConfigSubscriptions).values(sub).returning();
+    return created;
+  }
+
+  async deletePayrollConfigSubscription(configId: string, companyId: string): Promise<void> {
+    await db.delete(payrollConfigSubscriptions).where(
+      and(eq(payrollConfigSubscriptions.configId, configId), eq(payrollConfigSubscriptions.companyId, companyId))
     );
   }
 }

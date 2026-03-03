@@ -576,6 +576,57 @@ export async function registerRoutes(
     res.json(list);
   });
 
+  app.get("/api/country-payroll/published", requireAdmin, async (_req, res) => {
+    const list = await storage.getPublishedPayrollConfigs();
+    res.json(list);
+  });
+
+  app.post("/api/country-payroll/:id/publish", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || (user.role !== "admin" && user.role !== "super-admin")) {
+      return res.status(403).json({ message: "Only super administrators can publish payroll configs" });
+    }
+    const config = await storage.updateCountryPayrollConfig(req.params.id, { publishStatus: "published" } as any);
+    if (!config) return res.status(404).json({ message: "Config not found" });
+    res.json(config);
+  });
+
+  app.post("/api/country-payroll/:id/pause", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || (user.role !== "admin" && user.role !== "super-admin")) {
+      return res.status(403).json({ message: "Only super administrators can pause payroll configs" });
+    }
+    const config = await storage.updateCountryPayrollConfig(req.params.id, { publishStatus: "paused" } as any);
+    if (!config) return res.status(404).json({ message: "Config not found" });
+    res.json(config);
+  });
+
+  app.get("/api/payroll-config-subscriptions/my", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const subs = await storage.getPayrollConfigSubscriptionsByCompany(companyId);
+    res.json(subs);
+  });
+
+  app.post("/api/country-payroll/:id/subscribe", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const config = await storage.getCountryPayrollConfig(req.params.id);
+    if (!config) return res.status(404).json({ message: "Config not found" });
+    if (config.publishStatus !== "published") return res.status(400).json({ message: "Config is not published" });
+    const existing = await storage.getPayrollConfigSubscriptions(req.params.id);
+    if (existing.some(s => s.companyId === companyId)) return res.status(400).json({ message: "Already subscribed" });
+    const sub = await storage.createPayrollConfigSubscription({ configId: req.params.id, companyId });
+    res.json(sub);
+  });
+
+  app.delete("/api/country-payroll/:id/subscribe", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    await storage.deletePayrollConfigSubscription(req.params.id, companyId);
+    res.json({ message: "Unsubscribed" });
+  });
+
   app.post("/api/country-payroll", requireAdmin, async (req, res) => {
     const parsed = insertCountryPayrollConfigSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
