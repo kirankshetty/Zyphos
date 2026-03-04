@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, Search, MoreVertical, Mail, Phone, MapPin,
+  Plus, Search, MoreVertical, Mail, Phone, MapPin, Building2,
   ShieldCheck, Key, Hash, UserCog, Pencil
 } from "lucide-react";
 import {
@@ -29,6 +29,7 @@ type SafePlatformUser = {
   location: string | null;
   status: string;
   companyId: string | null;
+  subCompanyId: string | null;
   createdAt: string | null;
 };
 
@@ -54,6 +55,7 @@ export default function PlatformUsersPage() {
   const [editUser, setEditUser] = useState<SafePlatformUser | null>(null);
   const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
   const [editCompanyId, setEditCompanyId] = useState<string>("");
+  const [editSubCompanyId, setEditSubCompanyId] = useState<string>("");
   const [detailUser, setDetailUser] = useState<SafePlatformUser | null>(null);
   const [passwordDialogUser, setPasswordDialogUser] = useState<SafePlatformUser | null>(null);
   const [search, setSearch] = useState("");
@@ -70,6 +72,10 @@ export default function PlatformUsersPage() {
 
   const { data: companies = [] } = useQuery<Company[]>({
     queryKey: ["/api/companies"],
+  });
+
+  const { data: subCompanies = [] } = useQuery<Company[]>({
+    queryKey: ["/api/sub-companies"],
   });
 
   const createMutation = useMutation({
@@ -128,6 +134,7 @@ export default function PlatformUsersPage() {
   const openEditDialog = async (user: SafePlatformUser) => {
     setEditUser(user);
     setEditCompanyId(user.companyId || "");
+    setEditSubCompanyId(user.subCompanyId || "");
     setEditRolesLoading(true);
     try {
       const userRolesData = await queryClient.fetchQuery<UserRoleAssignment[]>({
@@ -154,6 +161,7 @@ export default function PlatformUsersPage() {
       location: fd.get("editLocation") || null,
       status: fd.get("editStatus"),
       companyId: editCompanyId || null,
+      subCompanyId: editSubCompanyId || null,
       roleIds: editRoleIds,
     };
     if (newPassword && newPassword.length >= 6) {
@@ -181,6 +189,7 @@ export default function PlatformUsersPage() {
       password: fd.get("password"),
       status: fd.get("status"),
       companyId: fd.get("companyId") || null,
+      subCompanyId: fd.get("subCompanyId") || null,
       roleIds: selectedRoleIds,
     };
     createMutation.mutate(data);
@@ -291,19 +300,35 @@ export default function PlatformUsersPage() {
                 </select>
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="companyId">Company</Label>
-              <select
-                name="companyId"
-                id="companyId"
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                data-testid="select-user-company"
-              >
-                <option value="">-- No Company --</option>
-                {companies.map(c => (
-                  <option key={c.id} value={c.id}>{c.orgName}</option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="companyId">Company</Label>
+                <select
+                  name="companyId"
+                  id="companyId"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  data-testid="select-user-company"
+                >
+                  <option value="">-- No Company --</option>
+                  {companies.map(c => (
+                    <option key={c.id} value={c.id}>{c.orgName}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="subCompanyId">Sub-Company</Label>
+                <select
+                  name="subCompanyId"
+                  id="subCompanyId"
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                  data-testid="select-user-sub-company"
+                >
+                  <option value="">-- None --</option>
+                  {subCompanies.map(c => (
+                    <option key={c.id} value={c.id}>{c.orgName}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="space-y-2">
               <Label>Assign Roles</Label>
@@ -403,20 +428,37 @@ export default function PlatformUsersPage() {
                   <option value="inactive">Inactive</option>
                 </select>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="editCompanyId">Company</Label>
-                <select
-                  id="editCompanyId"
-                  value={editCompanyId}
-                  onChange={(e) => setEditCompanyId(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                  data-testid="select-edit-user-company"
-                >
-                  <option value="">-- No Company --</option>
-                  {companies.map(c => (
-                    <option key={c.id} value={c.id}>{c.orgName}</option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="editCompanyId">Company</Label>
+                  <select
+                    id="editCompanyId"
+                    value={editCompanyId}
+                    onChange={(e) => setEditCompanyId(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                    data-testid="select-edit-user-company"
+                  >
+                    <option value="">-- No Company --</option>
+                    {companies.map(c => (
+                      <option key={c.id} value={c.id}>{c.orgName}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="editSubCompanyId">Sub-Company</Label>
+                  <select
+                    id="editSubCompanyId"
+                    value={editSubCompanyId}
+                    onChange={(e) => setEditSubCompanyId(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
+                    data-testid="select-edit-user-sub-company"
+                  >
+                    <option value="">-- None --</option>
+                    {subCompanies.map(c => (
+                      <option key={c.id} value={c.id}>{c.orgName}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="space-y-2">
                 <Label>Assign Roles</Label>
@@ -524,6 +566,14 @@ export default function PlatformUsersPage() {
                     <div className="flex items-center gap-2 text-muted-foreground">
                       <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
                       <span>{user.location}</span>
+                    </div>
+                  )}
+                  {user.subCompanyId && (
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Building2 className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span className="truncate" data-testid={`text-sub-company-${user.id}`}>
+                        {subCompanies.find(c => c.id === user.subCompanyId)?.orgName || "Sub-Company"}
+                      </span>
                     </div>
                   )}
                 </div>

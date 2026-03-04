@@ -65,6 +65,7 @@ export const platformUsers = pgTable("platform_users", {
   password: text("password").notNull(),
   status: text("status").notNull().default("active"),
   companyId: varchar("company_id"),
+  subCompanyId: varchar("sub_company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
