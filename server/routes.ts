@@ -576,9 +576,16 @@ export async function registerRoutes(
     res.json(list);
   });
 
-  app.get("/api/country-payroll/published", requireAdmin, async (_req, res) => {
-    const list = await storage.getPublishedPayrollConfigs();
-    res.json(list);
+  app.get("/api/country-payroll/published", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const published = await storage.getPublishedPayrollConfigs();
+    if (companyId) {
+      const all = await storage.getCountryPayrollConfigs();
+      const ownConfigs = all.filter((c: any) => c.companyId === companyId && !published.some(p => p.id === c.id));
+      res.json([...published, ...ownConfigs]);
+    } else {
+      res.json(published);
+    }
   });
 
   app.post("/api/country-payroll/:id/publish", requireAdmin, async (req, res) => {
@@ -1483,9 +1490,16 @@ Ticket Details:
     res.json(workflows);
   });
 
-  app.get("/api/ai-workflows/published", requireAdmin, async (_req, res) => {
-    const workflows = await storage.getPublishedWorkflows();
-    res.json(workflows);
+  app.get("/api/ai-workflows/published", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const published = await storage.getPublishedWorkflows();
+    if (companyId) {
+      const all = await storage.getAiWorkflows();
+      const ownWorkflows = all.filter((w: any) => w.companyId === companyId && !published.some(p => p.id === w.id));
+      res.json([...published, ...ownWorkflows]);
+    } else {
+      res.json(published);
+    }
   });
 
   app.get("/api/ai-workflows/:id", requireAdmin, async (req, res) => {
@@ -1849,7 +1863,7 @@ Ticket Details:
       return res.status(403).json({ message: "Can only copy published workflows or your own" });
     }
     const copy = await storage.createAiWorkflow({
-      name: `${original.name} (Copy)`,
+      name: `${original.name} (Local Copy)`,
       description: original.description,
       triggerType: original.triggerType,
       steps: original.steps,
@@ -1870,7 +1884,7 @@ Ticket Details:
     }
     const copy = await storage.createCountryPayrollConfig({
       countryCode: `${original.countryCode}-${companyId.substring(0, 4)}`,
-      countryName: `${original.countryName} (Copy)`,
+      countryName: `${original.countryName} (Local Copy)`,
       currency: original.currency,
       taxStructure: original.taxStructure,
       salaryComponents: original.salaryComponents,
@@ -1879,7 +1893,8 @@ Ticket Details:
       fiscalYearStart: original.fiscalYearStart,
       payFrequency: original.payFrequency,
       status: original.status,
-    });
+      companyId,
+    } as any);
     res.status(201).json(copy);
   });
 

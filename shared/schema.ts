@@ -171,7 +171,7 @@ export const announcements = pgTable("announcements", {
 
 export const countryPayrollConfigs = pgTable("country_payroll_configs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  countryCode: text("country_code").notNull().unique(),
+  countryCode: text("country_code").notNull(),
   countryName: text("country_name").notNull(),
   currency: text("currency").notNull(),
   taxStructure: jsonb("tax_structure").notNull().default({}),
@@ -182,6 +182,7 @@ export const countryPayrollConfigs = pgTable("country_payroll_configs", {
   payFrequency: text("pay_frequency").notNull().default("monthly"),
   status: text("status").notNull().default("active"),
   publishStatus: text("publish_status").notNull().default("draft"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -338,6 +339,7 @@ export const aiOrchestratorWorkflows = pgTable("ai_orchestrator_workflows", {
   steps: jsonb("steps").notNull().default([]),
   isActive: boolean("is_active").notNull().default(true),
   publishStatus: text("publish_status").notNull().default("draft"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

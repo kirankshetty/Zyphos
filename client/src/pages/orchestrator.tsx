@@ -213,7 +213,7 @@ export default function OrchestratorPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
-      toast({ title: "Workflow copied as local draft" });
+      toast({ title: "Workflow copied as local copy" });
     },
     onError: (err: Error) =>
       toast({ title: err.message || "Failed to copy workflow", variant: "destructive" }),
@@ -382,12 +382,19 @@ export default function OrchestratorPage() {
                 <CardContent className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
-                      <h3
-                        className="font-medium truncate"
-                        data-testid={`text-workflow-name-${workflow.id}`}
-                      >
-                        {workflow.name}
-                      </h3>
+                      <div className="flex items-center gap-2">
+                        <h3
+                          className="font-medium truncate"
+                          data-testid={`text-workflow-name-${workflow.id}`}
+                        >
+                          {workflow.name.replace(" (Local Copy)", "")}
+                        </h3>
+                        {workflow.name.includes("(Local Copy)") && (
+                          <Badge variant="outline" className="text-xs shrink-0 border-blue-500 text-blue-600" data-testid={`badge-local-copy-${workflow.id}`}>
+                            Local Copy
+                          </Badge>
+                        )}
+                      </div>
                       {workflow.description && (
                         <p
                           className="text-sm text-muted-foreground mt-1 line-clamp-2"
