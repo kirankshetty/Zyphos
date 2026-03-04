@@ -720,7 +720,7 @@ export default function CountryPayrollPage() {
                   <CardTitle className="text-base truncate" data-testid={`text-country-name-${config.id}`}>
                     {config.countryName.replace(" (Local Copy)", "")}
                   </CardTitle>
-                  {config.countryName.includes("(Local Copy)") && (
+                  {isPlatformUser && (config as any).companyId && (
                     <Badge variant="outline" className="text-xs shrink-0 border-blue-500 text-blue-600" data-testid={`badge-local-copy-${config.id}`}>
                       Local Copy
                     </Badge>
@@ -770,7 +770,7 @@ export default function CountryPayrollPage() {
 
                 <div className="flex items-center gap-1 pt-2 flex-wrap">
                   {isPlatformUser ? (
-                    config.countryName.includes("(Local Copy)") ? (
+                    (config as any).companyId ? (
                       <>
                         <Button
                           size="sm"

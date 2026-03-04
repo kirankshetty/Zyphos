@@ -389,7 +389,7 @@ export default function OrchestratorPage() {
                         >
                           {workflow.name.replace(" (Local Copy)", "")}
                         </h3>
-                        {workflow.name.includes("(Local Copy)") && (
+                        {isPlatformUser && (workflow as any).companyId && (
                           <Badge variant="outline" className="text-xs shrink-0 border-blue-500 text-blue-600" data-testid={`badge-local-copy-${workflow.id}`}>
                             Local Copy
                           </Badge>
@@ -504,7 +504,7 @@ export default function OrchestratorPage() {
 
                   <div className="flex gap-2 mt-2">
                     {isPlatformUser ? (
-                      workflow.name.includes("(Local Copy)") ? (
+                      (workflow as any).companyId ? (
                         <>
                           <Button
                             variant="outline"
