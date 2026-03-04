@@ -1794,7 +1794,7 @@ Ticket Details:
   app.post("/api/sub-companies/with-logo", requireAdmin, upload.single("companyLogo"), async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
-    const body = { ...req.body, parentCompanyId: companyId };
+    const body = { ...req.body, parentCompanyId: req.body.parentCompanyId || companyId };
     if (req.body.creditsBased) body.creditsBased = req.body.creditsBased === "true";
     if (req.body.pauseBilling) body.pauseBilling = req.body.pauseBilling === "true";
     if (req.file) body.companyLogoUrl = `/uploads/${req.file.filename}`;
@@ -1808,7 +1808,9 @@ Ticket Details:
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const existing = await storage.getCompany(req.params.id);
-    if (!existing || existing.parentCompanyId !== companyId) return res.status(404).json({ message: "Sub-company not found" });
+    const subs = await storage.getSubCompanies(companyId);
+    const allowedParentIds = [companyId, ...subs.map(s => s.id)];
+    if (!existing || !allowedParentIds.includes(existing.parentCompanyId || "")) return res.status(404).json({ message: "Sub-company not found" });
     const body = { ...req.body };
     if (body.creditsBased) body.creditsBased = body.creditsBased === "true";
     if (body.pauseBilling) body.pauseBilling = body.pauseBilling === "true";

@@ -57,6 +57,7 @@ interface FormData {
   creditsBased: boolean;
   pauseBilling: boolean;
   status: string;
+  parentCompanyId: string;
 }
 
 const defaultFormData: FormData = {
@@ -80,6 +81,7 @@ const defaultFormData: FormData = {
   creditsBased: false,
   pauseBilling: false,
   status: "active",
+  parentCompanyId: "",
 };
 
 export default function SubCompanies() {
@@ -94,6 +96,15 @@ export default function SubCompanies() {
   const { data: subCompanies, isLoading } = useQuery<Company[]>({
     queryKey: ["/api/sub-companies"],
   });
+
+  const { data: parentCompany } = useQuery<Company>({
+    queryKey: ["/api/customer-profile"],
+  });
+
+  const parentCompanyOptions = [
+    ...(parentCompany ? [parentCompany] : []),
+    ...(subCompanies || []),
+  ];
 
   const createMutation = useMutation({
     mutationFn: async (fd: globalThis.FormData) => {
@@ -165,7 +176,7 @@ export default function SubCompanies() {
 
   function openCreateDialog() {
     setEditingCompany(null);
-    setFormData(defaultFormData);
+    setFormData({ ...defaultFormData, parentCompanyId: parentCompany?.id || "" });
     setLogoFile(null);
     setDialogOpen(true);
   }
@@ -193,6 +204,7 @@ export default function SubCompanies() {
       creditsBased: company.creditsBased || false,
       pauseBilling: company.pauseBilling || false,
       status: company.status || "active",
+      parentCompanyId: company.parentCompanyId || "",
     });
     setLogoFile(null);
     setDialogOpen(true);
@@ -285,6 +297,11 @@ export default function SubCompanies() {
                 </Badge>
               </CardHeader>
               <CardContent className="space-y-2">
+                {company.parentCompanyId && (
+                  <p className="text-sm text-muted-foreground" data-testid={`text-parent-${company.id}`}>
+                    Mapped to: {parentCompanyOptions.find(c => c.id === company.parentCompanyId)?.orgName || "Unknown"}
+                  </p>
+                )}
                 {company.shortCode && (
                   <p className="text-sm text-muted-foreground" data-testid={`text-shortcode-${company.id}`}>
                     Code: {company.shortCode}
@@ -334,6 +351,24 @@ export default function SubCompanies() {
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4" data-testid="form-sub-company">
+            <div className="space-y-1.5">
+              <Label htmlFor="parentCompanyId">Parent Company *</Label>
+              <Select
+                value={formData.parentCompanyId}
+                onValueChange={(val) => updateField("parentCompanyId", val)}
+              >
+                <SelectTrigger data-testid="select-parent-company">
+                  <SelectValue placeholder="Select parent company" />
+                </SelectTrigger>
+                <SelectContent>
+                  {parentCompanyOptions.map((c) => (
+                    <SelectItem key={c.id} value={c.id} data-testid={`option-parent-${c.id}`}>
+                      {c.orgName}{c.id === parentCompany?.id ? " (Primary)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="orgName">Company Name *</Label>
