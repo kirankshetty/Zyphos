@@ -504,41 +504,65 @@ export default function OrchestratorPage() {
 
                   <div className="flex gap-2 mt-2">
                     {isPlatformUser ? (
-                      <>
-                        {subscribed ? (
+                      workflow.name.includes("(Local Copy)") ? (
+                        <>
                           <Button
                             variant="outline"
                             size="sm"
                             className="flex-1"
-                            onClick={() => unsubscribeMutation.mutate(workflow.id)}
-                            disabled={unsubscribeMutation.isPending}
-                            data-testid={`button-unsubscribe-workflow-${workflow.id}`}
+                            onClick={() => openEditDialog(workflow)}
+                            data-testid={`button-edit-local-${workflow.id}`}
                           >
-                            <BellOff className="h-4 w-4 mr-2" />
-                            {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                            <Pencil className="h-4 w-4 mr-2" />
+                            Edit
                           </Button>
-                        ) : (
                           <Button
+                            variant="ghost"
                             size="sm"
-                            className="flex-1"
-                            onClick={() => subscribeMutation.mutate(workflow.id)}
-                            disabled={subscribeMutation.isPending}
-                            data-testid={`button-subscribe-workflow-${workflow.id}`}
+                            onClick={() => deleteMutation.mutate(workflow.id)}
+                            disabled={deleteMutation.isPending}
+                            data-testid={`button-delete-local-${workflow.id}`}
                           >
-                            <Bell className="h-4 w-4 mr-2" />
-                            {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                            <Trash2 className="h-4 w-4" />
                           </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => copyMutation.mutate(workflow.id)}
-                          disabled={copyMutation.isPending}
-                          data-testid={`button-copy-workflow-${workflow.id}`}
-                        >
-                          {copyMutation.isPending ? "Copying..." : "Copy"}
-                        </Button>
-                      </>
+                        </>
+                      ) : (
+                        <>
+                          {subscribed ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="flex-1"
+                              onClick={() => unsubscribeMutation.mutate(workflow.id)}
+                              disabled={unsubscribeMutation.isPending}
+                              data-testid={`button-unsubscribe-workflow-${workflow.id}`}
+                            >
+                              <BellOff className="h-4 w-4 mr-2" />
+                              {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              className="flex-1"
+                              onClick={() => subscribeMutation.mutate(workflow.id)}
+                              disabled={subscribeMutation.isPending}
+                              data-testid={`button-subscribe-workflow-${workflow.id}`}
+                            >
+                              <Bell className="h-4 w-4 mr-2" />
+                              {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                            </Button>
+                          )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => copyMutation.mutate(workflow.id)}
+                            disabled={copyMutation.isPending}
+                            data-testid={`button-copy-workflow-${workflow.id}`}
+                          >
+                            {copyMutation.isPending ? "Copying..." : "Copy"}
+                          </Button>
+                        </>
+                      )
                     ) : (
                       workflow.isActive && (
                         <Button

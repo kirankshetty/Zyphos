@@ -770,37 +770,59 @@ export default function CountryPayrollPage() {
 
                 <div className="flex items-center gap-1 pt-2 flex-wrap">
                   {isPlatformUser ? (
-                    <>
-                      {mySubscriptions.some(s => s.configId === config.id) ? (
+                    config.countryName.includes("(Local Copy)") ? (
+                      <>
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => unsubscribeMutation.mutate(config.id)}
-                          disabled={unsubscribeMutation.isPending}
-                          data-testid={`button-unsubscribe-${config.id}`}
+                          onClick={() => openEdit(config)}
+                          data-testid={`button-edit-local-${config.id}`}
                         >
-                          {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                          <Pencil className="h-3 w-3 mr-1" />
+                          Edit
                         </Button>
-                      ) : (
                         <Button
                           size="sm"
-                          onClick={() => subscribeMutation.mutate(config.id)}
-                          disabled={subscribeMutation.isPending}
-                          data-testid={`button-subscribe-${config.id}`}
+                          variant="ghost"
+                          onClick={() => setDeleteConfirmId(config.id)}
+                          data-testid={`button-delete-local-${config.id}`}
                         >
-                          {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                          <Trash2 className="h-3 w-3" />
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => copyMutation.mutate(config.id)}
-                        disabled={copyMutation.isPending}
-                        data-testid={`button-copy-${config.id}`}
-                      >
-                        {copyMutation.isPending ? "Copying..." : "Copy"}
-                      </Button>
-                    </>
+                      </>
+                    ) : (
+                      <>
+                        {mySubscriptions.some(s => s.configId === config.id) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => unsubscribeMutation.mutate(config.id)}
+                            disabled={unsubscribeMutation.isPending}
+                            data-testid={`button-unsubscribe-${config.id}`}
+                          >
+                            {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={() => subscribeMutation.mutate(config.id)}
+                            disabled={subscribeMutation.isPending}
+                            data-testid={`button-subscribe-${config.id}`}
+                          >
+                            {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => copyMutation.mutate(config.id)}
+                          disabled={copyMutation.isPending}
+                          data-testid={`button-copy-${config.id}`}
+                        >
+                          {copyMutation.isPending ? "Copying..." : "Copy"}
+                        </Button>
+                      </>
+                    )
                   ) : (
                     <>
                       {(config as any).publishStatus === "published" ? (
