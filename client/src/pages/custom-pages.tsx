@@ -1,0 +1,913 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { CustomPage, AiAgent, AiOrchestratorWorkflow } from "@shared/schema";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import { useToast } from "@/hooks/use-toast";
+import {
+  FileText,
+  Plus,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  Sparkles,
+  Loader2,
+  Eye,
+  Globe,
+  GlobeLock,
+  BarChart3,
+  Layout,
+  Link2,
+  Zap,
+  ClipboardPaste,
+  Image,
+  ExternalLink,
+  CheckCircle2,
+  XCircle,
+  Type,
+  Table,
+  FormInput,
+  PieChart,
+  MousePointerClick,
+  Bot,
+  GitBranch,
+} from "lucide-react";
+
+const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
+const ICON_OPTIONS = [
+  "FileText", "Users", "BarChart3", "ClipboardList", "Settings", "Activity",
+  "Calendar", "DollarSign", "Shield", "Briefcase", "Heart", "Star",
+  "Package", "Layers", "Database", "Globe", "Award", "TrendingUp",
+];
+
+function SectionIcon({ type }: { type: string }) {
+  switch (type) {
+    case "form": return <FormInput className="h-3.5 w-3.5" />;
+    case "table": return <Table className="h-3.5 w-3.5" />;
+    case "cards": case "stats": return <Layout className="h-3.5 w-3.5" />;
+    case "chart": return <PieChart className="h-3.5 w-3.5" />;
+    case "text": return <Type className="h-3.5 w-3.5" />;
+    case "actions": return <MousePointerClick className="h-3.5 w-3.5" />;
+    default: return <Layout className="h-3.5 w-3.5" />;
+  }
+}
+
+function PagePreview({ content, eventBindings }: { content: any; eventBindings: any[] }) {
+  if (!content || !content.sections) return <p className="text-sm text-muted-foreground">No content defined</p>;
+
+  return (
+    <div className="space-y-4" data-testid="page-preview">
+      <div className="mb-4">
+        <h2 className="text-lg font-semibold">{content.title || "Untitled Page"}</h2>
+        {content.subtitle && <p className="text-sm text-muted-foreground">{content.subtitle}</p>}
+      </div>
+      <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
+        {(content.sections || []).map((section: any, idx: number) => (
+          <Card key={section.id || idx} className={content.layout === "dashboard-grid" && section.type === "table" ? "col-span-full" : ""}>
+            <CardContent className="p-4">
+              {section.title && (
+                <div className="flex items-center gap-2 mb-3">
+                  <SectionIcon type={section.type} />
+                  <h3 className="text-sm font-semibold">{section.title}</h3>
+                  <Badge variant="outline" className="text-[10px]">{section.type}</Badge>
+                </div>
+              )}
+
+              {section.type === "form" && section.fields && (
+                <div className="grid grid-cols-2 gap-3">
+                  {section.fields.map((field: any) => (
+                    <div key={field.id} className="space-y-1">
+                      <Label className="text-xs">{field.label} {field.required && <span className="text-red-500">*</span>}</Label>
+                      {field.type === "textarea" ? (
+                        <Textarea placeholder={field.placeholder} className="text-sm h-16" disabled />
+                      ) : field.type === "select" ? (
+                        <Select disabled>
+                          <SelectTrigger className="text-sm"><SelectValue placeholder={field.placeholder || "Select..."} /></SelectTrigger>
+                          <SelectContent>
+                            {(field.options || []).map((opt: any) => (
+                              <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : field.type === "checkbox" ? (
+                        <div className="flex items-center gap-2">
+                          <input type="checkbox" disabled className="h-4 w-4" />
+                          <span className="text-xs text-muted-foreground">{field.placeholder}</span>
+                        </div>
+                      ) : (
+                        <Input type={field.type || "text"} placeholder={field.placeholder} className="text-sm" disabled />
+                      )}
+                      {field.validation && <p className="text-[10px] text-muted-foreground">{field.validation}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {section.type === "table" && section.fields && (
+                <div className="border rounded-md overflow-hidden">
+                  <div className="bg-muted/50 flex">
+                    {section.fields.map((col: any) => (
+                      <div key={col.id} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col.label}</div>
+                    ))}
+                  </div>
+                  {[1, 2, 3].map((row) => (
+                    <div key={row} className="flex border-t">
+                      {section.fields.map((col: any) => (
+                        <div key={col.id} className="flex-1 px-3 py-2">
+                          <Skeleton className="h-3 w-3/4" />
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(section.type === "cards" || section.type === "stats") && section.items && (
+                <div className={`grid gap-3 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                  {section.items.map((item: any) => {
+                    const colorMap: Record<string, string> = {
+                      blue: "bg-blue-50 dark:bg-blue-950/30",
+                      green: "bg-green-50 dark:bg-green-950/30",
+                      amber: "bg-amber-50 dark:bg-amber-950/30",
+                      red: "bg-red-50 dark:bg-red-950/30",
+                      purple: "bg-purple-50 dark:bg-purple-950/30",
+                      indigo: "bg-indigo-50 dark:bg-indigo-950/30",
+                      emerald: "bg-emerald-50 dark:bg-emerald-950/30",
+                      orange: "bg-orange-50 dark:bg-orange-950/30",
+                      cyan: "bg-cyan-50 dark:bg-cyan-950/30",
+                      pink: "bg-pink-50 dark:bg-pink-950/30",
+                    };
+                    const bg = colorMap[item.color] || colorMap.blue;
+                    return (
+                      <div key={item.id} className={`p-3 rounded-lg border ${bg}`}>
+                        <p className="text-xs text-muted-foreground">{item.title}</p>
+                        <p className="text-lg font-bold mt-1">{item.value || "—"}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {section.type === "actions" && section.actions && (
+                <div className="flex gap-2 flex-wrap">
+                  {section.actions.map((action: any) => {
+                    const binding = eventBindings?.find((b: any) => b.elementId === action.id);
+                    return (
+                      <div key={action.id} className="relative">
+                        <Button
+                          variant={action.variant || "default"}
+                          size="sm"
+                          disabled
+                          data-testid={`preview-action-${action.id}`}
+                        >
+                          {action.label}
+                        </Button>
+                        {binding && (
+                          <Badge className="absolute -top-2 -right-2 text-[8px] px-1 h-4 bg-purple-600">
+                            <Zap className="h-2 w-2 mr-0.5" />
+                            {binding.targetType === "agent" ? "AI" : "Orch"}
+                          </Badge>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {section.type === "chart" && (
+                <div className="h-32 bg-muted/30 rounded-md flex items-center justify-center">
+                  <PieChart className="h-8 w-8 text-muted-foreground/30" />
+                </div>
+              )}
+
+              {section.type === "text" && (
+                <p className="text-sm text-muted-foreground">{section.title || "Text content"}</p>
+              )}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function CustomPagesPage() {
+  const [selectedPage, setSelectedPage] = useState<CustomPage | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
+  const [generatePrompt, setGeneratePrompt] = useState("");
+  const [generatePageType, setGeneratePageType] = useState("interface");
+  const [generatedDef, setGeneratedDef] = useState<any>(null);
+  const [sourceType, setSourceType] = useState("prompt");
+  const [pasteContent, setPasteContent] = useState("");
+
+  const [editName, setEditName] = useState("");
+  const [editSlug, setEditSlug] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editPageType, setEditPageType] = useState("interface");
+  const [editMenuSection, setEditMenuSection] = useState("Main");
+  const [editMenuIcon, setEditMenuIcon] = useState("FileText");
+  const [editContent, setEditContent] = useState<any>({});
+  const [editEventBindings, setEditEventBindings] = useState<any[]>([]);
+  const [editTab, setEditTab] = useState("design");
+
+  const [bindDialogOpen, setBindDialogOpen] = useState(false);
+  const [bindElementId, setBindElementId] = useState("");
+  const [bindEventType, setBindEventType] = useState("click");
+  const [bindTargetType, setBindTargetType] = useState("agent");
+  const [bindTargetId, setBindTargetId] = useState("");
+
+  const { toast } = useToast();
+
+  const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
+    queryKey: ["/api/custom-pages"],
+  });
+
+  const { data: agents = [] } = useQuery<AiAgent[]>({
+    queryKey: ["/api/ai-agents"],
+  });
+
+  const { data: workflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
+    queryKey: ["/api/ai-workflows"],
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", "/api/custom-pages", data);
+      return res.json();
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setDialogOpen(false);
+      setSelectedPage(created);
+      toast({ title: "Page created successfully" });
+    },
+    onError: (err: Error) => toast({ title: err.message || "Failed to create page", variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const res = await apiRequest("PATCH", `/api/custom-pages/${id}`, data);
+      return res.json();
+    },
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setSelectedPage(updated);
+      toast({ title: "Page updated" });
+    },
+    onError: () => toast({ title: "Failed to update page", variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/custom-pages/${id}`); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setSelectedPage(null);
+      toast({ title: "Page deleted" });
+    },
+    onError: () => toast({ title: "Failed to delete page", variant: "destructive" }),
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: "publish" | "unpublish" }) => {
+      const res = await apiRequest("POST", `/api/custom-pages/${id}/${action}`, {});
+      return res.json();
+    },
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setSelectedPage(updated);
+      toast({ title: updated.publishStatus === "published" ? "Page published" : "Page unpublished" });
+    },
+    onError: () => toast({ title: "Failed to update publish status", variant: "destructive" }),
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: async (data: { prompt: string; pageType: string }) => {
+      const res = await apiRequest("POST", "/api/custom-pages/generate", data);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setGeneratedDef(data);
+      toast({ title: "Page design generated" });
+    },
+    onError: (err: Error) => toast({ title: err.message || "Failed to generate page", variant: "destructive" }),
+  });
+
+  function openEditor(page: CustomPage) {
+    setSelectedPage(page);
+    setEditName(page.name);
+    setEditSlug(page.slug);
+    setEditDescription(page.description || "");
+    setEditPageType(page.pageType);
+    setEditMenuSection(page.menuSection);
+    setEditMenuIcon(page.menuIcon || "FileText");
+    setEditContent(page.content || {});
+    setEditEventBindings((page.eventBindings as any[]) || []);
+    setEditTab("design");
+    setDialogOpen(true);
+  }
+
+  function openCreateFromGenerated() {
+    if (!generatedDef) return;
+    const slug = generatedDef.slug || generatedDef.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    createMutation.mutate({
+      name: generatedDef.name,
+      slug,
+      description: generatedDef.description || "",
+      pageType: generatedDef.pageType || generatePageType,
+      menuSection: generatedDef.menuSection || "Main",
+      menuIcon: generatedDef.menuIcon || "FileText",
+      content: generatedDef.content || {},
+      eventBindings: generatedDef.eventBindings || [],
+      sourceType,
+    });
+    setGenerateDialogOpen(false);
+    setGeneratedDef(null);
+  }
+
+  function saveEdits() {
+    if (!selectedPage) return;
+    updateMutation.mutate({
+      id: selectedPage.id,
+      data: {
+        name: editName,
+        description: editDescription,
+        pageType: editPageType,
+        menuSection: editMenuSection,
+        menuIcon: editMenuIcon,
+        content: editContent,
+        eventBindings: editEventBindings,
+      },
+    });
+  }
+
+  function addEventBinding() {
+    if (!bindElementId || !bindTargetId) return;
+    const target = bindTargetType === "agent"
+      ? agents.find(a => a.id === bindTargetId)
+      : workflows.find(w => w.id === bindTargetId);
+    const newBinding = {
+      elementId: bindElementId,
+      eventType: bindEventType,
+      targetType: bindTargetType,
+      targetId: bindTargetId,
+      targetName: target ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name) : bindTargetId,
+      description: `${bindEventType} → ${bindTargetType}: ${target ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name) : bindTargetId}`,
+    };
+    setEditEventBindings([...editEventBindings, newBinding]);
+    setBindDialogOpen(false);
+    setBindElementId("");
+    setBindTargetId("");
+  }
+
+  function removeEventBinding(idx: number) {
+    setEditEventBindings(editEventBindings.filter((_, i) => i !== idx));
+  }
+
+  function getAllInteractiveElements(): { id: string; label: string; type: string }[] {
+    const elements: { id: string; label: string; type: string }[] = [];
+    const sections = editContent?.sections || [];
+    for (const section of sections) {
+      if (section.type === "actions" && section.actions) {
+        for (const action of section.actions) {
+          elements.push({ id: action.id, label: action.label, type: "button" });
+        }
+      }
+      if ((section.type === "form") && section.fields) {
+        for (const field of section.fields) {
+          elements.push({ id: field.id, label: field.label, type: "field" });
+        }
+      }
+    }
+    return elements;
+  }
+
+  if (isLoading) {
+    return (
+      <div className="p-6 space-y-4">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map(i => <Skeleton key={i} className="h-40" />)}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 space-y-6" data-testid="custom-pages-page">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex items-center gap-2">
+          <FileText className="h-6 w-6 text-primary" />
+          <h1 className="text-2xl font-semibold" data-testid="text-page-title">Pages</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => { setGenerateDialogOpen(true); setGeneratePrompt(""); setGeneratedDef(null); setSourceType("prompt"); }}
+            data-testid="button-generate-page"
+          >
+            <Sparkles className="h-4 w-4 mr-2" /> Generate with AI
+          </Button>
+        </div>
+      </div>
+
+      {pages.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <FileText className="h-12 w-12 text-muted-foreground mb-4" />
+            <p className="text-muted-foreground" data-testid="text-empty-state">No pages yet. Generate one using AI to get started.</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {pages.map(page => (
+            <Card key={page.id} className="cursor-pointer hover:shadow-md transition-shadow" data-testid={`card-page-${page.id}`}>
+              <CardContent className="p-4">
+                <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="h-8 w-8 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0">
+                      {page.pageType === "report" ? <BarChart3 className="h-4 w-4 text-primary" /> : <Layout className="h-4 w-4 text-primary" />}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-medium text-sm truncate" data-testid={`text-page-name-${page.id}`}>{page.name}</h3>
+                      <p className="text-xs text-muted-foreground truncate">{page.description || "No description"}</p>
+                    </div>
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="h-7 w-7 flex-shrink-0" data-testid={`button-page-menu-${page.id}`}>
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}>
+                        <Pencil className="h-4 w-4 mr-2" /> Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })}
+                        data-testid={`menu-publish-${page.id}`}
+                      >
+                        {page.publishStatus === "published"
+                          ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</>
+                          : <><Globe className="h-4 w-4 mr-2" /> Publish</>
+                        }
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => deleteMutation.mutate(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
+                        <Trash2 className="h-4 w-4 mr-2" /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+
+                <div className="flex items-center gap-2 mt-3 flex-wrap">
+                  <Badge variant="outline" className="text-[10px]">{page.pageType === "report" ? "Report" : "Interface"}</Badge>
+                  <Badge variant="outline" className="text-[10px]">{page.menuSection}</Badge>
+                  {page.publishStatus === "published"
+                    ? <Badge className="bg-emerald-600 text-[10px]">Published</Badge>
+                    : <Badge variant="secondary" className="text-[10px]">Draft</Badge>
+                  }
+                  {((page.eventBindings as any[]) || []).length > 0 && (
+                    <Badge variant="outline" className="text-[10px] border-purple-300 text-purple-600">
+                      <Zap className="h-2.5 w-2.5 mr-0.5" /> {((page.eventBindings as any[]) || []).length} binding{((page.eventBindings as any[]) || []).length !== 1 ? "s" : ""}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="mt-3">
+                  <Button variant="outline" size="sm" className="w-full" onClick={() => openEditor(page)} data-testid={`button-open-editor-${page.id}`}>
+                    <Eye className="h-3.5 w-3.5 mr-1" /> Open Editor
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) setSelectedPage(null); }}>
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="text-editor-title">
+              <div className="flex items-center gap-2">
+                <Pencil className="h-5 w-5" />
+                Edit Page: {editName}
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+
+          <Tabs value={editTab} onValueChange={setEditTab} className="w-full">
+            <TabsList className="grid grid-cols-4 w-full">
+              <TabsTrigger value="design" data-testid="tab-design">Design</TabsTrigger>
+              <TabsTrigger value="settings" data-testid="tab-settings">Settings</TabsTrigger>
+              <TabsTrigger value="bindings" data-testid="tab-bindings">Event Bindings ({editEventBindings.length})</TabsTrigger>
+              <TabsTrigger value="preview" data-testid="tab-preview">Preview</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="design" className="space-y-4 mt-4">
+              <div className="space-y-2">
+                <Label>Page Content (JSON)</Label>
+                <Textarea
+                  value={JSON.stringify(editContent, null, 2)}
+                  onChange={(e) => {
+                    try { setEditContent(JSON.parse(e.target.value)); } catch {}
+                  }}
+                  className="font-mono text-xs min-h-[300px]"
+                  data-testid="input-content-json"
+                />
+                <p className="text-xs text-muted-foreground">Edit the page layout and sections directly in JSON format.</p>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="settings" className="space-y-4 mt-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Page Name</Label>
+                  <Input value={editName} onChange={(e) => setEditName(e.target.value)} data-testid="input-edit-name" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Slug (URL path)</Label>
+                  <Input value={editSlug} disabled className="bg-muted" data-testid="input-edit-slug" />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label>Description</Label>
+                <Textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)} data-testid="input-edit-description" />
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label>Page Type</Label>
+                  <Select value={editPageType} onValueChange={setEditPageType}>
+                    <SelectTrigger data-testid="select-edit-page-type"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="interface">Interface</SelectItem>
+                      <SelectItem value="report">Report</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Menu Section</Label>
+                  <Select value={editMenuSection} onValueChange={setEditMenuSection}>
+                    <SelectTrigger data-testid="select-edit-menu-section"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {MENU_SECTIONS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Menu Icon</Label>
+                  <Select value={editMenuIcon} onValueChange={setEditMenuIcon}>
+                    <SelectTrigger data-testid="select-edit-icon"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ICON_OPTIONS.map(icon => <SelectItem key={icon} value={icon}>{icon}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="bindings" className="space-y-4 mt-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-medium text-sm">Event Bindings</h3>
+                  <p className="text-xs text-muted-foreground">Link AI Agents or Orchestrator workflows to button clicks and field validations</p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => { setBindDialogOpen(true); setBindElementId(""); setBindTargetId(""); }} data-testid="button-add-binding">
+                  <Plus className="h-4 w-4 mr-1" /> Add Binding
+                </Button>
+              </div>
+
+              {editEventBindings.length === 0 ? (
+                <div className="text-center py-8 text-muted-foreground text-sm">
+                  <Link2 className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                  No event bindings configured
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {editEventBindings.map((binding, idx) => (
+                    <Card key={idx} data-testid={`card-binding-${idx}`}>
+                      <CardContent className="p-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-8 w-8 rounded-md bg-purple-100 dark:bg-purple-950/30 flex items-center justify-center flex-shrink-0">
+                            {binding.targetType === "agent" ? <Bot className="h-4 w-4 text-purple-600" /> : <GitBranch className="h-4 w-4 text-purple-600" />}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-medium">{binding.elementId}</span>
+                              <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
+                            </div>
+                            <p className="text-xs text-muted-foreground truncate">
+                              → {binding.targetType === "agent" ? "AI Agent" : "Orchestrator"}: {binding.targetName}
+                            </p>
+                          </div>
+                        </div>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeEventBinding(idx)} data-testid={`button-remove-binding-${idx}`}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="preview" className="mt-4">
+              <Card>
+                <CardContent className="p-6">
+                  <PagePreview content={editContent} eventBindings={editEventBindings} />
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
+
+          <div className="flex gap-2 justify-end mt-4">
+            {selectedPage && (
+              <Button
+                variant={selectedPage.publishStatus === "published" ? "outline" : "default"}
+                onClick={() => publishMutation.mutate({ id: selectedPage.id, action: selectedPage.publishStatus === "published" ? "unpublish" : "publish" })}
+                disabled={publishMutation.isPending}
+                data-testid="button-editor-publish"
+              >
+                {selectedPage.publishStatus === "published"
+                  ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</>
+                  : <><Globe className="h-4 w-4 mr-2" /> Publish</>
+                }
+              </Button>
+            )}
+            <Button onClick={saveEdits} disabled={updateMutation.isPending} data-testid="button-save-page">
+              {updateMutation.isPending ? "Saving..." : "Save Changes"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bindDialogOpen} onOpenChange={setBindDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add Event Binding</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Element</Label>
+              {getAllInteractiveElements().length > 0 ? (
+                <Select value={bindElementId} onValueChange={setBindElementId}>
+                  <SelectTrigger data-testid="select-bind-element"><SelectValue placeholder="Select element" /></SelectTrigger>
+                  <SelectContent>
+                    {getAllInteractiveElements().map(el => (
+                      <SelectItem key={el.id} value={el.id}>{el.label} ({el.type})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input value={bindElementId} onChange={(e) => setBindElementId(e.target.value)} placeholder="Element ID" data-testid="input-bind-element" />
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label>Event Type</Label>
+              <Select value={bindEventType} onValueChange={setBindEventType}>
+                <SelectTrigger data-testid="select-bind-event"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="click">Click</SelectItem>
+                  <SelectItem value="submit">Submit</SelectItem>
+                  <SelectItem value="validate">Validate</SelectItem>
+                  <SelectItem value="change">Change</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Target Type</Label>
+              <Select value={bindTargetType} onValueChange={(val) => { setBindTargetType(val); setBindTargetId(""); }}>
+                <SelectTrigger data-testid="select-bind-target-type"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="agent">AI Agent</SelectItem>
+                  <SelectItem value="orchestrator">Orchestrator Workflow</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>{bindTargetType === "agent" ? "AI Agent" : "Orchestrator Workflow"}</Label>
+              <Select value={bindTargetId} onValueChange={setBindTargetId}>
+                <SelectTrigger data-testid="select-bind-target"><SelectValue placeholder="Select target" /></SelectTrigger>
+                <SelectContent>
+                  {bindTargetType === "agent"
+                    ? agents.map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.module})</SelectItem>)
+                    : workflows.map(w => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)
+                  }
+                </SelectContent>
+              </Select>
+            </div>
+            <Button className="w-full" onClick={addEventBinding} disabled={!bindElementId || !bindTargetId} data-testid="button-submit-binding">
+              Add Binding
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={generateDialogOpen} onOpenChange={setGenerateDialogOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="text-generate-page-title">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-primary" />
+                Create New Page
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+
+          {!generatedDef ? (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label>Source</Label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { value: "prompt", label: "AI Prompt", icon: Sparkles },
+                    { value: "paste", label: "Copy/Paste", icon: ClipboardPaste },
+                    { value: "screenshot", label: "Screenshot", icon: Image },
+                    { value: "figma", label: "Figma Link", icon: ExternalLink },
+                  ].map(s => (
+                    <Button
+                      key={s.value}
+                      variant={sourceType === s.value ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setSourceType(s.value)}
+                      className="flex-col h-auto py-3 gap-1"
+                      data-testid={`button-source-${s.value}`}
+                    >
+                      <s.icon className="h-4 w-4" />
+                      <span className="text-xs">{s.label}</span>
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Page Type</Label>
+                <Select value={generatePageType} onValueChange={setGeneratePageType}>
+                  <SelectTrigger data-testid="select-generate-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="interface">User Interface</SelectItem>
+                    <SelectItem value="report">Report / Data Listing</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {sourceType === "prompt" && (
+                <div className="space-y-2">
+                  <Label>Describe the page you want to create</Label>
+                  <Textarea
+                    value={generatePrompt}
+                    onChange={(e) => setGeneratePrompt(e.target.value)}
+                    placeholder="e.g., Create an employee onboarding form with fields for personal details, emergency contact, bank information, and document upload. Include a progress tracker and submit button."
+                    className="min-h-[120px]"
+                    data-testid="input-generate-prompt"
+                  />
+                </div>
+              )}
+
+              {sourceType === "paste" && (
+                <div className="space-y-2">
+                  <Label>Paste your UI description or HTML/markup</Label>
+                  <Textarea
+                    value={pasteContent}
+                    onChange={(e) => { setPasteContent(e.target.value); setGeneratePrompt(e.target.value); }}
+                    placeholder="Paste your UI description, HTML structure, or component markup here..."
+                    className="min-h-[120px] font-mono text-xs"
+                    data-testid="input-paste-content"
+                  />
+                </div>
+              )}
+
+              {sourceType === "screenshot" && (
+                <div className="space-y-2">
+                  <Label>Describe the screenshot or UI you want to replicate</Label>
+                  <Textarea
+                    value={generatePrompt}
+                    onChange={(e) => setGeneratePrompt(e.target.value)}
+                    placeholder="Describe the UI from the screenshot you want to recreate. Include details about layout, sections, fields, buttons, and colors..."
+                    className="min-h-[120px]"
+                    data-testid="input-screenshot-description"
+                  />
+                  <p className="text-xs text-muted-foreground">Describe the visual layout from your screenshot. The AI will generate a matching page structure.</p>
+                </div>
+              )}
+
+              {sourceType === "figma" && (
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <Label>Figma Design Description</Label>
+                    <Textarea
+                      value={generatePrompt}
+                      onChange={(e) => setGeneratePrompt(e.target.value)}
+                      placeholder="Describe the Figma design you want to replicate. Include layout structure, components, color scheme, and interactions..."
+                      className="min-h-[120px]"
+                      data-testid="input-figma-description"
+                    />
+                    <p className="text-xs text-muted-foreground">Describe the layout and components from your Figma design. The AI will generate a matching page structure.</p>
+                  </div>
+                </div>
+              )}
+
+              <Button
+                onClick={() => generateMutation.mutate({ prompt: generatePrompt || pasteContent, pageType: generatePageType })}
+                disabled={(!generatePrompt.trim() && !pasteContent.trim()) || generateMutation.isPending}
+                className="w-full"
+                data-testid="button-run-generate-page"
+              >
+                {generateMutation.isPending ? (
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Generating page design...</>
+                ) : (
+                  <><Sparkles className="h-4 w-4 mr-2" /> Generate Page</>
+                )}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3 rounded-md flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200" data-testid="text-generate-page-success">
+                  Page design generated successfully
+                </p>
+              </div>
+
+              <Card>
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold" data-testid="text-generated-page-name">{generatedDef.name}</h3>
+                    <div className="flex gap-1">
+                      <Badge variant="outline" className="text-[10px]">{generatedDef.pageType === "report" ? "Report" : "Interface"}</Badge>
+                      <Badge variant="outline" className="text-[10px]">{generatedDef.menuSection || "Main"}</Badge>
+                    </div>
+                  </div>
+                  {generatedDef.description && <p className="text-sm text-muted-foreground">{generatedDef.description}</p>}
+
+                  <div className="border rounded-md p-4 bg-muted/20">
+                    <PagePreview content={generatedDef.content} eventBindings={generatedDef.eventBindings || []} />
+                  </div>
+
+                  {generatedDef.eventBindings && generatedDef.eventBindings.length > 0 && (
+                    <div className="space-y-2">
+                      <Label className="text-sm">Suggested Event Bindings</Label>
+                      {generatedDef.eventBindings.map((b: any, idx: number) => (
+                        <div key={idx} className="flex items-center gap-2 text-xs bg-purple-50 dark:bg-purple-950/20 p-2 rounded">
+                          <Zap className="h-3 w-3 text-purple-500" />
+                          <span className="font-medium">{b.elementId}</span>
+                          <span className="text-muted-foreground">({b.eventType})</span>
+                          <span>→</span>
+                          <Badge variant="outline" className="text-[10px]">{b.targetType}</Badge>
+                          <span className="truncate">{b.targetName}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={() => setGeneratedDef(null)} data-testid="button-regenerate-page">
+                  <Sparkles className="h-4 w-4 mr-2" /> Regenerate
+                </Button>
+                <Button className="flex-1" onClick={openCreateFromGenerated} disabled={createMutation.isPending} data-testid="button-create-from-generated">
+                  {createMutation.isPending ? "Creating..." : "Create Page"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

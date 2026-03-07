@@ -48,6 +48,16 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
   - Per-step config: agent role labels (Data Fetcher, Analyzer, Validator, etc.), retry toggles, human approval flags
   - Stop execution feature (POST /api/ai-execution-logs/:id/stop) to halt running/pending_review executions and their child steps
   - Execution history with linked parent/child logs via parentLogId
+- Custom Pages builder (/custom-pages):
+  - AI-powered page generation from natural language prompts (POST /api/custom-pages/generate)
+  - Multiple source types: AI prompt, copy/paste, screenshot description, Figma description
+  - Page types: Interface (forms/actions) and Report (tables/stats)
+  - Visual page preview with form fields, tables, stat cards, action buttons, charts
+  - Event bindings: link buttons/fields to AI Agents or Orchestrator workflows
+  - Publish/unpublish workflow for page deployment
+  - Menu section assignment (Main, Administration, Finance, Support, Operations, Configuration)
+  - JSON content editor for advanced customization
+  - DB table: custom_pages (id, name, slug, description, page_type, menu_section, menu_icon, content JSONB, event_bindings JSONB, publish_status, source_type, created_at, updated_at)
   - Architecture info panel showing design principles (Modularity, State Management, Error Handling, Scalability, Deployment)
   - Resume workflow after human review completion
 - Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe/copy)

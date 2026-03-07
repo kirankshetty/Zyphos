@@ -5,7 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
-  aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
+  customPages, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, notifications, accountTransactions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
@@ -27,6 +27,7 @@ import {
   type HelpdeskTicket, type InsertHelpdeskTicket,
   type HelpdeskMessage, type InsertHelpdeskMessage,
   type EmailConfig, type InsertEmailConfig,
+  type CustomPage, type InsertCustomPage,
   type AiAgentModule, type InsertAiAgentModule,
   type AiAgent, type InsertAiAgent,
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
@@ -146,6 +147,13 @@ export interface IStorage {
   createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
   updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
   deleteEmailConfig(id: string): Promise<void>;
+
+  getCustomPages(): Promise<CustomPage[]>;
+  getCustomPage(id: string): Promise<CustomPage | undefined>;
+  getPublishedCustomPages(): Promise<CustomPage[]>;
+  createCustomPage(page: InsertCustomPage): Promise<CustomPage>;
+  updateCustomPage(id: string, page: Partial<InsertCustomPage>): Promise<CustomPage | undefined>;
+  deleteCustomPage(id: string): Promise<void>;
 
   getAiAgentModules(): Promise<AiAgentModule[]>;
   createAiAgentModule(mod: InsertAiAgentModule): Promise<AiAgentModule>;
@@ -624,6 +632,33 @@ export class DatabaseStorage implements IStorage {
 
   async deleteEmailConfig(id: string): Promise<void> {
     await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
+  }
+
+  async getCustomPages(): Promise<CustomPage[]> {
+    return db.select().from(customPages).orderBy(customPages.menuSection, customPages.name);
+  }
+
+  async getCustomPage(id: string): Promise<CustomPage | undefined> {
+    const [page] = await db.select().from(customPages).where(eq(customPages.id, id));
+    return page;
+  }
+
+  async getPublishedCustomPages(): Promise<CustomPage[]> {
+    return db.select().from(customPages).where(eq(customPages.publishStatus, "published")).orderBy(customPages.menuSection, customPages.name);
+  }
+
+  async createCustomPage(page: InsertCustomPage): Promise<CustomPage> {
+    const [created] = await db.insert(customPages).values(page).returning();
+    return created;
+  }
+
+  async updateCustomPage(id: string, page: Partial<InsertCustomPage>): Promise<CustomPage | undefined> {
+    const [updated] = await db.update(customPages).set({ ...page, updatedAt: new Date() }).where(eq(customPages.id, id)).returning();
+    return updated;
+  }
+
+  async deleteCustomPage(id: string): Promise<void> {
+    await db.delete(customPages).where(eq(customPages.id, id));
   }
 
   async getAiAgentModules(): Promise<AiAgentModule[]> {

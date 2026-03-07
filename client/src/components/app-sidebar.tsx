@@ -18,6 +18,8 @@ import {
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useQuery } from "@tanstack/react-query";
+import type { CustomPage } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
@@ -61,6 +63,7 @@ const operationsNav = [
 const configurationNav = [
   { title: "AI Agents", url: "/ai-agents", icon: Bot },
   { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
+  { title: "Pages", url: "/custom-pages", icon: FileText },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
 ];
 
@@ -79,6 +82,10 @@ export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
   const isPlatformUser = !!(user as any)?._isPlatformUser;
+
+  const { data: publishedPages = [] } = useQuery<CustomPage[]>({
+    queryKey: ["/api/custom-pages/published"],
+  });
 
   const filterNav = (items: typeof mainNav) =>
     isPlatformUser
@@ -292,6 +299,33 @@ export function AppSidebar() {
                       <Link href={item.url}>
                         <item.icon className="w-4 h-4" />
                         <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        )}
+        {publishedPages.length > 0 && (
+        <SidebarGroup>
+          <SidebarGroupLabel>Custom Pages</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {publishedPages.map((page) => {
+                const pageUrl = `/pages/${page.slug}`;
+                const isActive = location === pageUrl;
+                return (
+                  <SidebarMenuItem key={page.id}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-page-${page.slug}`}
+                    >
+                      <Link href={pageUrl}>
+                        <FileText className="w-4 h-4" />
+                        <span>{page.name}</span>
                       </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>

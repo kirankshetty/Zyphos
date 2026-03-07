@@ -418,6 +418,24 @@ export const accountTransactions = pgTable("account_transactions", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+export const customPages = pgTable("custom_pages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  description: text("description"),
+  pageType: text("page_type").notNull().default("interface"),
+  menuSection: text("menu_section").notNull().default("Main"),
+  menuIcon: text("menu_icon").default("FileText"),
+  content: jsonb("content").notNull().default({}),
+  eventBindings: jsonb("event_bindings").notNull().default([]),
+  publishStatus: text("publish_status").notNull().default("draft"),
+  sourceType: text("source_type").default("prompt"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertCustomPageSchema = createInsertSchema(customPages).omit({ id: true, createdAt: true, updatedAt: true });
+
 export const insertOrchestratorRoleMappingSchema = createInsertSchema(orchestratorRoleMappings).omit({ id: true, createdAt: true });
 export const insertNotificationSchema = createInsertSchema(notifications).omit({ id: true, createdAt: true });
 export const insertAccountTransactionSchema = createInsertSchema(accountTransactions).omit({ id: true, createdAt: true });
@@ -495,6 +513,8 @@ export type InsertNotification = z.infer<typeof insertNotificationSchema>;
 export type Notification = typeof notifications.$inferSelect;
 export type InsertAccountTransaction = z.infer<typeof insertAccountTransactionSchema>;
 export type AccountTransaction = typeof accountTransactions.$inferSelect;
+export type InsertCustomPage = z.infer<typeof insertCustomPageSchema>;
+export type CustomPage = typeof customPages.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

@@ -16,7 +16,7 @@ import {
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
-  insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
+  insertCustomPageSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -1387,6 +1387,164 @@ Ticket Details:
       res.json(aiMsg);
     } catch (error: any) {
       res.status(500).json({ message: "AI response failed" });
+    }
+  });
+
+  // --- Custom Pages ---
+  app.get("/api/custom-pages", requireAdmin, async (_req, res) => {
+    const pages = await storage.getCustomPages();
+    res.json(pages);
+  });
+
+  app.get("/api/custom-pages/published", requireAdmin, async (_req, res) => {
+    const pages = await storage.getPublishedCustomPages();
+    res.json(pages);
+  });
+
+  app.get("/api/custom-pages/:id", requireAdmin, async (req, res) => {
+    const page = await storage.getCustomPage(req.params.id);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+    res.json(page);
+  });
+
+  app.post("/api/custom-pages", requireAdmin, async (req, res) => {
+    const parsed = insertCustomPageSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+    try {
+      const page = await storage.createCustomPage(parsed.data);
+      res.json(page);
+    } catch (error: any) {
+      if (error.message?.includes("unique") || error.code === "23505") {
+        return res.status(409).json({ message: "A page with this slug already exists" });
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/custom-pages/:id", requireAdmin, async (req, res) => {
+    const parsed = insertCustomPageSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const page = await storage.updateCustomPage(req.params.id, parsed.data);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+    res.json(page);
+  });
+
+  app.delete("/api/custom-pages/:id", requireAdmin, async (req, res) => {
+    await storage.deleteCustomPage(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.post("/api/custom-pages/:id/publish", requireAdmin, async (req, res) => {
+    const page = await storage.updateCustomPage(req.params.id, { publishStatus: "published" } as any);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+    res.json(page);
+  });
+
+  app.post("/api/custom-pages/:id/unpublish", requireAdmin, async (req, res) => {
+    const page = await storage.updateCustomPage(req.params.id, { publishStatus: "draft" } as any);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+    res.json(page);
+  });
+
+  app.post("/api/custom-pages/generate", requireAdmin, async (req, res) => {
+    const { prompt, pageType } = req.body;
+    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+
+    try {
+      const allAgents = await storage.getAiAgents();
+      const allWorkflows = await storage.getAiWorkflows();
+
+      const openai = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: `You are an expert UI/UX designer and frontend developer for HR applications.
+
+Generate a page definition as a JSON object based on the user's description.
+
+The page has these fields:
+- "name": string - Clear page title
+- "slug": string - URL-friendly slug (lowercase, hyphens)
+- "description": string - Brief description
+- "pageType": "${pageType || 'interface'}" - Either "interface" or "report"
+- "menuSection": string - One of: "Main", "Administration", "Finance", "Support", "Operations", "Configuration"
+- "menuIcon": string - A lucide-react icon name (e.g., "FileText", "Users", "BarChart3", "ClipboardList", "Settings", "Activity")
+- "content": object with:
+  - "layout": string - "single-column", "two-column", "dashboard-grid", or "table-report"
+  - "title": string - Page heading
+  - "subtitle": string - Page description shown below heading
+  - "sections": array of section objects, each with:
+    - "id": string - Unique section ID
+    - "type": "form" | "table" | "cards" | "stats" | "chart" | "text" | "actions"
+    - "title": string - Section heading (optional)
+    - "columns": number - Grid columns for cards/stats (1-4)
+    - "fields": array (for form/table types) of field objects:
+      - "id": string - Unique field ID
+      - "label": string - Display label
+      - "type": "text" | "email" | "number" | "select" | "date" | "textarea" | "checkbox" | "file"
+      - "placeholder": string
+      - "required": boolean
+      - "options": array of {value, label} (for select type)
+      - "validation": string (optional validation rule description)
+    - "items": array (for cards/stats types) of:
+      - "id": string
+      - "title": string
+      - "value": string (placeholder or description)
+      - "icon": string (lucide icon name)
+      - "color": string (tailwind color like "blue", "green", "amber")
+    - "actions": array (for actions type) of button objects:
+      - "id": string
+      - "label": string
+      - "variant": "default" | "outline" | "destructive" | "secondary"
+      - "icon": string (lucide icon name)
+
+For "report" pageType, focus on table sections with columns, stats cards, and chart placeholders.
+For "interface" pageType, focus on forms, action buttons, and cards.
+
+Available AI Agents for event binding: ${JSON.stringify(allAgents.map(a => ({ id: a.id, name: a.name, module: a.module })))}
+Available Orchestrator Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w.name })))}
+
+Also suggest "eventBindings" - an array of suggested event bindings:
+- "elementId": string - The ID of the button or field this binds to
+- "eventType": "click" | "validate" | "submit" | "change"
+- "targetType": "agent" | "orchestrator"
+- "targetId": string - ID of the agent or workflow
+- "targetName": string - Name for display
+- "description": string - What this binding does
+
+Respond ONLY with valid JSON. No markdown, no explanation.`
+          },
+          {
+            role: "user",
+            content: prompt,
+          }
+        ],
+        max_tokens: 4096,
+        temperature: 0.4,
+      });
+
+      const raw = response.choices[0]?.message?.content || "{}";
+      let pageDef: any;
+      try {
+        const cleaned = raw.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "").trim();
+        pageDef = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response", raw });
+      }
+
+      if (!pageDef.name || !pageDef.content) {
+        return res.status(500).json({ message: "AI did not return a valid page definition" });
+      }
+
+      res.json(pageDef);
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to generate page", error: error.message });
     }
   });
 
