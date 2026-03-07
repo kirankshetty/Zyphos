@@ -1414,6 +1414,85 @@ Ticket Details:
     res.json(agent);
   });
 
+  app.post("/api/ai-agents/generate", requireAdmin, async (req, res) => {
+    const { prompt, module } = req.body;
+    if (!prompt || !module) return res.status(400).json({ message: "Prompt and module are required" });
+
+    try {
+      const openai = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: `You are an expert HR Technology architect. Your job is to design AI agents for HR modules.
+
+When given a description of what agents are needed, generate a comprehensive list of AI agents as a JSON array.
+
+Each agent object must have these exact fields:
+- "name": string - A clear, descriptive agent name using PascalCase with _Agent suffix (e.g., "CreateJobPosting_Agent")
+- "description": string - A detailed description of what the agent does (2-3 sentences)
+- "systemPrompt": string - A comprehensive system prompt that instructs the AI how to behave as this agent. Include specific instructions about inputs, outputs, and behavior. Should be detailed enough to guide the agent's responses.
+- "model": string - Always "gpt-4o-mini"
+- "temperature": string - Between "0.2" and "0.8" depending on creativity needed (lower for data processing, higher for recommendations)
+- "maxTokens": number - Between 1024 and 4096 depending on expected output length
+
+Design agents that are modular, focused on a single responsibility, and can be chained together in workflows. Each agent should have a clear input/output contract in its system prompt.
+
+Respond ONLY with a valid JSON array of agent objects. No markdown, no explanation, just the JSON array.`
+          },
+          {
+            role: "user",
+            content: `Module: ${module}\n\nRequirement: ${prompt}`
+          }
+        ],
+        max_tokens: 4096,
+        temperature: 0.4,
+      });
+
+      const content = response.choices[0]?.message?.content || "[]";
+      let agentDefs: any[];
+      try {
+        const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "").trim();
+        agentDefs = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response", raw: content });
+      }
+
+      if (!Array.isArray(agentDefs) || agentDefs.length === 0) {
+        return res.status(500).json({ message: "AI did not return a valid agent list" });
+      }
+
+      const createdAgents = [];
+      for (const def of agentDefs) {
+        const agentData = {
+          name: def.name || "Unnamed_Agent",
+          module,
+          description: def.description || "",
+          model: def.model || "gpt-4o-mini",
+          systemPrompt: def.systemPrompt || "",
+          temperature: String(def.temperature || "0.7"),
+          maxTokens: def.maxTokens || 2048,
+          tools: [],
+          isActive: true,
+        };
+        const parsed = insertAiAgentSchema.safeParse(agentData);
+        if (parsed.success) {
+          const created = await storage.createAiAgent(parsed.data);
+          createdAgents.push(created);
+        }
+      }
+
+      res.json({ count: createdAgents.length, agents: createdAgents });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to generate agents", error: error.message });
+    }
+  });
+
   app.patch("/api/ai-agents/:id", requireAdmin, async (req, res) => {
     const parsed = insertAiAgentSchema.partial().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data" });

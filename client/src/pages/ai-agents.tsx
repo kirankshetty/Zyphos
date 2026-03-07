@@ -30,7 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings } from "lucide-react";
+import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2 } from "lucide-react";
 
 const MODULES = [
   { value: "recruitment", label: "Recruitment" },
@@ -66,6 +66,9 @@ export default function AIAgentsPage() {
   const [executingAgent, setExecutingAgent] = useState<AiAgent | null>(null);
   const [executeInput, setExecuteInput] = useState("");
   const [executeResult, setExecuteResult] = useState<string | null>(null);
+  const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
+  const [generatePrompt, setGeneratePrompt] = useState("");
+  const [generatedResult, setGeneratedResult] = useState<{ count: number; agents: AiAgent[] } | null>(null);
   const { toast } = useToast();
 
   const { data: agents = [], isLoading } = useQuery<AiAgent[]>({
@@ -126,6 +129,26 @@ export default function AIAgentsPage() {
     onError: (err) => {
       setExecuteResult(`Error: ${err.message}`);
       toast({ title: "Agent execution failed", variant: "destructive" });
+    },
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: async (data: { prompt: string; module: string }) => {
+      const res = await apiRequest("POST", "/api/ai-agents/generate", data);
+      const json = await res.json();
+      if (!json.agents || json.agents.length === 0) {
+        throw new Error("No agents were generated. Try rephrasing your prompt with more detail.");
+      }
+      return json;
+    },
+    onSuccess: (data) => {
+      setGeneratedResult(data);
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", selectedModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents"] });
+      toast({ title: `${data.count} agent${data.count !== 1 ? "s" : ""} created successfully` });
+    },
+    onError: (err) => {
+      toast({ title: err.message || "Failed to generate agents. Please try again.", variant: "destructive" });
     },
   });
 
@@ -226,10 +249,20 @@ export default function AIAgentsPage() {
               {selectedModuleLabel} - AI Agents
             </h1>
           </div>
-          <Button onClick={openCreateDialog} data-testid="button-create-agent">
-            <Plus className="w-4 h-4 mr-1" />
-            Create Agent
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => { setGeneratePrompt(""); setGeneratedResult(null); setGenerateDialogOpen(true); }}
+              data-testid="button-generate-agents"
+            >
+              <Sparkles className="w-4 h-4 mr-1" />
+              Generate with AI
+            </Button>
+            <Button onClick={openCreateDialog} data-testid="button-create-agent">
+              <Plus className="w-4 h-4 mr-1" />
+              Create Agent
+            </Button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -500,6 +533,131 @@ export default function AIAgentsPage() {
                   data-testid="text-execute-result"
                 >
                   {executeResult}
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={generateDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !generateMutation.isPending) {
+            setGenerateDialogOpen(false);
+            setGeneratePrompt("");
+            setGeneratedResult(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="text-generate-dialog-title">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-purple-500" />
+                Generate AI Agents for {selectedModuleLabel}
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="bg-muted/50 p-3 rounded-md text-xs text-muted-foreground space-y-1">
+              <p className="font-medium text-foreground text-sm">Describe the agents you need</p>
+              <p>Write a natural language prompt describing all the AI agents you want to create. You can describe multiple agents in a single prompt. The AI will generate complete agent configurations with names, descriptions, system prompts, and optimal settings.</p>
+              <p className="italic mt-2">Example: "Build me the list of agents required for creating jobs, importing/parsing/adding a candidate, conduct applicant tracking stages (from Applied, Screened, Shortlisted, Interviewed, Selected, Offered, Rejected) with each stage providing required options to process multiple candidates, provide options to recommend candidates showing fitment type with fitment percentage, Recruitment Analytics module"</p>
+            </div>
+            <div>
+              <Label htmlFor="generate-prompt">Your Prompt</Label>
+              <Textarea
+                id="generate-prompt"
+                data-testid="input-generate-prompt"
+                value={generatePrompt}
+                onChange={(e) => setGeneratePrompt(e.target.value)}
+                placeholder={`Describe the AI agents you need for the ${selectedModuleLabel} module...`}
+                rows={5}
+                disabled={generateMutation.isPending}
+              />
+            </div>
+            {!generatedResult && (
+              <Button
+                onClick={() => generateMutation.mutate({ prompt: generatePrompt, module: selectedModule })}
+                disabled={generateMutation.isPending || !generatePrompt.trim()}
+                className="w-full"
+                data-testid="button-run-generate"
+              >
+                {generateMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Generating agents... This may take a moment
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 mr-2" />
+                    Generate Agents
+                  </>
+                )}
+              </Button>
+            )}
+            {generatedResult && (
+              <div className="space-y-3" data-testid="generate-results">
+                <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span className="font-medium" data-testid="text-generate-count">
+                    {generatedResult.count} agent{generatedResult.count !== 1 ? "s" : ""} created successfully
+                  </span>
+                </div>
+                <div className="space-y-2 max-h-80 overflow-y-auto">
+                  {generatedResult.agents.map((agent, idx) => (
+                    <Card key={agent.id} data-testid={`card-generated-agent-${idx}`}>
+                      <CardContent className="p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                              <Bot className="w-4 h-4 text-primary flex-shrink-0" />
+                              <span className="font-medium text-sm truncate">{agent.name}</span>
+                            </div>
+                            {agent.description && (
+                              <p className="text-xs text-muted-foreground line-clamp-2 mb-1">{agent.description}</p>
+                            )}
+                            <div className="flex items-center gap-2">
+                              <Badge variant="outline" className="text-[10px]">{agent.model}</Badge>
+                              <Badge variant="default" className="text-[10px]">Active</Badge>
+                            </div>
+                          </div>
+                          <div className="flex gap-1 flex-shrink-0">
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => { setGenerateDialogOpen(false); setTimeout(() => openEditDialog(agent), 200); }} data-testid={`button-edit-generated-${idx}`}>
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              size="icon" variant="ghost" className="h-7 w-7 text-destructive"
+                              onClick={() => {
+                                deleteMutation.mutate(agent.id);
+                                setGeneratedResult(prev => prev ? { ...prev, count: prev.count - 1, agents: prev.agents.filter(a => a.id !== agent.id) } : null);
+                              }}
+                              data-testid={`button-delete-generated-${idx}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t">
+                  <Button
+                    variant="outline"
+                    onClick={() => { setGeneratedResult(null); setGeneratePrompt(""); }}
+                    data-testid="button-generate-more"
+                  >
+                    <Sparkles className="w-4 h-4 mr-1" />
+                    Generate More
+                  </Button>
+                  <Button
+                    onClick={() => { setGenerateDialogOpen(false); setGeneratedResult(null); setGeneratePrompt(""); }}
+                    data-testid="button-close-generate"
+                  >
+                    Done
+                  </Button>
                 </div>
               </div>
             )}
