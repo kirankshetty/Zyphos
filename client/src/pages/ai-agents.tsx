@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { AiAgent } from "@shared/schema";
+import type { AiAgent, AiAgentModule } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,22 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2 } from "lucide-react";
-
-const MODULES = [
-  { value: "recruitment", label: "Recruitment" },
-  { value: "onboarding", label: "Onboarding" },
-  { value: "employee-lifecycle", label: "Employee Life Cycle Management" },
-  { value: "payroll", label: "Payroll" },
-  { value: "leave", label: "Leave" },
-  { value: "attendance", label: "Attendance" },
-  { value: "expenses-claims", label: "Expenses/Claims" },
-  { value: "flexi-benefits", label: "Flexi-benefit Module" },
-  { value: "timesheeting", label: "Timesheeting" },
-  { value: "performance", label: "Performance Management" },
-  { value: "asset-module", label: "Asset Module" },
-  { value: "learning-management", label: "Learning Management" },
-];
+import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X } from "lucide-react";
 
 const DEFAULT_FORM = {
   name: "",
@@ -58,7 +43,7 @@ const DEFAULT_FORM = {
 };
 
 export default function AIAgentsPage() {
-  const [selectedModule, setSelectedModule] = useState("recruitment");
+  const [selectedModule, setSelectedModule] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<AiAgent | null>(null);
   const [formData, setFormData] = useState(DEFAULT_FORM);
@@ -69,16 +54,97 @@ export default function AIAgentsPage() {
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [generatePrompt, setGeneratePrompt] = useState("");
   const [generatedResult, setGeneratedResult] = useState<{ count: number; agents: AiAgent[] } | null>(null);
+  const [addModuleDialogOpen, setAddModuleDialogOpen] = useState(false);
+  const [newModuleName, setNewModuleName] = useState("");
+  const [newModuleCategory, setNewModuleCategory] = useState("");
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set());
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ type: "module" | "category"; id: string; name: string } | null>(null);
   const { toast } = useToast();
 
+  const { data: modules = [] } = useQuery<AiAgentModule[]>({
+    queryKey: ["/api/ai-agent-modules"],
+  });
+
+  const categorizedModules = useMemo(() => {
+    const map: Record<string, AiAgentModule[]> = {};
+    for (const mod of modules) {
+      if (!map[mod.category]) map[mod.category] = [];
+      map[mod.category].push(mod);
+    }
+    return map;
+  }, [modules]);
+
+  const categories = useMemo(() => Object.keys(categorizedModules).sort(), [categorizedModules]);
+
+  const effectiveModule = selectedModule || (modules.length > 0 ? modules[0].value : "");
+
   const { data: agents = [], isLoading } = useQuery<AiAgent[]>({
-    queryKey: ["/api/ai-agents/module", selectedModule],
+    queryKey: ["/api/ai-agents/module", effectiveModule],
     queryFn: async () => {
-      const res = await fetch(`/api/ai-agents/module/${selectedModule}`);
+      if (!effectiveModule) return [];
+      const res = await fetch(`/api/ai-agents/module/${effectiveModule}`);
       if (!res.ok) throw new Error("Failed to fetch agents");
       return res.json();
     },
+    enabled: !!effectiveModule,
   });
+
+  const createModuleMutation = useMutation({
+    mutationFn: async (data: { name: string; value: string; category: string; sortOrder: number }) => {
+      const res = await apiRequest("POST", "/api/ai-agent-modules", data);
+      return res.json();
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agent-modules"] });
+      setAddModuleDialogOpen(false);
+      setNewModuleName("");
+      setNewModuleCategory("");
+      setNewCategoryName("");
+      setSelectedModule(created.value);
+      toast({ title: "Module created successfully" });
+    },
+    onError: (err: Error) => toast({ title: err.message || "Failed to create module", variant: "destructive" }),
+  });
+
+  const deleteModuleMutation = useMutation({
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/ai-agent-modules/${id}`); },
+    onSuccess: () => {
+      const deletedMod = modules.find(m => m.id === deleteConfirmTarget?.id);
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agent-modules"] });
+      setDeleteConfirmTarget(null);
+      if (deletedMod && effectiveModule === deletedMod.value) {
+        const remaining = modules.filter(m => m.id !== deletedMod.id);
+        setSelectedModule(remaining.length > 0 ? remaining[0].value : "");
+      }
+      toast({ title: "Module deleted" });
+    },
+    onError: () => toast({ title: "Failed to delete module", variant: "destructive" }),
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: async (category: string) => { await apiRequest("DELETE", `/api/ai-agent-modules/category/${encodeURIComponent(category)}`); },
+    onSuccess: () => {
+      const deletedCat = deleteConfirmTarget?.id;
+      const deletedValues = new Set(modules.filter(m => m.category === deletedCat).map(m => m.value));
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agent-modules"] });
+      setDeleteConfirmTarget(null);
+      if (deletedValues.has(effectiveModule)) {
+        const remaining = modules.filter(m => !deletedValues.has(m.value));
+        setSelectedModule(remaining.length > 0 ? remaining[0].value : "");
+      }
+      toast({ title: "Category and all its modules deleted" });
+    },
+    onError: () => toast({ title: "Failed to delete category", variant: "destructive" }),
+  });
+
+  function toggleCategory(category: string) {
+    setCollapsedCategories(prev => {
+      const next = new Set(prev);
+      if (next.has(category)) next.delete(category); else next.add(category);
+      return next;
+    });
+  }
 
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -86,7 +152,7 @@ export default function AIAgentsPage() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", selectedModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
       closeDialog();
       toast({ title: "Agent created successfully" });
     },
@@ -99,7 +165,7 @@ export default function AIAgentsPage() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", selectedModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
       closeDialog();
       toast({ title: "Agent updated successfully" });
     },
@@ -111,7 +177,7 @@ export default function AIAgentsPage() {
       await apiRequest("DELETE", `/api/ai-agents/${id}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", selectedModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
       toast({ title: "Agent deleted successfully" });
     },
     onError: () => toast({ title: "Failed to delete agent", variant: "destructive" }),
@@ -143,7 +209,7 @@ export default function AIAgentsPage() {
     },
     onSuccess: (data) => {
       setGeneratedResult(data);
-      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", selectedModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
       queryClient.invalidateQueries({ queryKey: ["/api/ai-agents"] });
       toast({ title: `${data.count} agent${data.count !== 1 ? "s" : ""} created successfully` });
     },
@@ -195,7 +261,7 @@ export default function AIAgentsPage() {
       maxTokens: typeof formData.maxTokens === "string" ? parseInt(formData.maxTokens, 10) || 2048 : formData.maxTokens,
       tools: [],
       isActive: formData.isActive,
-      module: selectedModule,
+      module: effectiveModule,
     };
 
     if (editingAgent) {
@@ -214,29 +280,84 @@ export default function AIAgentsPage() {
     executeMutation.mutate({ id: executingAgent.id, input: { prompt: executeInput.trim() } });
   }
 
-  const selectedModuleLabel = MODULES.find((m) => m.value === selectedModule)?.label || "";
+  const selectedModuleLabel = modules.find((m) => m.value === effectiveModule)?.name || effectiveModule;
 
   return (
     <div className="flex h-full" data-testid="page-ai-agents">
       <div className="w-64 border-r p-4 overflow-y-auto flex-shrink-0">
-        <div className="flex items-center gap-2 mb-4">
-          <Settings className="w-5 h-5 text-muted-foreground" />
-          <h2 className="font-semibold text-sm" data-testid="text-modules-heading">Modules</h2>
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-2">
+            <Settings className="w-5 h-5 text-muted-foreground" />
+            <h2 className="font-semibold text-sm" data-testid="text-modules-heading">Modules</h2>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => { setAddModuleDialogOpen(true); setNewModuleName(""); setNewModuleCategory(categories[0] || ""); setNewCategoryName(""); }}
+            data-testid="button-add-module"
+          >
+            <FolderPlus className="w-4 h-4" />
+          </Button>
         </div>
-        <nav className="space-y-1">
-          {MODULES.map((mod) => (
-            <button
-              key={mod.value}
-              data-testid={`button-module-${mod.value}`}
-              onClick={() => setSelectedModule(mod.value)}
-              className={`w-full text-left px-3 py-2 rounded-md text-sm transition-colors ${
-                selectedModule === mod.value
-                  ? "bg-primary text-primary-foreground"
-                  : "hover-elevate"
-              }`}
-            >
-              {mod.label}
-            </button>
+        <nav className="space-y-2">
+          {categories.length === 0 && (
+            <p className="text-xs text-muted-foreground px-3 py-2">No modules yet. Add one to get started.</p>
+          )}
+          {categories.map((category) => (
+            <div key={category} data-testid={`category-${category}`}>
+              <div className="flex items-center justify-between group">
+                <button
+                  onClick={() => toggleCategory(category)}
+                  className="flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider flex-1 text-left"
+                  data-testid={`button-toggle-category-${category}`}
+                >
+                  {collapsedCategories.has(category)
+                    ? <ChevronRight className="w-3.5 h-3.5" />
+                    : <ChevronDown className="w-3.5 h-3.5" />
+                  }
+                  {category}
+                  <Badge variant="secondary" className="text-[10px] ml-1 h-4 px-1">{categorizedModules[category]?.length || 0}</Badge>
+                </button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                  onClick={() => setDeleteConfirmTarget({ type: "category", id: category, name: category })}
+                  data-testid={`button-delete-category-${category}`}
+                >
+                  <X className="w-3 h-3 text-muted-foreground" />
+                </Button>
+              </div>
+              {!collapsedCategories.has(category) && (
+                <div className="space-y-0.5 mt-0.5">
+                  {(categorizedModules[category] || []).map((mod) => (
+                    <div key={mod.id} className="flex items-center group/mod">
+                      <button
+                        data-testid={`button-module-${mod.value}`}
+                        onClick={() => setSelectedModule(mod.value)}
+                        className={`flex-1 text-left px-3 py-1.5 rounded-md text-sm transition-colors ${
+                          effectiveModule === mod.value
+                            ? "bg-primary text-primary-foreground"
+                            : "hover-elevate"
+                        }`}
+                      >
+                        {mod.name}
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 opacity-0 group-hover/mod:opacity-100 transition-opacity flex-shrink-0"
+                        onClick={(e) => { e.stopPropagation(); setDeleteConfirmTarget({ type: "module", id: mod.id, name: mod.name }); }}
+                        data-testid={`button-delete-module-${mod.value}`}
+                      >
+                        <Trash2 className="w-3 h-3 text-muted-foreground" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
       </div>
@@ -579,7 +700,7 @@ export default function AIAgentsPage() {
             </div>
             {!generatedResult && (
               <Button
-                onClick={() => generateMutation.mutate({ prompt: generatePrompt, module: selectedModule })}
+                onClick={() => generateMutation.mutate({ prompt: generatePrompt, module: effectiveModule })}
                 disabled={generateMutation.isPending || !generatePrompt.trim()}
                 className="w-full"
                 data-testid="button-run-generate"
@@ -661,6 +782,113 @@ export default function AIAgentsPage() {
                 </div>
               </div>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={addModuleDialogOpen} onOpenChange={setAddModuleDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle data-testid="text-add-module-title">Add Module</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Module Name</Label>
+              <Input
+                value={newModuleName}
+                onChange={(e) => setNewModuleName(e.target.value)}
+                placeholder="e.g., Recruitment, Payroll"
+                data-testid="input-module-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Category</Label>
+              {categories.length > 0 ? (
+                <Select
+                  value={newModuleCategory}
+                  onValueChange={(val) => {
+                    if (val === "__new__") {
+                      setNewModuleCategory("");
+                    } else {
+                      setNewModuleCategory(val);
+                      setNewCategoryName("");
+                    }
+                  }}
+                >
+                  <SelectTrigger data-testid="select-module-category">
+                    <SelectValue placeholder="Select a category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.map((cat) => (
+                      <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                    ))}
+                    <SelectItem value="__new__">+ Create New Category</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : null}
+              {(categories.length === 0 || !newModuleCategory) && (
+                <Input
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="e.g., HRMS, Finance, Operations"
+                  data-testid="input-new-category"
+                />
+              )}
+            </div>
+            <Button
+              className="w-full"
+              disabled={!newModuleName.trim() || (!newModuleCategory && !newCategoryName.trim()) || createModuleMutation.isPending}
+              onClick={() => {
+                const category = newModuleCategory || newCategoryName.trim();
+                const value = newModuleName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                createModuleMutation.mutate({
+                  name: newModuleName.trim(),
+                  value,
+                  category,
+                  sortOrder: (categorizedModules[category]?.length || 0) + 1,
+                });
+              }}
+              data-testid="button-submit-module"
+            >
+              {createModuleMutation.isPending ? "Creating..." : "Create Module"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteConfirmTarget} onOpenChange={(open) => !open && setDeleteConfirmTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle data-testid="text-delete-confirm-title">
+              Delete {deleteConfirmTarget?.type === "category" ? "Category" : "Module"}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground" data-testid="text-delete-confirm-message">
+              {deleteConfirmTarget?.type === "category"
+                ? `Are you sure you want to delete the "${deleteConfirmTarget?.name}" category and all its modules? This action cannot be undone.`
+                : `Are you sure you want to delete the "${deleteConfirmTarget?.name}" module? This action cannot be undone.`
+              }
+            </p>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" onClick={() => setDeleteConfirmTarget(null)} data-testid="button-cancel-delete">
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (deleteConfirmTarget?.type === "category") {
+                    deleteCategoryMutation.mutate(deleteConfirmTarget.id);
+                  } else if (deleteConfirmTarget) {
+                    deleteModuleMutation.mutate(deleteConfirmTarget.id);
+                  }
+                }}
+                disabled={deleteModuleMutation.isPending || deleteCategoryMutation.isPending}
+                data-testid="button-confirm-delete"
+              >
+                {deleteModuleMutation.isPending || deleteCategoryMutation.isPending ? "Deleting..." : "Delete"}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

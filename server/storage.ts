@@ -5,7 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
-  aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
+  aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, notifications, accountTransactions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
@@ -27,6 +27,7 @@ import {
   type HelpdeskTicket, type InsertHelpdeskTicket,
   type HelpdeskMessage, type InsertHelpdeskMessage,
   type EmailConfig, type InsertEmailConfig,
+  type AiAgentModule, type InsertAiAgentModule,
   type AiAgent, type InsertAiAgent,
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
   type WorkflowSubscription, type InsertWorkflowSubscription,
@@ -145,6 +146,11 @@ export interface IStorage {
   createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
   updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
   deleteEmailConfig(id: string): Promise<void>;
+
+  getAiAgentModules(): Promise<AiAgentModule[]>;
+  createAiAgentModule(mod: InsertAiAgentModule): Promise<AiAgentModule>;
+  deleteAiAgentModule(id: string): Promise<void>;
+  deleteAiAgentModulesByCategory(category: string): Promise<void>;
 
   getAiAgents(): Promise<AiAgent[]>;
   getAiAgentsByModule(module: string): Promise<AiAgent[]>;
@@ -618,6 +624,23 @@ export class DatabaseStorage implements IStorage {
 
   async deleteEmailConfig(id: string): Promise<void> {
     await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
+  }
+
+  async getAiAgentModules(): Promise<AiAgentModule[]> {
+    return db.select().from(aiAgentModules).orderBy(aiAgentModules.category, aiAgentModules.sortOrder, aiAgentModules.name);
+  }
+
+  async createAiAgentModule(mod: InsertAiAgentModule): Promise<AiAgentModule> {
+    const [created] = await db.insert(aiAgentModules).values(mod).returning();
+    return created;
+  }
+
+  async deleteAiAgentModule(id: string): Promise<void> {
+    await db.delete(aiAgentModules).where(eq(aiAgentModules.id, id));
+  }
+
+  async deleteAiAgentModulesByCategory(category: string): Promise<void> {
+    await db.delete(aiAgentModules).where(eq(aiAgentModules.category, category));
   }
 
   async getAiAgents(): Promise<AiAgent[]> {

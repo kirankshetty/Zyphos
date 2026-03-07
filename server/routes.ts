@@ -16,7 +16,7 @@ import {
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
-  insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
+  insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -1388,6 +1388,36 @@ Ticket Details:
     } catch (error: any) {
       res.status(500).json({ message: "AI response failed" });
     }
+  });
+
+  // --- AI Agent Modules ---
+  app.get("/api/ai-agent-modules", requireAdmin, async (_req, res) => {
+    const modules = await storage.getAiAgentModules();
+    res.json(modules);
+  });
+
+  app.post("/api/ai-agent-modules", requireAdmin, async (req, res) => {
+    const parsed = insertAiAgentModuleSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+    try {
+      const mod = await storage.createAiAgentModule(parsed.data);
+      res.json(mod);
+    } catch (error: any) {
+      if (error.message?.includes("unique") || error.code === "23505") {
+        return res.status(409).json({ message: "A module with this value already exists" });
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/ai-agent-modules/:id", requireAdmin, async (req, res) => {
+    await storage.deleteAiAgentModule(req.params.id);
+    res.json({ message: "Deleted" });
+  });
+
+  app.delete("/api/ai-agent-modules/category/:category", requireAdmin, async (req, res) => {
+    await storage.deleteAiAgentModulesByCategory(req.params.category);
+    res.json({ message: "Category deleted" });
   });
 
   // --- AI Agents ---

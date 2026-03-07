@@ -36,7 +36,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country)
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
-- AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats, AI-powered batch agent generation from natural language prompts)
+- AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats, AI-powered batch agent generation from natural language prompts, dynamic module/category management via ai_agent_modules table)
 - AI Agent Orchestrator with Supervisor (Coordinator) pattern:
   - Three orchestration types: Sequential, Supervisor, Parallel
   - AI-powered workflow generation from natural language prompts (POST /api/ai-workflows/generate)

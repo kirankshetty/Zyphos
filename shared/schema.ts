@@ -317,6 +317,15 @@ export const emailConfigs = pgTable("email_configs", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+export const aiAgentModules = pgTable("ai_agent_modules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  value: text("value").notNull().unique(),
+  category: text("category").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const aiAgents = pgTable("ai_agents", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
@@ -416,6 +425,7 @@ export const insertAccountTransactionSchema = createInsertSchema(accountTransact
 export const insertHelpdeskTicketSchema = createInsertSchema(helpdeskTickets).omit({ id: true, createdAt: true, updatedAt: true, resolvedAt: true, closedAt: true });
 export const insertHelpdeskMessageSchema = createInsertSchema(helpdeskMessages).omit({ id: true, createdAt: true });
 export const insertEmailConfigSchema = createInsertSchema(emailConfigs).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertAiAgentModuleSchema = createInsertSchema(aiAgentModules).omit({ id: true, createdAt: true });
 export const insertAiAgentSchema = createInsertSchema(aiAgents).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAiOrchestratorWorkflowSchema = createInsertSchema(aiOrchestratorWorkflows).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertAiExecutionLogSchema = createInsertSchema(aiExecutionLogs).omit({ id: true, startedAt: true, completedAt: true });
@@ -467,6 +477,8 @@ export type InsertHelpdeskMessage = z.infer<typeof insertHelpdeskMessageSchema>;
 export type HelpdeskMessage = typeof helpdeskMessages.$inferSelect;
 export type InsertEmailConfig = z.infer<typeof insertEmailConfigSchema>;
 export type EmailConfig = typeof emailConfigs.$inferSelect;
+export type InsertAiAgentModule = z.infer<typeof insertAiAgentModuleSchema>;
+export type AiAgentModule = typeof aiAgentModules.$inferSelect;
 export type InsertAiAgent = z.infer<typeof insertAiAgentSchema>;
 export type AiAgent = typeof aiAgents.$inferSelect;
 export type InsertAiOrchestratorWorkflow = z.infer<typeof insertAiOrchestratorWorkflowSchema>;
