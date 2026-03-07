@@ -1447,8 +1447,8 @@ Ticket Details:
   });
 
   app.post("/api/custom-pages/generate", requireAdmin, async (req, res) => {
-    const { prompt, pageType } = req.body;
-    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+    const { prompt, pageType, imageBase64 } = req.body;
+    if (!prompt && !imageBase64) return res.status(400).json({ message: "Prompt or image is required" });
 
     try {
       const allAgents = await storage.getAiAgents();
@@ -1459,15 +1459,10 @@ Ticket Details:
         baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
       });
 
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: `You are an expert UI/UX designer and frontend developer for HR applications.
+      const systemContent = `You are an expert UI/UX designer and frontend developer for HR applications.
 
-Generate a page definition as a JSON object based on the user's description.
-
+Generate a page definition as a JSON object based on the user's description${imageBase64 ? " and/or the provided screenshot image" : ""}.
+${imageBase64 ? "\nWhen an image is provided, carefully analyze the visual layout, components, fields, buttons, colors, and structure shown in the screenshot. Recreate the UI as faithfully as possible using the page definition format below.\n" : ""}
 The page has these fields:
 - "name": string - Clear page title
 - "slug": string - URL-friendly slug (lowercase, hyphens)
@@ -1518,13 +1513,25 @@ Also suggest "eventBindings" - an array of suggested event bindings:
 - "targetName": string - Name for display
 - "description": string - What this binding does
 
-Respond ONLY with valid JSON. No markdown, no explanation.`
-          },
-          {
-            role: "user",
-            content: prompt,
-          }
-        ],
+Respond ONLY with valid JSON. No markdown, no explanation.`;
+
+      const userContent: any[] = [];
+      if (prompt) {
+        userContent.push({ type: "text", text: prompt });
+      }
+      if (imageBase64) {
+        userContent.push({
+          type: "image_url",
+          image_url: { url: imageBase64, detail: "high" },
+        });
+      }
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemContent },
+          { role: "user", content: userContent.length === 1 && !imageBase64 ? (prompt || "") : userContent },
+        ] as any,
         max_tokens: 4096,
         temperature: 0.4,
       });

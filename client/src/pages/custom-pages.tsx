@@ -231,6 +231,8 @@ export default function CustomPagesPage() {
   const [generatedDef, setGeneratedDef] = useState<any>(null);
   const [sourceType, setSourceType] = useState("prompt");
   const [pasteContent, setPasteContent] = useState("");
+  const [pastedImageBase64, setPastedImageBase64] = useState<string | null>(null);
+  const [screenshotImageBase64, setScreenshotImageBase64] = useState<string | null>(null);
 
   const [editName, setEditName] = useState("");
   const [editSlug, setEditSlug] = useState("");
@@ -317,7 +319,7 @@ export default function CustomPagesPage() {
   });
 
   const generateMutation = useMutation({
-    mutationFn: async (data: { prompt: string; pageType: string }) => {
+    mutationFn: async (data: { prompt: string; pageType: string; imageBase64?: string | null }) => {
       const res = await apiRequest("POST", "/api/custom-pages/generate", data);
       return res.json();
     },
@@ -438,7 +440,7 @@ export default function CustomPagesPage() {
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
-            onClick={() => { setGenerateDialogOpen(true); setGeneratePrompt(""); setGeneratedDef(null); setSourceType("prompt"); }}
+            onClick={() => { setGenerateDialogOpen(true); setGeneratePrompt(""); setGeneratedDef(null); setSourceType("prompt"); setPasteContent(""); setPastedImageBase64(null); setScreenshotImageBase64(null); }}
             data-testid="button-generate-page"
           >
             <Sparkles className="h-4 w-4 mr-2" /> Generate with AI
@@ -799,29 +801,148 @@ export default function CustomPagesPage() {
               )}
 
               {sourceType === "paste" && (
-                <div className="space-y-2">
-                  <Label>Paste your UI description or HTML/markup</Label>
-                  <Textarea
-                    value={pasteContent}
-                    onChange={(e) => { setPasteContent(e.target.value); setGeneratePrompt(e.target.value); }}
-                    placeholder="Paste your UI description, HTML structure, or component markup here..."
-                    className="min-h-[120px] font-mono text-xs"
-                    data-testid="input-paste-content"
-                  />
+                <div className="space-y-3">
+                  <Label>Paste text, HTML/markup, or an image (Ctrl+V)</Label>
+                  <div
+                    className="relative border-2 border-dashed rounded-lg p-4 transition-colors focus-within:border-primary hover:border-primary/50 cursor-text"
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.items;
+                      if (items) {
+                        for (let i = 0; i < items.length; i++) {
+                          if (items[i].type.startsWith("image/")) {
+                            e.preventDefault();
+                            const file = items[i].getAsFile();
+                            if (file) {
+                              const reader = new FileReader();
+                              reader.onload = (ev) => {
+                                const base64 = ev.target?.result as string;
+                                setPastedImageBase64(base64);
+                                setGeneratePrompt("Generate a page matching this pasted UI screenshot");
+                              };
+                              reader.readAsDataURL(file);
+                            }
+                            return;
+                          }
+                        }
+                      }
+                    }}
+                    data-testid="paste-zone"
+                  >
+                    {pastedImageBase64 ? (
+                      <div className="space-y-2">
+                        <div className="relative inline-block">
+                          <img
+                            src={pastedImageBase64}
+                            alt="Pasted screenshot"
+                            className="max-h-48 rounded-md border object-contain"
+                            data-testid="img-pasted-preview"
+                          />
+                          <Button
+                            variant="destructive"
+                            size="icon"
+                            className="absolute -top-2 -right-2 h-6 w-6 rounded-full"
+                            onClick={() => { setPastedImageBase64(null); setGeneratePrompt(""); }}
+                            data-testid="button-remove-pasted-image"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                        <p className="text-xs text-emerald-600 flex items-center gap-1">
+                          <CheckCircle2 className="h-3 w-3" /> Image pasted — the AI will analyze this screenshot
+                        </p>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Additional instructions (optional)</Label>
+                          <Textarea
+                            value={generatePrompt === "Generate a page matching this pasted UI screenshot" ? "" : generatePrompt}
+                            onChange={(e) => setGeneratePrompt(e.target.value || "Generate a page matching this pasted UI screenshot")}
+                            placeholder="Add any additional instructions about what you want from this screenshot..."
+                            className="min-h-[60px] text-sm"
+                            data-testid="input-paste-instructions"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <Textarea
+                        value={pasteContent}
+                        onChange={(e) => { setPasteContent(e.target.value); setGeneratePrompt(e.target.value); }}
+                        placeholder="Paste your UI description, HTML structure, component markup, or paste an image (Ctrl+V / Cmd+V)..."
+                        className="min-h-[120px] font-mono text-xs border-0 p-0 focus-visible:ring-0 shadow-none resize-none"
+                        data-testid="input-paste-content"
+                      />
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">You can paste text or an image directly. Images will be analyzed by AI to generate a matching page layout.</p>
                 </div>
               )}
 
               {sourceType === "screenshot" && (
-                <div className="space-y-2">
-                  <Label>Describe the screenshot or UI you want to replicate</Label>
-                  <Textarea
-                    value={generatePrompt}
-                    onChange={(e) => setGeneratePrompt(e.target.value)}
-                    placeholder="Describe the UI from the screenshot you want to recreate. Include details about layout, sections, fields, buttons, and colors..."
-                    className="min-h-[120px]"
-                    data-testid="input-screenshot-description"
-                  />
-                  <p className="text-xs text-muted-foreground">Describe the visual layout from your screenshot. The AI will generate a matching page structure.</p>
+                <div className="space-y-3">
+                  <Label>Upload a screenshot</Label>
+                  {screenshotImageBase64 ? (
+                    <div className="space-y-3">
+                      <div className="relative inline-block">
+                        <img
+                          src={screenshotImageBase64}
+                          alt="Uploaded screenshot"
+                          className="max-h-56 rounded-md border object-contain"
+                          data-testid="img-screenshot-preview"
+                        />
+                        <Button
+                          variant="destructive"
+                          size="icon"
+                          className="absolute -top-2 -right-2 h-6 w-6 rounded-full"
+                          onClick={() => { setScreenshotImageBase64(null); setGeneratePrompt(""); }}
+                          data-testid="button-remove-screenshot"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      <p className="text-xs text-emerald-600 flex items-center gap-1">
+                        <CheckCircle2 className="h-3 w-3" /> Screenshot uploaded — the AI will analyze this image
+                      </p>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Additional instructions (optional)</Label>
+                        <Textarea
+                          value={generatePrompt === "Generate a page matching this uploaded UI screenshot" ? "" : generatePrompt}
+                          onChange={(e) => setGeneratePrompt(e.target.value || "Generate a page matching this uploaded UI screenshot")}
+                          placeholder="Add any additional context or specific instructions about how the page should be generated from this screenshot..."
+                          className="min-h-[60px] text-sm"
+                          data-testid="input-screenshot-instructions"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <label
+                      className="flex flex-col items-center justify-center gap-3 border-2 border-dashed rounded-lg p-8 cursor-pointer transition-colors hover:border-primary/50 hover:bg-muted/30"
+                      data-testid="label-screenshot-upload"
+                    >
+                      <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center">
+                        <Image className="h-6 w-6 text-muted-foreground" />
+                      </div>
+                      <div className="text-center">
+                        <p className="text-sm font-medium">Click to upload a screenshot</p>
+                        <p className="text-xs text-muted-foreground mt-1">Supports PNG, JPG, JPEG, WebP</p>
+                      </div>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/jpg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            const reader = new FileReader();
+                            reader.onload = (ev) => {
+                              const base64 = ev.target?.result as string;
+                              setScreenshotImageBase64(base64);
+                              setGeneratePrompt("Generate a page matching this uploaded UI screenshot");
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                        data-testid="input-screenshot-file"
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -842,8 +963,11 @@ export default function CustomPagesPage() {
               )}
 
               <Button
-                onClick={() => generateMutation.mutate({ prompt: generatePrompt || pasteContent, pageType: generatePageType })}
-                disabled={(!generatePrompt.trim() && !pasteContent.trim()) || generateMutation.isPending}
+                onClick={() => {
+                  const imageData = sourceType === "paste" ? pastedImageBase64 : sourceType === "screenshot" ? screenshotImageBase64 : null;
+                  generateMutation.mutate({ prompt: generatePrompt || pasteContent, pageType: generatePageType, imageBase64: imageData });
+                }}
+                disabled={(!generatePrompt.trim() && !pasteContent.trim() && !pastedImageBase64 && !screenshotImageBase64) || generateMutation.isPending}
                 className="w-full"
                 data-testid="button-run-generate-page"
               >
