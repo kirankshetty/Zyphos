@@ -39,6 +39,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats, AI-powered batch agent generation from natural language prompts)
 - AI Agent Orchestrator with Supervisor (Coordinator) pattern:
   - Three orchestration types: Sequential, Supervisor, Parallel
+  - AI-powered workflow generation from natural language prompts (POST /api/ai-workflows/generate)
+  - Step reordering with move up/down buttons in the workflow editor
   - Supervisor mode: task decomposition, specialist agent delegation, progress monitoring, result aggregation
   - Error handling with configurable retry (exponential backoff), error escalation policies (stop/skip/retry-then-skip)
   - Human-in-the-loop review for high-stakes HR decisions (approve/reject with notes)

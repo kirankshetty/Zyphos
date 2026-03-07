@@ -39,6 +39,7 @@ import {
   Trash2,
   Play,
   ArrowDown,
+  ArrowUp,
   Settings,
   Globe,
   Pause,
@@ -48,6 +49,9 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
+  Sparkles,
+  Loader2,
+  GripVertical,
   RotateCcw,
   Eye,
   Shield,
@@ -484,6 +488,10 @@ export default function OrchestratorPage() {
   const [formTriggerType, setFormTriggerType] = useState("manual");
   const [formIsActive, setFormIsActive] = useState(true);
   const [formSteps, setFormSteps] = useState<WorkflowStep[]>([]);
+  const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
+  const [generatePrompt, setGeneratePrompt] = useState("");
+  const [generatedWorkflow, setGeneratedWorkflow] = useState<AiOrchestratorWorkflow | null>(null);
+
   const [formOrchestrationType, setFormOrchestrationType] = useState("sequential");
   const [formSupervisorConfig, setFormSupervisorConfig] = useState({
     maxRetries: 2,
@@ -603,6 +611,23 @@ export default function OrchestratorPage() {
       toast({ title: "Workflow copied as local copy" });
     },
     onError: (err: Error) => toast({ title: err.message || "Failed to copy workflow", variant: "destructive" }),
+  });
+
+  const generateWorkflowMutation = useMutation({
+    mutationFn: async (data: { prompt: string }) => {
+      const res = await apiRequest("POST", "/api/ai-workflows/generate", data);
+      const json = await res.json();
+      if (!json.workflow) throw new Error(json.message || "Failed to generate workflow");
+      return json;
+    },
+    onSuccess: (data) => {
+      setGeneratedWorkflow(data.workflow);
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      toast({ title: `Workflow created with ${data.stepCount} steps` });
+    },
+    onError: (err: Error) => {
+      toast({ title: err.message || "Failed to generate workflow", variant: "destructive" });
+    },
   });
 
   const executeMutation = useMutation({
@@ -730,6 +755,20 @@ export default function OrchestratorPage() {
     setFormSteps(formSteps.filter((_, i) => i !== index));
   }
 
+  function moveStepUp(index: number) {
+    if (index <= 0) return;
+    const updated = [...formSteps];
+    [updated[index - 1], updated[index]] = [updated[index], updated[index - 1]];
+    setFormSteps(updated);
+  }
+
+  function moveStepDown(index: number) {
+    if (index >= formSteps.length - 1) return;
+    const updated = [...formSteps];
+    [updated[index], updated[index + 1]] = [updated[index + 1], updated[index]];
+    setFormSteps(updated);
+  }
+
   function updateStep(index: number, field: keyof WorkflowStep, value: any) {
     const updated = [...formSteps];
     (updated[index] as any)[field] = value;
@@ -777,9 +816,14 @@ export default function OrchestratorPage() {
             <Info className="h-4 w-4 mr-1" /> Architecture
           </Button>
           {!isPlatformUser && (
-            <Button onClick={openCreateDialog} data-testid="button-create-workflow">
-              <Plus className="h-4 w-4 mr-2" /> Create Workflow
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => { setGenerateDialogOpen(true); setGeneratePrompt(""); setGeneratedWorkflow(null); }} data-testid="button-generate-workflow">
+                <Sparkles className="h-4 w-4 mr-2" /> Generate with AI
+              </Button>
+              <Button onClick={openCreateDialog} data-testid="button-create-workflow">
+                <Plus className="h-4 w-4 mr-2" /> Create Workflow
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -1062,10 +1106,21 @@ export default function OrchestratorPage() {
                 <Card key={idx} data-testid={`card-step-${idx}`}>
                   <CardContent className="p-3 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-muted-foreground">Step {idx + 1}</span>
-                      <Button variant="ghost" size="icon" onClick={() => removeStep(idx)} data-testid={`button-remove-step-${idx}`}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <GripVertical className="h-4 w-4 text-muted-foreground" />
+                        <span className="text-sm font-medium text-muted-foreground">Step {idx + 1}</span>
+                      </div>
+                      <div className="flex items-center gap-0.5">
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => moveStepUp(idx)} disabled={idx === 0} data-testid={`button-move-step-up-${idx}`}>
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => moveStepDown(idx)} disabled={idx === formSteps.length - 1} data-testid={`button-move-step-down-${idx}`}>
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeStep(idx)} data-testid={`button-remove-step-${idx}`}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
@@ -1207,6 +1262,141 @@ export default function OrchestratorPage() {
             <DialogTitle>Orchestration Architecture</DialogTitle>
           </DialogHeader>
           <ArchitecturePanel onClose={() => setArchitectureOpen(false)} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={generateDialogOpen} onOpenChange={setGenerateDialogOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle data-testid="text-generate-workflow-title">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-primary" />
+                Generate Orchestrator Workflow with AI
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+
+          {!generatedWorkflow ? (
+            <div className="space-y-4">
+              <div className="bg-muted/50 p-4 rounded-lg space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  Describe what you want the workflow to accomplish. The AI will analyze your available agents and intelligently sequence them into an orchestrator workflow with the optimal orchestration type.
+                </p>
+                <p className="text-sm italic text-muted-foreground">
+                  Example: "Create a full recruitment pipeline that fetches job data, screens candidates, analyzes their qualifications, validates compliance, and generates hiring recommendations"
+                </p>
+              </div>
+
+              {agents.length === 0 && (
+                <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 rounded-md text-sm text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                  No AI agents found. Create some agents first on the AI Agents page so the workflow can reference them.
+                </div>
+              )}
+
+              {agents.length > 0 && (
+                <div className="text-xs text-muted-foreground">
+                  {agents.length} agent{agents.length !== 1 ? "s" : ""} available across modules
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <Label htmlFor="generate-prompt">Describe your workflow</Label>
+                <Textarea
+                  id="generate-prompt"
+                  value={generatePrompt}
+                  onChange={(e) => setGeneratePrompt(e.target.value)}
+                  placeholder="Describe the workflow you want to create..."
+                  className="min-h-[120px]"
+                  data-testid="input-generate-workflow-prompt"
+                />
+              </div>
+
+              <Button
+                onClick={() => generateWorkflowMutation.mutate({ prompt: generatePrompt })}
+                disabled={!generatePrompt.trim() || generateWorkflowMutation.isPending || agents.length === 0}
+                className="w-full"
+                data-testid="button-run-generate-workflow"
+              >
+                {generateWorkflowMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Generating workflow... This may take a moment
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4 mr-2" />
+                    Generate Workflow
+                  </>
+                )}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3 rounded-md">
+                <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200" data-testid="text-generate-workflow-success">
+                  Workflow created successfully
+                </p>
+              </div>
+
+              <Card>
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-base" data-testid="text-generated-workflow-name">{generatedWorkflow.name}</h3>
+                    {getOrchestrationBadge((generatedWorkflow as any).orchestrationType || "sequential")}
+                  </div>
+                  <p className="text-sm text-muted-foreground">{generatedWorkflow.description}</p>
+
+                  <div className="space-y-2 mt-3">
+                    <Label className="text-sm font-medium">Pipeline Steps ({((generatedWorkflow.steps as any[]) || []).length})</Label>
+                    {((generatedWorkflow.steps as any[]) || []).map((step: any, idx: number) => (
+                      <div key={idx} className="flex items-center gap-3 p-2.5 bg-muted/50 rounded-md" data-testid={`generated-step-${idx}`}>
+                        <div className="flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex-shrink-0">
+                          {idx + 1}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium truncate">{step.name}</span>
+                            {step.roleLabel && (
+                              <Badge variant="outline" className="text-[10px]">{step.roleLabel}</Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {getAgentName(step.agentId)} &middot; {step.action}
+                          </p>
+                        </div>
+                        <div className="flex gap-1 flex-shrink-0">
+                          {step.stopOnError && <Badge variant="secondary" className="text-[9px]">Stop on Error</Badge>}
+                          {step.requiresHumanApproval && <Badge variant="secondary" className="text-[9px]">Human Review</Badge>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => {
+                    openEditDialog(generatedWorkflow);
+                    setGenerateDialogOpen(false);
+                  }}
+                  data-testid="button-edit-generated-workflow"
+                >
+                  <Pencil className="h-4 w-4 mr-2" /> Edit Workflow
+                </Button>
+                <Button
+                  className="flex-1"
+                  onClick={() => setGenerateDialogOpen(false)}
+                  data-testid="button-close-generate-workflow"
+                >
+                  Done
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

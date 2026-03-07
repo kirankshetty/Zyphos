@@ -1564,6 +1564,132 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
   });
 
   // --- AI Orchestrator Workflows ---
+
+  app.post("/api/ai-workflows/generate", requireAdmin, async (req, res) => {
+    const { prompt } = req.body;
+    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+
+    try {
+      const allAgents = await storage.getAiAgents();
+      const agentList = allAgents.map(a => ({
+        id: a.id,
+        name: a.name,
+        module: a.module,
+        description: a.description,
+      }));
+
+      const openai = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: `You are an expert HR Technology architect specializing in AI agent orchestration workflows.
+
+Given a description of what the workflow should accomplish and a list of available AI agents, design an orchestrator workflow that intelligently sequences the agents.
+
+Available AI Agents:
+${JSON.stringify(agentList, null, 2)}
+
+You must return a JSON object with these fields:
+- "name": string - A clear, descriptive workflow name (e.g., "End-to-End Recruitment Pipeline")
+- "description": string - A detailed description of what the workflow accomplishes (2-3 sentences)
+- "orchestrationType": string - One of "sequential", "supervisor", or "parallel". Choose based on task dependencies:
+  - "sequential" for tasks that must run in order where each step depends on the previous
+  - "supervisor" for complex multi-step processes needing coordination, monitoring, and error handling
+  - "parallel" for independent tasks that can run simultaneously
+- "triggerType": string - One of "manual", "scheduled", or "event-driven"
+- "steps": array of step objects, each with:
+  - "name": string - Clear step name describing what this step does
+  - "agentId": string - The ID of the agent from the available agents list (must be a valid ID)
+  - "action": string - The action verb for this step (e.g., "fetch", "analyze", "validate", "generate", "recommend")
+  - "input": string - A prompt describing what this step should do, referencing outputs from previous steps where relevant
+  - "roleLabel": string - One of: "" (general), "Data Fetcher", "Analyzer", "Validator", "Recommender", "Reporter", "Compliance Checker"
+  - "stopOnError": boolean - Whether to halt the pipeline if this step fails
+  - "requiresHumanApproval": boolean - Whether this step needs human review before proceeding
+  - "retryOnFailure": boolean - Whether to retry this step on failure
+- "supervisorConfig": object with:
+  - "maxRetries": number (0-5)
+  - "humanReviewThreshold": string - "none", "high-stakes-only", or "all"
+  - "autoDecompose": boolean
+  - "errorEscalation": string - "stop", "skip", or "retry-then-skip"
+
+IMPORTANT:
+- Only use agent IDs from the provided list. If no suitable agent exists, skip that step.
+- Order steps logically based on data flow and dependencies.
+- Set stopOnError=true for critical steps where subsequent steps cannot proceed without this step's output.
+- Set requiresHumanApproval=true for high-stakes decisions (e.g., final recommendations, compliance checks).
+- For supervisor orchestration, set autoDecompose=true and humanReviewThreshold to "high-stakes-only".
+
+Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSON.`
+          },
+          {
+            role: "user",
+            content: prompt,
+          }
+        ],
+        max_tokens: 4096,
+        temperature: 0.3,
+      });
+
+      const content = response.choices[0]?.message?.content || "{}";
+      let workflowDef: any;
+      try {
+        const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "").trim();
+        workflowDef = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response", raw: content });
+      }
+
+      if (!workflowDef.name || !workflowDef.steps || !Array.isArray(workflowDef.steps)) {
+        return res.status(500).json({ message: "AI did not return a valid workflow definition" });
+      }
+
+      const validAgentIds = new Set(allAgents.map(a => a.id));
+      const validSteps = workflowDef.steps
+        .filter((s: any) => s.agentId && validAgentIds.has(s.agentId))
+        .map((s: any) => ({
+          name: s.name || "Unnamed Step",
+          agentId: s.agentId,
+          action: s.action || "process",
+          input: s.input ? { prompt: s.input } : {},
+          stopOnError: s.stopOnError || false,
+          roleLabel: s.roleLabel || "",
+          requiresHumanApproval: s.requiresHumanApproval || false,
+          retryOnFailure: s.retryOnFailure || false,
+        }));
+
+      if (validSteps.length === 0) {
+        return res.status(400).json({ message: "No matching agents found for the requested workflow. Create the required agents first." });
+      }
+
+      const workflowData = {
+        name: workflowDef.name,
+        description: workflowDef.description || "",
+        triggerType: workflowDef.triggerType || "manual",
+        steps: validSteps,
+        isActive: true,
+        orchestrationType: workflowDef.orchestrationType || "sequential",
+        supervisorConfig: workflowDef.supervisorConfig || { maxRetries: 2, humanReviewThreshold: "none", autoDecompose: false, errorEscalation: "stop" },
+        metadata: {},
+      };
+
+      const parsed = insertAiOrchestratorWorkflowSchema.safeParse(workflowData);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid workflow data generated", errors: parsed.error.flatten() });
+      }
+
+      const created = await storage.createAiWorkflow(parsed.data);
+      res.json({ workflow: created, stepCount: validSteps.length });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to generate workflow", error: error.message });
+    }
+  });
+
   app.get("/api/ai-workflows", requireAdmin, async (_req, res) => {
     const workflows = await storage.getAiWorkflows();
     res.json(workflows);
