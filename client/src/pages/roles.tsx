@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, Fragment } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Role } from "@shared/schema";
@@ -19,18 +19,48 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 
-const MODULES = [
-  "employees",
-  "recruitment",
-  "leave",
-  "attendance",
-  "payroll",
-  "companies",
-  "users",
-  "roles",
-  "reports",
-  "settings",
+const MODULE_GROUPS: { label: string; modules: string[] }[] = [
+  { label: "Main", modules: ["employees", "recruitment", "leave", "attendance", "payroll"] },
+  { label: "Administration", modules: ["companies", "sub-companies", "users", "roles"] },
+  { label: "Notifications", modules: ["announcements", "notifications"] },
+  { label: "Finance", modules: ["country-payroll", "invoicing", "payment-methods", "account-statement"] },
+  { label: "Support", modules: ["helpdesk", "email-service"] },
+  { label: "Operations", modules: ["observability"] },
+  { label: "Configuration", modules: ["ai-agents", "orchestrator", "pages", "execution-logs"] },
+  { label: "Compliance", modules: ["customer-profile", "data-handling"] },
+  { label: "System", modules: ["reports", "settings"] },
 ];
+
+const MODULES = MODULE_GROUPS.flatMap(g => g.modules);
+
+const MODULE_LABELS: Record<string, string> = {
+  "employees": "Employees",
+  "recruitment": "Recruitment",
+  "leave": "Leave",
+  "attendance": "Attendance",
+  "payroll": "Payroll",
+  "companies": "Companies",
+  "sub-companies": "Sub-Companies",
+  "users": "Platform Users",
+  "roles": "Roles",
+  "announcements": "Announcements",
+  "notifications": "Notifications",
+  "country-payroll": "Country Payroll",
+  "invoicing": "Invoicing",
+  "payment-methods": "Payment Methods",
+  "account-statement": "Account Statement",
+  "helpdesk": "Helpdesk",
+  "email-service": "Email Service",
+  "observability": "Observability",
+  "ai-agents": "AI Agents",
+  "orchestrator": "Orchestrator",
+  "pages": "Pages",
+  "execution-logs": "Execution Logs",
+  "customer-profile": "Customer Profile",
+  "data-handling": "Data Handling",
+  "reports": "Reports",
+  "settings": "Settings",
+};
 
 const ACTIONS = ["read", "write", "view", "delete", "manage"];
 
@@ -41,8 +71,24 @@ const PERMISSION_MATRIX: Record<string, string[]> = {
   attendance: ["read", "write"],
   payroll: ["read", "manage"],
   companies: ["read", "write"],
+  "sub-companies": ["read", "write", "delete"],
   users: ["read", "write", "delete"],
   roles: ["manage"],
+  announcements: ["read", "write", "delete"],
+  notifications: ["read", "manage"],
+  "country-payroll": ["read", "write", "manage"],
+  invoicing: ["read", "write", "delete"],
+  "payment-methods": ["read", "write", "delete"],
+  "account-statement": ["read", "view"],
+  helpdesk: ["read", "write", "manage"],
+  "email-service": ["read", "write", "manage"],
+  observability: ["read", "view"],
+  "ai-agents": ["read", "write", "delete", "manage"],
+  orchestrator: ["read", "write", "delete", "manage"],
+  pages: ["read", "write", "delete", "manage"],
+  "execution-logs": ["read", "view", "delete"],
+  "customer-profile": ["read", "write"],
+  "data-handling": ["read", "view"],
   reports: ["view"],
   settings: ["manage"],
 };
@@ -144,44 +190,73 @@ function PermissionMatrix({
             </tr>
           </thead>
           <tbody>
-            {MODULES.map((mod, idx) => {
-              const modActions = PERMISSION_MATRIX[mod] || [];
-              const modPerms = modActions.map(a => `${mod}:${a}`);
-              const allRowSelected = modPerms.every(p => selectedPerms.includes(p));
-              const someRowSelected = modPerms.some(p => selectedPerms.includes(p));
+            {MODULE_GROUPS.map((group) => {
+              const groupPerms = group.modules.flatMap(m => (PERMISSION_MATRIX[m] || []).map(a => `${m}:${a}`));
+              const allGroupSelected = groupPerms.length > 0 && groupPerms.every(p => selectedPerms.includes(p));
+              const someGroupSelected = groupPerms.some(p => selectedPerms.includes(p));
               return (
-                <tr key={mod} className={idx % 2 === 0 ? "bg-background" : "bg-muted/20"}>
-                  <td className="px-3 py-2.5 font-medium capitalize">
-                    <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-row-${mod}`}>
-                      <Checkbox
-                        checked={allRowSelected ? true : someRowSelected ? "indeterminate" : false}
-                        onCheckedChange={() => toggleRow(mod)}
-                        className="h-3.5 w-3.5"
-                      />
-                      <span>{mod}</span>
-                    </label>
-                  </td>
-                  {ACTIONS.map(action => {
-                    const perm = `${mod}:${action}`;
-                    const available = modActions.includes(action);
+                <Fragment key={`group-${group.label}`}>
+                  <tr className="bg-muted/50 border-t">
+                    <td className="px-3 py-1.5 font-semibold text-[10px] uppercase tracking-wider text-muted-foreground" colSpan={ACTIONS.length + 1}>
+                      <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-group-${group.label.toLowerCase()}`}>
+                        <Checkbox
+                          checked={allGroupSelected ? true : someGroupSelected ? "indeterminate" : false}
+                          onCheckedChange={() => {
+                            if (allGroupSelected) {
+                              setSelectedPerms(selectedPerms.filter(p => !groupPerms.includes(p)));
+                            } else {
+                              const newPerms = new Set([...selectedPerms, ...groupPerms]);
+                              setSelectedPerms([...newPerms]);
+                            }
+                          }}
+                          className="h-3 w-3"
+                        />
+                        <span>{group.label}</span>
+                      </label>
+                    </td>
+                  </tr>
+                  {group.modules.map((mod, idx) => {
+                    const modActions = PERMISSION_MATRIX[mod] || [];
+                    const modPerms = modActions.map(a => `${mod}:${a}`);
+                    const allRowSelected = modPerms.every(p => selectedPerms.includes(p));
+                    const someRowSelected = modPerms.some(p => selectedPerms.includes(p));
+                    const displayName = MODULE_LABELS[mod] || mod.split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
                     return (
-                      <td key={action} className="text-center px-2 py-2.5">
-                        {available ? (
-                          <div className="flex justify-center">
+                      <tr key={mod} className={idx % 2 === 0 ? "bg-background" : "bg-muted/20"}>
+                        <td className="px-3 py-2.5 font-medium pl-6">
+                          <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-row-${mod}`}>
                             <Checkbox
-                              checked={selectedPerms.includes(perm)}
-                              onCheckedChange={() => togglePerm(perm)}
+                              checked={allRowSelected ? true : someRowSelected ? "indeterminate" : false}
+                              onCheckedChange={() => toggleRow(mod)}
                               className="h-3.5 w-3.5"
-                              data-testid={`checkbox-perm-${perm}`}
                             />
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground/30">—</span>
-                        )}
-                      </td>
+                            <span>{displayName}</span>
+                          </label>
+                        </td>
+                        {ACTIONS.map(action => {
+                          const perm = `${mod}:${action}`;
+                          const available = modActions.includes(action);
+                          return (
+                            <td key={action} className="text-center px-2 py-2.5">
+                              {available ? (
+                                <div className="flex justify-center">
+                                  <Checkbox
+                                    checked={selectedPerms.includes(perm)}
+                                    onCheckedChange={() => togglePerm(perm)}
+                                    className="h-3.5 w-3.5"
+                                    data-testid={`checkbox-perm-${perm}`}
+                                  />
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground/30">—</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
                     );
                   })}
-                </tr>
+                </Fragment>
               );
             })}
           </tbody>
