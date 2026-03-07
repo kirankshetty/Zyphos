@@ -46,6 +46,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
   - Human-in-the-loop review for high-stakes HR decisions (approve/reject with notes)
   - State management with JSONB snapshots across workflow steps
   - Per-step config: agent role labels (Data Fetcher, Analyzer, Validator, etc.), retry toggles, human approval flags
+  - Stop execution feature (POST /api/ai-execution-logs/:id/stop) to halt running/pending_review executions and their child steps
   - Execution history with linked parent/child logs via parentLogId
   - Architecture info panel showing design principles (Modularity, State Management, Error Handling, Scalability, Deployment)
   - Resume workflow after human review completion

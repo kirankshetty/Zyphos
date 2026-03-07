@@ -52,6 +52,8 @@ import {
   Sparkles,
   Loader2,
   GripVertical,
+  StopCircle,
+  Square,
   RotateCcw,
   Eye,
   Shield,
@@ -120,6 +122,7 @@ function statusColor(status: string) {
     case "running": return "text-blue-600 dark:text-blue-400";
     case "pending_review": return "text-amber-600 dark:text-amber-400";
     case "skipped": return "text-gray-500";
+    case "stopped": return "text-orange-600 dark:text-orange-400";
     default: return "text-muted-foreground";
   }
 }
@@ -131,6 +134,7 @@ function statusIcon(status: string) {
     case "running": return <RotateCcw className={`h-4 w-4 ${statusColor(status)} animate-spin`} />;
     case "pending_review": return <Eye className={`h-4 w-4 ${statusColor(status)}`} />;
     case "skipped": return <Clock className={`h-4 w-4 ${statusColor(status)}`} />;
+    case "stopped": return <StopCircle className={`h-4 w-4 ${statusColor(status)}`} />;
     default: return <Clock className="h-4 w-4 text-muted-foreground" />;
   }
 }
@@ -143,6 +147,7 @@ function statusBadge(status: string) {
     running: "secondary",
     pending_review: "secondary",
     skipped: "outline",
+    stopped: "outline",
   };
   const labels: Record<string, string> = {
     completed: "Completed",
@@ -152,9 +157,13 @@ function statusBadge(status: string) {
     pending_review: "Pending Review",
     skipped: "Skipped",
     partial: "Partial",
+    stopped: "Stopped",
   };
   return (
-    <Badge variant={variants[status] || "outline"} className={status === "pending_review" ? "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200" : ""}>
+    <Badge variant={variants[status] || "outline"} className={
+      status === "pending_review" ? "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200" :
+      status === "stopped" ? "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200" : ""
+    }>
       {labels[status] || status}
     </Badge>
   );
@@ -441,8 +450,21 @@ function ExecutionResultsView({ executeResult, onHumanReview }: {
 }
 
 function ExecutionHistorySection({ workflowId }: { workflowId: string }) {
+  const { toast } = useToast();
   const { data: logs = [] } = useQuery<AiExecutionLog[]>({
     queryKey: ["/api/ai-execution-logs"],
+  });
+
+  const stopMutation = useMutation({
+    mutationFn: async (logId: string) => {
+      const res = await apiRequest("POST", `/api/ai-execution-logs/${logId}/stop`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-execution-logs"] });
+      toast({ title: "Execution stopped" });
+    },
+    onError: (err: Error) => toast({ title: err.message || "Failed to stop execution", variant: "destructive" }),
   });
 
   const workflowLogs = logs
@@ -465,6 +487,18 @@ function ExecutionHistorySection({ workflowId }: { workflowId: string }) {
           </span>
           {log.durationMs && <span className="text-muted-foreground">({(log.durationMs / 1000).toFixed(1)}s)</span>}
           {statusBadge(log.status)}
+          {(log.status === "running" || log.status === "pending_review") && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-5 w-5 ml-auto"
+              onClick={() => stopMutation.mutate(log.id)}
+              disabled={stopMutation.isPending}
+              data-testid={`button-stop-execution-${log.id}`}
+            >
+              <Square className="h-3 w-3 text-red-500 fill-red-500" />
+            </Button>
+          )}
         </div>
       ))}
     </div>

@@ -2125,6 +2125,33 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json(updated);
   });
 
+  app.post("/api/ai-execution-logs/:id/stop", requireAdmin, async (req, res) => {
+    const log = await storage.getAiExecutionLog(req.params.id);
+    if (!log) return res.status(404).json({ message: "Log not found" });
+    if (log.status !== "running" && log.status !== "pending_review") {
+      return res.status(400).json({ message: "Execution is not in a stoppable state" });
+    }
+
+    const updated = await storage.updateAiExecutionLog(log.id, {
+      status: "stopped",
+      completedAt: new Date(),
+    } as any);
+
+    if (log.workflowId && !log.parentLogId) {
+      const children = await storage.getChildExecutionLogs(log.id);
+      for (const child of children) {
+        if (child.status === "running" || child.status === "pending_review") {
+          await storage.updateAiExecutionLog(child.id, {
+            status: "stopped",
+            completedAt: new Date(),
+          } as any);
+        }
+      }
+    }
+
+    res.json(updated);
+  });
+
   app.post("/api/ai-execution-logs/:id/resume", requireAdmin, async (req, res) => {
     const parentLog = await storage.getAiExecutionLog(req.params.id);
     if (!parentLog) return res.status(404).json({ message: "Execution log not found" });
