@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
-import type { AiOrchestratorWorkflow, AiAgent } from "@shared/schema";
+import type { AiOrchestratorWorkflow, AiAgent, AiExecutionLog } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,7 +44,30 @@ import {
   Pause,
   Bell,
   BellOff,
+  Info,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  RotateCcw,
+  Eye,
+  Shield,
+  Layers,
+  Zap,
+  Box,
+  Network,
+  ChevronDown,
+  ChevronRight,
+  ThumbsUp,
+  ThumbsDown,
+  AlertTriangle,
+  History,
 } from "lucide-react";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
 
 interface WorkflowStep {
   name: string;
@@ -52,6 +75,9 @@ interface WorkflowStep {
   action: string;
   input: string;
   stopOnError: boolean;
+  roleLabel: string;
+  requiresHumanApproval: boolean;
+  retryOnFailure: boolean;
 }
 
 type WorkflowSubscription = {
@@ -72,31 +98,403 @@ function getPublishBadge(status: string) {
   }
 }
 
+function getOrchestrationBadge(type: string) {
+  switch (type) {
+    case "supervisor":
+      return <Badge className="bg-purple-600 dark:bg-purple-500" data-testid="badge-orchestration-type"><Shield className="h-3 w-3 mr-1" />Supervisor</Badge>;
+    case "parallel":
+      return <Badge className="bg-blue-600 dark:bg-blue-500" data-testid="badge-orchestration-type"><Zap className="h-3 w-3 mr-1" />Parallel</Badge>;
+    default:
+      return <Badge variant="outline" data-testid="badge-orchestration-type"><Layers className="h-3 w-3 mr-1" />Sequential</Badge>;
+  }
+}
+
+function statusColor(status: string) {
+  switch (status) {
+    case "completed": return "text-emerald-600 dark:text-emerald-400";
+    case "failed": case "rejected": return "text-red-600 dark:text-red-400";
+    case "running": return "text-blue-600 dark:text-blue-400";
+    case "pending_review": return "text-amber-600 dark:text-amber-400";
+    case "skipped": return "text-gray-500";
+    default: return "text-muted-foreground";
+  }
+}
+
+function statusIcon(status: string) {
+  switch (status) {
+    case "completed": return <CheckCircle2 className={`h-4 w-4 ${statusColor(status)}`} />;
+    case "failed": case "rejected": return <XCircle className={`h-4 w-4 ${statusColor(status)}`} />;
+    case "running": return <RotateCcw className={`h-4 w-4 ${statusColor(status)} animate-spin`} />;
+    case "pending_review": return <Eye className={`h-4 w-4 ${statusColor(status)}`} />;
+    case "skipped": return <Clock className={`h-4 w-4 ${statusColor(status)}`} />;
+    default: return <Clock className="h-4 w-4 text-muted-foreground" />;
+  }
+}
+
+function statusBadge(status: string) {
+  const variants: Record<string, "default" | "destructive" | "secondary" | "outline"> = {
+    completed: "default",
+    failed: "destructive",
+    rejected: "destructive",
+    running: "secondary",
+    pending_review: "secondary",
+    skipped: "outline",
+  };
+  const labels: Record<string, string> = {
+    completed: "Completed",
+    failed: "Failed",
+    rejected: "Rejected",
+    running: "Running",
+    pending_review: "Pending Review",
+    skipped: "Skipped",
+    partial: "Partial",
+  };
+  return (
+    <Badge variant={variants[status] || "outline"} className={status === "pending_review" ? "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200" : ""}>
+      {labels[status] || status}
+    </Badge>
+  );
+}
+
+function ArchitecturePanel({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="space-y-6" data-testid="architecture-panel">
+      <div className="text-center mb-6">
+        <h2 className="text-lg font-semibold">Supervisor (Coordinator) Pattern</h2>
+        <p className="text-sm text-muted-foreground mt-1">Centralized AI Agent Orchestration Architecture for HR Workflows</p>
+      </div>
+
+      <div className="flex flex-col items-center gap-3">
+        <Card className="w-full max-w-md border-2 border-purple-500 dark:border-purple-400">
+          <CardContent className="p-4 text-center">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <Shield className="h-5 w-5 text-purple-600 dark:text-purple-400" />
+              <span className="font-semibold text-purple-700 dark:text-purple-300">Master Orchestrator (Supervisor)</span>
+            </div>
+            <p className="text-xs text-muted-foreground">Decomposes tasks, delegates, monitors progress, aggregates results</p>
+          </CardContent>
+        </Card>
+        <ArrowDown className="h-5 w-5 text-muted-foreground" />
+        <div className="grid grid-cols-3 gap-3 w-full max-w-lg">
+          {[
+            { icon: <Zap className="h-4 w-4" />, label: "Data Fetcher", desc: "Retrieves HR data" },
+            { icon: <Eye className="h-4 w-4" />, label: "Analyzer", desc: "Processes & analyzes" },
+            { icon: <CheckCircle2 className="h-4 w-4" />, label: "Validator", desc: "Validates results" },
+          ].map((agent, i) => (
+            <Card key={i} className="border-blue-300 dark:border-blue-600">
+              <CardContent className="p-3 text-center">
+                <div className="flex items-center justify-center gap-1 mb-1">
+                  {agent.icon}
+                  <span className="text-xs font-medium">{agent.label}</span>
+                </div>
+                <p className="text-[10px] text-muted-foreground">{agent.desc}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <Layers className="h-4 w-4 text-blue-500" />
+              <h3 className="font-medium text-sm">Modularity</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">Each specialist agent is a self-contained module with its own system prompt, model, and tools. Agents can be reused across workflows and swapped independently.</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <Settings className="h-4 w-4 text-green-500" />
+              <h3 className="font-medium text-sm">State Management</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">Full workflow state is persisted at each step via JSONB snapshots. Intermediate outputs are accumulated and passed forward, enabling stateful multi-step processing.</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <RotateCcw className="h-4 w-4 text-amber-500" />
+              <h3 className="font-medium text-sm">Error Handling & Retry</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">Configurable retry with exponential backoff. Failed steps can escalate to human-in-the-loop review for high-stakes HR decisions. Error policies: stop, skip, or retry-then-skip.</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <Network className="h-4 w-4 text-purple-500" />
+              <h3 className="font-medium text-sm">Scalability</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">Event-driven architecture for async workflows (Kafka streams). Supports Temporal/Cadence workflow engines for complex flows. Parallel execution mode for independent steps.</p>
+          </CardContent>
+        </Card>
+        <Card className="md:col-span-2">
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <Box className="h-4 w-4 text-cyan-500" />
+              <h3 className="font-medium text-sm">Deployment</h3>
+            </div>
+            <p className="text-xs text-muted-foreground">Containerizable microservice architecture. Each agent can be deployed independently. Supports peer-to-peer communication for massive scale. Stateless AI calls ensure data security — no model training on HR data.</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="flex justify-end">
+        <Button variant="outline" onClick={onClose} data-testid="button-close-architecture">Close</Button>
+      </div>
+    </div>
+  );
+}
+
+function ExecutionResultsView({ executeResult, onHumanReview }: {
+  executeResult: string | null;
+  onHumanReview: (logId: string, decision: string, notes: string) => void;
+}) {
+  const [expandedSteps, setExpandedSteps] = useState<Record<number, boolean>>({});
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+
+  const toggleStep = (idx: number) => {
+    setExpandedSteps(prev => ({ ...prev, [idx]: !prev[idx] }));
+  };
+
+  try {
+    const parsed = JSON.parse(executeResult || "{}");
+    const stepResults = parsed.results || [];
+    const orchestrationType = parsed.orchestrationType || "sequential";
+
+    const completedCount = stepResults.filter((r: any) => r.status === "completed").length;
+    const failedCount = stepResults.filter((r: any) => r.status === "failed" || r.status === "rejected").length;
+    const pendingCount = stepResults.filter((r: any) => r.status === "pending_review").length;
+    const totalDuration = stepResults.reduce((sum: number, r: any) => sum + (r.durationMs || 0), 0);
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 flex-wrap">
+          {getOrchestrationBadge(orchestrationType)}
+          <span className="text-xs text-muted-foreground">{stepResults.length} steps</span>
+          <span className="text-xs text-muted-foreground">•</span>
+          <span className="text-xs text-emerald-600 dark:text-emerald-400">{completedCount} completed</span>
+          {failedCount > 0 && <span className="text-xs text-red-600 dark:text-red-400">{failedCount} failed</span>}
+          {pendingCount > 0 && <span className="text-xs text-amber-600 dark:text-amber-400">{pendingCount} pending review</span>}
+          <span className="text-xs text-muted-foreground ml-auto">{(totalDuration / 1000).toFixed(1)}s total</span>
+        </div>
+
+        <div className="space-y-2">
+          {stepResults.map((r: any, idx: number) => (
+            <div key={idx} className="border rounded-lg overflow-hidden" data-testid={`result-step-${idx}`}>
+              <button
+                className="w-full flex items-center gap-3 p-3 hover:bg-muted/50 transition-colors text-left"
+                onClick={() => toggleStep(idx)}
+                data-testid={`button-toggle-step-${idx}`}
+              >
+                {statusIcon(r.status)}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-sm truncate">{r.step}</span>
+                    {r.role && r.role !== "general" && (
+                      <Badge variant="outline" className="text-[10px] shrink-0">{r.role}</Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {r.retryCount > 0 && (
+                    <Badge variant="outline" className="text-[10px]">
+                      <RotateCcw className="h-2.5 w-2.5 mr-1" />{r.retryCount} retries
+                    </Badge>
+                  )}
+                  {r.durationMs && (
+                    <span className="text-xs text-muted-foreground">{(r.durationMs / 1000).toFixed(1)}s</span>
+                  )}
+                  {statusBadge(r.status)}
+                  {expandedSteps[idx] ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                </div>
+              </button>
+
+              {expandedSteps[idx] && (
+                <div className="border-t p-3 space-y-3 bg-muted/20">
+                  {r.output && (
+                    <div>
+                      <Label className="text-xs text-muted-foreground mb-1 block">Output</Label>
+                      <div className="bg-muted/50 p-3 rounded-md overflow-auto max-h-60">
+                        <pre className="text-xs whitespace-pre-wrap" data-testid={`text-step-output-${idx}`}>
+                          {typeof r.output === "object" && r.output.response
+                            ? r.output.response
+                            : JSON.stringify(r.output, null, 2)}
+                        </pre>
+                      </div>
+                    </div>
+                  )}
+                  {r.error && (
+                    <div>
+                      <Label className="text-xs text-muted-foreground mb-1 block">Error</Label>
+                      <p className="text-xs text-destructive bg-red-50 dark:bg-red-950/30 p-2 rounded" data-testid={`text-step-error-${idx}`}>{r.error}</p>
+                    </div>
+                  )}
+                  {r.reason && (
+                    <p className="text-xs text-muted-foreground">{r.reason}</p>
+                  )}
+                  {r.requiresHumanReview && r.status === "pending_review" && r.logId && (
+                    <div className="border-t pt-3 space-y-2" data-testid={`human-review-panel-${idx}`}>
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 text-amber-500" />
+                        <span className="text-sm font-medium">Human Review Required</span>
+                      </div>
+                      <Textarea
+                        placeholder="Review notes (optional)..."
+                        value={reviewNotes[r.logId] || ""}
+                        onChange={(e) => setReviewNotes(prev => ({ ...prev, [r.logId]: e.target.value }))}
+                        className="text-sm"
+                        data-testid={`input-review-notes-${idx}`}
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => onHumanReview(r.logId, "approved", reviewNotes[r.logId] || "")}
+                          data-testid={`button-approve-step-${idx}`}
+                        >
+                          <ThumbsUp className="h-3.5 w-3.5 mr-1" /> Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => onHumanReview(r.logId, "rejected", reviewNotes[r.logId] || "")}
+                          data-testid={`button-reject-step-${idx}`}
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5 mr-1" /> Reject
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {orchestrationType === "supervisor" && stepResults.length > 0 && (
+          <div className="border-t pt-4 mt-4">
+            <h4 className="font-medium text-sm mb-2 flex items-center gap-2">
+              <Shield className="h-4 w-4 text-purple-500" />
+              Supervisor Summary
+            </h4>
+            {(() => {
+              const aggregation = stepResults.find((r: any) => r.step === "Result Aggregation" && r.status === "completed");
+              if (aggregation?.output) {
+                const summary = aggregation.output;
+                return (
+                  <div className="space-y-3" data-testid="supervisor-summary">
+                    {summary.summary && (
+                      <p className="text-sm bg-purple-50 dark:bg-purple-950/30 p-3 rounded-md">{summary.summary}</p>
+                    )}
+                    {summary.keyFindings?.length > 0 && (
+                      <div>
+                        <Label className="text-xs text-muted-foreground block mb-1">Key Findings</Label>
+                        <ul className="text-xs space-y-1 list-disc pl-4">
+                          {summary.keyFindings.map((f: string, i: number) => <li key={i}>{f}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {summary.recommendations?.length > 0 && (
+                      <div>
+                        <Label className="text-xs text-muted-foreground block mb-1">Recommendations</Label>
+                        <ul className="text-xs space-y-1 list-disc pl-4">
+                          {summary.recommendations.map((r: string, i: number) => <li key={i}>{r}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {summary.actionsRequired?.length > 0 && (
+                      <div>
+                        <Label className="text-xs text-muted-foreground block mb-1">Actions Required</Label>
+                        <ul className="text-xs space-y-1 list-disc pl-4 text-amber-700 dark:text-amber-300">
+                          {summary.actionsRequired.map((a: string, i: number) => <li key={i}>{a}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {!summary.summary && !summary.keyFindings && (
+                      <div className="bg-muted/50 p-3 rounded-md overflow-auto max-h-40">
+                        <pre className="text-xs whitespace-pre-wrap">{typeof summary === "string" ? summary : JSON.stringify(summary, null, 2)}</pre>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+              return <p className="text-xs text-muted-foreground">No aggregated summary available</p>;
+            })()}
+          </div>
+        )}
+      </div>
+    );
+  } catch {
+    return (
+      <pre className="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-96">
+        {executeResult}
+      </pre>
+    );
+  }
+}
+
+function ExecutionHistorySection({ workflowId }: { workflowId: string }) {
+  const { data: logs = [] } = useQuery<AiExecutionLog[]>({
+    queryKey: ["/api/ai-execution-logs"],
+  });
+
+  const workflowLogs = logs
+    .filter(l => l.workflowId === workflowId && !l.parentLogId)
+    .slice(0, 5);
+
+  if (workflowLogs.length === 0) return null;
+
+  return (
+    <div className="space-y-2 pt-2 border-t" data-testid={`execution-history-${workflowId}`}>
+      <div className="flex items-center gap-1.5">
+        <History className="h-3 w-3 text-muted-foreground" />
+        <span className="text-xs text-muted-foreground font-medium">Recent Executions</span>
+      </div>
+      {workflowLogs.map(log => (
+        <div key={log.id} className="flex items-center gap-2 text-xs">
+          {statusIcon(log.status)}
+          <span className="text-muted-foreground">
+            {log.startedAt ? new Date(log.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+          </span>
+          {log.durationMs && <span className="text-muted-foreground">({(log.durationMs / 1000).toFixed(1)}s)</span>}
+          {statusBadge(log.status)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function OrchestratorPage() {
   const { user } = useAuth();
   const isPlatformUser = !!(user as any)?._isPlatformUser;
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingWorkflow, setEditingWorkflow] =
-    useState<AiOrchestratorWorkflow | null>(null);
+  const [editingWorkflow, setEditingWorkflow] = useState<AiOrchestratorWorkflow | null>(null);
   const [executeDialogOpen, setExecuteDialogOpen] = useState(false);
-  const [executingWorkflowId, setExecutingWorkflowId] = useState<string | null>(
-    null,
-  );
+  const [executingWorkflowId, setExecutingWorkflowId] = useState<string | null>(null);
   const [executeResult, setExecuteResult] = useState<string | null>(null);
   const [resultsDialogOpen, setResultsDialogOpen] = useState(false);
+  const [architectureOpen, setArchitectureOpen] = useState(false);
 
   const [formName, setFormName] = useState("");
   const [formDescription, setFormDescription] = useState("");
   const [formTriggerType, setFormTriggerType] = useState("manual");
   const [formIsActive, setFormIsActive] = useState(true);
   const [formSteps, setFormSteps] = useState<WorkflowStep[]>([]);
+  const [formOrchestrationType, setFormOrchestrationType] = useState("sequential");
+  const [formSupervisorConfig, setFormSupervisorConfig] = useState({
+    maxRetries: 2,
+    humanReviewThreshold: "none",
+    autoDecompose: false,
+    errorEscalation: "stop",
+  });
 
   const { toast } = useToast();
 
-  const { data: workflows = [], isLoading } = useQuery<
-    AiOrchestratorWorkflow[]
-  >({
+  const { data: workflows = [], isLoading } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: [isPlatformUser ? "/api/ai-workflows/published" : "/api/ai-workflows"],
   });
 
@@ -120,8 +518,7 @@ export default function OrchestratorPage() {
       resetForm();
       toast({ title: "Workflow created successfully" });
     },
-    onError: () =>
-      toast({ title: "Failed to create workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to create workflow", variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
@@ -136,20 +533,16 @@ export default function OrchestratorPage() {
       resetForm();
       toast({ title: "Workflow updated successfully" });
     },
-    onError: () =>
-      toast({ title: "Failed to update workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to update workflow", variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest("DELETE", `/api/ai-workflows/${id}`);
-    },
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/ai-workflows/${id}`); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
       toast({ title: "Workflow deleted successfully" });
     },
-    onError: () =>
-      toast({ title: "Failed to delete workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to delete workflow", variant: "destructive" }),
   });
 
   const publishMutation = useMutation({
@@ -162,8 +555,7 @@ export default function OrchestratorPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
       toast({ title: "Workflow published" });
     },
-    onError: () =>
-      toast({ title: "Failed to publish workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to publish workflow", variant: "destructive" }),
   });
 
   const pauseMutation = useMutation({
@@ -176,8 +568,7 @@ export default function OrchestratorPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
       toast({ title: "Workflow paused" });
     },
-    onError: () =>
-      toast({ title: "Failed to pause workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to pause workflow", variant: "destructive" }),
   });
 
   const subscribeMutation = useMutation({
@@ -189,20 +580,16 @@ export default function OrchestratorPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/workflow-subscriptions/my"] });
       toast({ title: "Subscribed to workflow" });
     },
-    onError: (err: Error) =>
-      toast({ title: err.message || "Failed to subscribe", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: err.message || "Failed to subscribe", variant: "destructive" }),
   });
 
   const unsubscribeMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest("DELETE", `/api/ai-workflows/${id}/subscribe`);
-    },
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/ai-workflows/${id}/subscribe`); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/workflow-subscriptions/my"] });
       toast({ title: "Unsubscribed from workflow" });
     },
-    onError: () =>
-      toast({ title: "Failed to unsubscribe", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to unsubscribe", variant: "destructive" }),
   });
 
   const copyMutation = useMutation({
@@ -215,17 +602,12 @@ export default function OrchestratorPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows/published"] });
       toast({ title: "Workflow copied as local copy" });
     },
-    onError: (err: Error) =>
-      toast({ title: err.message || "Failed to copy workflow", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: err.message || "Failed to copy workflow", variant: "destructive" }),
   });
 
   const executeMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await apiRequest(
-        "POST",
-        `/api/ai-workflows/${id}/execute`,
-        {},
-      );
+      const res = await apiRequest("POST", `/api/ai-workflows/${id}/execute`, {});
       return res.json();
     },
     onSuccess: (data) => {
@@ -233,10 +615,35 @@ export default function OrchestratorPage() {
       setExecuteDialogOpen(false);
       setResultsDialogOpen(true);
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-execution-logs"] });
       toast({ title: "Workflow executed successfully" });
     },
-    onError: () =>
-      toast({ title: "Failed to execute workflow", variant: "destructive" }),
+    onError: () => toast({ title: "Failed to execute workflow", variant: "destructive" }),
+  });
+
+  const humanReviewMutation = useMutation({
+    mutationFn: async ({ logId, decision, notes }: { logId: string; decision: string; notes: string }) => {
+      const res = await apiRequest("POST", `/api/ai-execution-logs/${logId}/human-review`, { decision, notes });
+      return { ...(await res.json()), _logId: logId, _decision: decision };
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-execution-logs"] });
+      if (executeResult) {
+        try {
+          const parsed = JSON.parse(executeResult);
+          if (parsed.results) {
+            parsed.results = parsed.results.map((r: any) =>
+              r.logId === data._logId
+                ? { ...r, status: data._decision === "approved" ? "completed" : "rejected", requiresHumanReview: false }
+                : r
+            );
+            setExecuteResult(JSON.stringify(parsed, null, 2));
+          }
+        } catch {}
+      }
+      toast({ title: "Review submitted successfully" });
+    },
+    onError: () => toast({ title: "Failed to submit review", variant: "destructive" }),
   });
 
   function resetForm() {
@@ -245,6 +652,8 @@ export default function OrchestratorPage() {
     setFormTriggerType("manual");
     setFormIsActive(true);
     setFormSteps([]);
+    setFormOrchestrationType("sequential");
+    setFormSupervisorConfig({ maxRetries: 2, humanReviewThreshold: "none", autoDecompose: false, errorEscalation: "stop" });
   }
 
   function openCreateDialog() {
@@ -259,6 +668,14 @@ export default function OrchestratorPage() {
     setFormDescription(workflow.description || "");
     setFormTriggerType(workflow.triggerType);
     setFormIsActive(workflow.isActive);
+    setFormOrchestrationType((workflow as any).orchestrationType || "sequential");
+    const sc = (workflow as any).supervisorConfig || {};
+    setFormSupervisorConfig({
+      maxRetries: sc.maxRetries ?? 2,
+      humanReviewThreshold: sc.humanReviewThreshold || "none",
+      autoDecompose: sc.autoDecompose || false,
+      errorEscalation: sc.errorEscalation || "stop",
+    });
     const steps = (workflow.steps as any[]) || [];
     setFormSteps(
       steps.map((s: any) => ({
@@ -267,6 +684,9 @@ export default function OrchestratorPage() {
         action: s.action || "",
         input: typeof s.input === "object" && s.input?.prompt ? s.input.prompt : (typeof s.input === "string" ? s.input : ""),
         stopOnError: s.stopOnError || false,
+        roleLabel: s.roleLabel || "",
+        requiresHumanApproval: s.requiresHumanApproval || false,
+        retryOnFailure: s.retryOnFailure || false,
       })),
     );
     setDialogOpen(true);
@@ -279,14 +699,20 @@ export default function OrchestratorPage() {
       action: step.action,
       input: step.input.trim() ? { prompt: step.input.trim() } : {},
       stopOnError: step.stopOnError,
+      roleLabel: step.roleLabel,
+      requiresHumanApproval: step.requiresHumanApproval,
+      retryOnFailure: step.retryOnFailure,
     }));
 
-    const payload = {
+    const payload: any = {
       name: formName,
       description: formDescription,
       triggerType: formTriggerType,
       isActive: formIsActive,
       steps: parsedSteps,
+      orchestrationType: formOrchestrationType,
+      supervisorConfig: formOrchestrationType !== "sequential" ? formSupervisorConfig : {},
+      metadata: {},
     };
 
     if (editingWorkflow) {
@@ -297,10 +723,7 @@ export default function OrchestratorPage() {
   }
 
   function addStep() {
-    setFormSteps([
-      ...formSteps,
-      { name: "", agentId: "", action: "", input: "{}", stopOnError: false },
-    ]);
+    setFormSteps([...formSteps, { name: "", agentId: "", action: "", input: "", stopOnError: false, roleLabel: "", requiresHumanApproval: false, retryOnFailure: false }]);
   }
 
   function removeStep(index: number) {
@@ -322,14 +745,16 @@ export default function OrchestratorPage() {
     return mySubscriptions.some((s) => s.workflowId === workflowId);
   }
 
+  function handleHumanReview(logId: string, decision: string, notes: string) {
+    humanReviewMutation.mutate({ logId, decision, notes });
+  }
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-4" data-testid="loading-orchestrator">
         <Skeleton className="h-8 w-64" />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-48" />
-          ))}
+          {[1, 2, 3].map((i) => (<Skeleton key={i} className="h-48" />))}
         </div>
       </div>
     );
@@ -341,28 +766,29 @@ export default function OrchestratorPage() {
         <div className="flex items-center gap-2">
           <GitBranch className="h-6 w-6 text-muted-foreground" />
           <h1 className="text-2xl font-semibold" data-testid="text-page-title">
-            Orchestrator
+            AI Agent Orchestrator
           </h1>
           {isPlatformUser && (
             <Badge variant="outline" className="ml-2">Subscription View</Badge>
           )}
         </div>
-        {!isPlatformUser && (
-          <Button onClick={openCreateDialog} data-testid="button-create-workflow">
-            <Plus className="h-4 w-4 mr-2" />
-            Create Workflow
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setArchitectureOpen(true)} data-testid="button-architecture-info">
+            <Info className="h-4 w-4 mr-1" /> Architecture
           </Button>
-        )}
+          {!isPlatformUser && (
+            <Button onClick={openCreateDialog} data-testid="button-create-workflow">
+              <Plus className="h-4 w-4 mr-2" /> Create Workflow
+            </Button>
+          )}
+        </div>
       </div>
 
       {workflows.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Settings className="h-12 w-12 text-muted-foreground mb-4" />
-            <p
-              className="text-muted-foreground"
-              data-testid="text-empty-state"
-            >
+            <p className="text-muted-foreground" data-testid="text-empty-state">
               {isPlatformUser
                 ? "No published workflows available for subscription."
                 : "No workflows yet. Create one to get started."}
@@ -374,19 +800,14 @@ export default function OrchestratorPage() {
           {workflows.map((workflow) => {
             const steps = (workflow.steps as any[]) || [];
             const subscribed = isPlatformUser && isSubscribed(workflow.id);
+            const orchType = (workflow as any).orchestrationType || "sequential";
             return (
-              <Card
-                key={workflow.id}
-                data-testid={`card-workflow-${workflow.id}`}
-              >
+              <Card key={workflow.id} data-testid={`card-workflow-${workflow.id}`}>
                 <CardContent className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3
-                          className="font-medium truncate"
-                          data-testid={`text-workflow-name-${workflow.id}`}
-                        >
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-medium truncate" data-testid={`text-workflow-name-${workflow.id}`}>
                           {workflow.name.replace(" (Local Copy)", "")}
                         </h3>
                         {isPlatformUser && (workflow as any).companyId && (
@@ -396,10 +817,7 @@ export default function OrchestratorPage() {
                         )}
                       </div>
                       {workflow.description && (
-                        <p
-                          className="text-sm text-muted-foreground mt-1 line-clamp-2"
-                          data-testid={`text-workflow-desc-${workflow.id}`}
-                        >
+                        <p className="text-sm text-muted-foreground mt-1 line-clamp-2" data-testid={`text-workflow-desc-${workflow.id}`}>
                           {workflow.description}
                         </p>
                       )}
@@ -407,47 +825,26 @@ export default function OrchestratorPage() {
                     {!isPlatformUser && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            data-testid={`button-workflow-menu-${workflow.id}`}
-                          >
+                          <Button size="icon" variant="ghost" data-testid={`button-workflow-menu-${workflow.id}`}>
                             <MoreVertical className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => openEditDialog(workflow)}
-                            data-testid={`button-edit-workflow-${workflow.id}`}
-                          >
-                            <Pencil className="h-4 w-4 mr-2" />
-                            Edit
+                          <DropdownMenuItem onClick={() => openEditDialog(workflow)} data-testid={`button-edit-workflow-${workflow.id}`}>
+                            <Pencil className="h-4 w-4 mr-2" /> Edit
                           </DropdownMenuItem>
                           {workflow.publishStatus !== "published" && (
-                            <DropdownMenuItem
-                              onClick={() => publishMutation.mutate(workflow.id)}
-                              data-testid={`button-publish-workflow-${workflow.id}`}
-                            >
-                              <Globe className="h-4 w-4 mr-2" />
-                              Publish
+                            <DropdownMenuItem onClick={() => publishMutation.mutate(workflow.id)} data-testid={`button-publish-workflow-${workflow.id}`}>
+                              <Globe className="h-4 w-4 mr-2" /> Publish
                             </DropdownMenuItem>
                           )}
                           {workflow.publishStatus === "published" && (
-                            <DropdownMenuItem
-                              onClick={() => pauseMutation.mutate(workflow.id)}
-                              data-testid={`button-pause-workflow-${workflow.id}`}
-                            >
-                              <Pause className="h-4 w-4 mr-2" />
-                              Pause
+                            <DropdownMenuItem onClick={() => pauseMutation.mutate(workflow.id)} data-testid={`button-pause-workflow-${workflow.id}`}>
+                              <Pause className="h-4 w-4 mr-2" /> Pause
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuItem
-                            onClick={() => deleteMutation.mutate(workflow.id)}
-                            className="text-destructive"
-                            data-testid={`button-delete-workflow-${workflow.id}`}
-                          >
-                            <Trash2 className="h-4 w-4 mr-2" />
-                            Delete
+                          <DropdownMenuItem onClick={() => deleteMutation.mutate(workflow.id)} className="text-destructive" data-testid={`button-delete-workflow-${workflow.id}`}>
+                            <Trash2 className="h-4 w-4 mr-2" /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -455,22 +852,14 @@ export default function OrchestratorPage() {
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge
-                      variant={workflow.isActive ? "default" : "secondary"}
-                      data-testid={`badge-workflow-status-${workflow.id}`}
-                    >
+                    <Badge variant={workflow.isActive ? "default" : "secondary"} data-testid={`badge-workflow-status-${workflow.id}`}>
                       {workflow.isActive ? "Active" : "Inactive"}
                     </Badge>
-                    <Badge
-                      variant="outline"
-                      data-testid={`badge-workflow-trigger-${workflow.id}`}
-                    >
+                    {getOrchestrationBadge(orchType)}
+                    <Badge variant="outline" data-testid={`badge-workflow-trigger-${workflow.id}`}>
                       {workflow.triggerType}
                     </Badge>
-                    <Badge
-                      variant="outline"
-                      data-testid={`badge-workflow-steps-${workflow.id}`}
-                    >
+                    <Badge variant="outline" data-testid={`badge-workflow-steps-${workflow.id}`}>
                       {steps.length} step{steps.length !== 1 ? "s" : ""}
                     </Badge>
                     <span data-testid={`badge-workflow-publish-${workflow.id}`}>
@@ -479,20 +868,16 @@ export default function OrchestratorPage() {
                   </div>
 
                   {steps.length > 0 && (
-                    <div
-                      className="space-y-1 pt-2"
-                      data-testid={`pipeline-${workflow.id}`}
-                    >
+                    <div className="space-y-1 pt-2" data-testid={`pipeline-${workflow.id}`}>
                       {steps.map((step: any, idx: number) => (
                         <div key={idx} className="flex flex-col items-center">
                           <div className="flex items-center gap-2 w-full rounded-md border p-2 text-xs">
                             <GitBranch className="h-3 w-3 text-muted-foreground shrink-0" />
-                            <span className="truncate font-medium">
-                              {step.name || `Step ${idx + 1}`}
-                            </span>
-                            <span className="text-muted-foreground truncate">
-                              {getAgentName(step.agentId)}
-                            </span>
+                            <span className="truncate font-medium">{step.name || `Step ${idx + 1}`}</span>
+                            {step.roleLabel && (
+                              <Badge variant="outline" className="text-[10px] shrink-0">{step.roleLabel}</Badge>
+                            )}
+                            <span className="text-muted-foreground truncate ml-auto">{getAgentName(step.agentId)}</span>
                           </div>
                           {idx < steps.length - 1 && (
                             <ArrowDown className="h-3 w-3 text-muted-foreground my-0.5" />
@@ -506,81 +891,41 @@ export default function OrchestratorPage() {
                     {isPlatformUser ? (
                       (workflow as any).companyId ? (
                         <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="flex-1"
-                            onClick={() => openEditDialog(workflow)}
-                            data-testid={`button-edit-local-${workflow.id}`}
-                          >
-                            <Pencil className="h-4 w-4 mr-2" />
-                            Edit
+                          <Button variant="outline" size="sm" className="flex-1" onClick={() => openEditDialog(workflow)} data-testid={`button-edit-local-${workflow.id}`}>
+                            <Pencil className="h-4 w-4 mr-2" /> Edit
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => deleteMutation.mutate(workflow.id)}
-                            disabled={deleteMutation.isPending}
-                            data-testid={`button-delete-local-${workflow.id}`}
-                          >
+                          <Button variant="ghost" size="sm" onClick={() => deleteMutation.mutate(workflow.id)} disabled={deleteMutation.isPending} data-testid={`button-delete-local-${workflow.id}`}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </>
                       ) : (
                         <>
                           {subscribed ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="flex-1"
-                              onClick={() => unsubscribeMutation.mutate(workflow.id)}
-                              disabled={unsubscribeMutation.isPending}
-                              data-testid={`button-unsubscribe-workflow-${workflow.id}`}
-                            >
+                            <Button variant="outline" size="sm" className="flex-1" onClick={() => unsubscribeMutation.mutate(workflow.id)} disabled={unsubscribeMutation.isPending} data-testid={`button-unsubscribe-workflow-${workflow.id}`}>
                               <BellOff className="h-4 w-4 mr-2" />
                               {unsubscribeMutation.isPending ? "Unsubscribing..." : "Unsubscribe"}
                             </Button>
                           ) : (
-                            <Button
-                              size="sm"
-                              className="flex-1"
-                              onClick={() => subscribeMutation.mutate(workflow.id)}
-                              disabled={subscribeMutation.isPending}
-                              data-testid={`button-subscribe-workflow-${workflow.id}`}
-                            >
+                            <Button size="sm" className="flex-1" onClick={() => subscribeMutation.mutate(workflow.id)} disabled={subscribeMutation.isPending} data-testid={`button-subscribe-workflow-${workflow.id}`}>
                               <Bell className="h-4 w-4 mr-2" />
                               {subscribeMutation.isPending ? "Subscribing..." : "Subscribe"}
                             </Button>
                           )}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => copyMutation.mutate(workflow.id)}
-                            disabled={copyMutation.isPending}
-                            data-testid={`button-copy-workflow-${workflow.id}`}
-                          >
+                          <Button variant="outline" size="sm" onClick={() => copyMutation.mutate(workflow.id)} disabled={copyMutation.isPending} data-testid={`button-copy-workflow-${workflow.id}`}>
                             {copyMutation.isPending ? "Copying..." : "Copy"}
                           </Button>
                         </>
                       )
                     ) : (
                       workflow.isActive && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="w-full"
-                          onClick={() => {
-                            setExecutingWorkflowId(workflow.id);
-                            setExecuteDialogOpen(true);
-                          }}
-                          data-testid={`button-execute-workflow-${workflow.id}`}
-                        >
-                          <Play className="h-4 w-4 mr-2" />
-                          Execute
+                        <Button variant="outline" size="sm" className="w-full" onClick={() => { setExecutingWorkflowId(workflow.id); setExecuteDialogOpen(true); }} data-testid={`button-execute-workflow-${workflow.id}`}>
+                          <Play className="h-4 w-4 mr-2" /> Execute
                         </Button>
                       )
                     )}
                   </div>
+
+                  {!isPlatformUser && <ExecutionHistorySection workflowId={workflow.id} />}
                 </CardContent>
               </Card>
             );
@@ -588,82 +933,128 @@ export default function OrchestratorPage() {
         </div>
       )}
 
-      <Dialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) {
-            setEditingWorkflow(null);
-            resetForm();
-          }
-        }}
-      >
+      <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) { setEditingWorkflow(null); resetForm(); } }}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle data-testid="text-dialog-title">
               {editingWorkflow ? "Edit Workflow" : "Create Workflow"}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="wf-name">Name</Label>
-              <Input
-                id="wf-name"
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="Workflow name"
-                data-testid="input-workflow-name"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="wf-desc">Description</Label>
-              <Textarea
-                id="wf-desc"
-                value={formDescription}
-                onChange={(e) => setFormDescription(e.target.value)}
-                placeholder="Describe what this workflow does"
-                data-testid="input-workflow-description"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="wf-trigger">Trigger Type</Label>
-              <Select
-                value={formTriggerType}
-                onValueChange={setFormTriggerType}
-              >
-                <SelectTrigger data-testid="select-trigger-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="manual">Manual</SelectItem>
-                  <SelectItem value="scheduled">Scheduled</SelectItem>
-                  <SelectItem value="event-driven">Event-driven</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="wf-active"
-                checked={formIsActive}
-                onCheckedChange={(checked) =>
-                  setFormIsActive(checked as boolean)
-                }
-                data-testid="checkbox-workflow-active"
-              />
-              <Label htmlFor="wf-active">Active</Label>
-            </div>
+          <Tabs defaultValue="general" className="w-full">
+            <TabsList className="grid grid-cols-3 w-full">
+              <TabsTrigger value="general" data-testid="tab-general">General</TabsTrigger>
+              <TabsTrigger value="orchestration" data-testid="tab-orchestration">Orchestration</TabsTrigger>
+              <TabsTrigger value="steps" data-testid="tab-steps">Steps ({formSteps.length})</TabsTrigger>
+            </TabsList>
 
-            <div className="space-y-3">
+            <TabsContent value="general" className="space-y-4 mt-4">
+              <div className="space-y-2">
+                <Label htmlFor="wf-name">Name</Label>
+                <Input id="wf-name" value={formName} onChange={(e) => setFormName(e.target.value)} placeholder="Workflow name" data-testid="input-workflow-name" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="wf-desc">Description</Label>
+                <Textarea id="wf-desc" value={formDescription} onChange={(e) => setFormDescription(e.target.value)} placeholder="Describe what this workflow does" data-testid="input-workflow-description" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="wf-trigger">Trigger Type</Label>
+                <Select value={formTriggerType} onValueChange={setFormTriggerType}>
+                  <SelectTrigger data-testid="select-trigger-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="manual">Manual</SelectItem>
+                    <SelectItem value="scheduled">Scheduled</SelectItem>
+                    <SelectItem value="event-driven">Event-driven</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox id="wf-active" checked={formIsActive} onCheckedChange={(checked) => setFormIsActive(checked as boolean)} data-testid="checkbox-workflow-active" />
+                <Label htmlFor="wf-active">Active</Label>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="orchestration" className="space-y-4 mt-4">
+              <div className="space-y-2">
+                <Label>Orchestration Type</Label>
+                <Select value={formOrchestrationType} onValueChange={setFormOrchestrationType}>
+                  <SelectTrigger data-testid="select-orchestration-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="sequential">Sequential</SelectItem>
+                    <SelectItem value="supervisor">Supervisor (Coordinator)</SelectItem>
+                    <SelectItem value="parallel">Parallel</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {formOrchestrationType === "sequential" && "Steps execute one after another, passing context forward."}
+                  {formOrchestrationType === "supervisor" && "Master orchestrator decomposes tasks, delegates to specialists, monitors progress, and aggregates results."}
+                  {formOrchestrationType === "parallel" && "All steps execute simultaneously for independent tasks."}
+                </p>
+              </div>
+
+              {formOrchestrationType !== "sequential" && (
+                <Card className="border-dashed">
+                  <CardContent className="p-4 space-y-4">
+                    <h4 className="font-medium text-sm flex items-center gap-2">
+                      <Settings className="h-4 w-4" />
+                      {formOrchestrationType === "supervisor" ? "Supervisor" : "Parallel"} Configuration
+                    </h4>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Max Retries per Step</Label>
+                        <Input
+                          type="number" min={0} max={5}
+                          value={formSupervisorConfig.maxRetries}
+                          onChange={(e) => setFormSupervisorConfig(prev => ({ ...prev, maxRetries: parseInt(e.target.value) || 0 }))}
+                          data-testid="input-max-retries"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Error Escalation Policy</Label>
+                        <Select value={formSupervisorConfig.errorEscalation} onValueChange={(val) => setFormSupervisorConfig(prev => ({ ...prev, errorEscalation: val }))}>
+                          <SelectTrigger data-testid="select-error-escalation"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="stop">Stop on Error</SelectItem>
+                            <SelectItem value="skip">Skip Failed Steps</SelectItem>
+                            <SelectItem value="retry-then-skip">Retry then Skip</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs">Human Review Threshold</Label>
+                      <Select value={formSupervisorConfig.humanReviewThreshold} onValueChange={(val) => setFormSupervisorConfig(prev => ({ ...prev, humanReviewThreshold: val }))}>
+                        <SelectTrigger data-testid="select-human-review"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">No Human Review</SelectItem>
+                          <SelectItem value="high-stakes-only">High-Stakes Steps Only</SelectItem>
+                          <SelectItem value="all">All Steps Require Review</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {formOrchestrationType === "supervisor" && (
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          id="auto-decompose"
+                          checked={formSupervisorConfig.autoDecompose}
+                          onCheckedChange={(checked) => setFormSupervisorConfig(prev => ({ ...prev, autoDecompose: checked as boolean }))}
+                          data-testid="checkbox-auto-decompose"
+                        />
+                        <Label htmlFor="auto-decompose" className="text-sm">Auto-decompose tasks (AI plans execution before running)</Label>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+
+            <TabsContent value="steps" className="space-y-4 mt-4">
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-base font-medium">Steps</Label>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={addStep}
-                  data-testid="button-add-step"
-                >
-                  <Plus className="h-4 w-4 mr-1" />
-                  Add Step
+                <Label className="text-base font-medium">Pipeline Steps</Label>
+                <Button variant="outline" size="sm" onClick={addStep} data-testid="button-add-step">
+                  <Plus className="h-4 w-4 mr-1" /> Add Step
                 </Button>
               </div>
 
@@ -671,137 +1062,127 @@ export default function OrchestratorPage() {
                 <Card key={idx} data-testid={`card-step-${idx}`}>
                   <CardContent className="p-3 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-muted-foreground">
-                        Step {idx + 1}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => removeStep(idx)}
-                        data-testid={`button-remove-step-${idx}`}
-                      >
+                      <span className="text-sm font-medium text-muted-foreground">Step {idx + 1}</span>
+                      <Button variant="ghost" size="icon" onClick={() => removeStep(idx)} data-testid={`button-remove-step-${idx}`}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <Label>Name</Label>
-                        <Input
-                          value={step.name}
-                          onChange={(e) =>
-                            updateStep(idx, "name", e.target.value)
-                          }
-                          placeholder="Step name"
-                          data-testid={`input-step-name-${idx}`}
-                        />
+                        <Input value={step.name} onChange={(e) => updateStep(idx, "name", e.target.value)} placeholder="Step name" data-testid={`input-step-name-${idx}`} />
                       </div>
                       <div className="space-y-1">
                         <Label>Agent</Label>
-                        <Select
-                          value={step.agentId}
-                          onValueChange={(val) =>
-                            updateStep(idx, "agentId", val)
-                          }
-                        >
-                          <SelectTrigger
-                            data-testid={`select-step-agent-${idx}`}
-                          >
-                            <SelectValue placeholder="Select agent" />
-                          </SelectTrigger>
+                        <Select value={step.agentId} onValueChange={(val) => updateStep(idx, "agentId", val)}>
+                          <SelectTrigger data-testid={`select-step-agent-${idx}`}><SelectValue placeholder="Select agent" /></SelectTrigger>
                           <SelectContent>
                             {agents.map((agent) => (
-                              <SelectItem key={agent.id} value={agent.id}>
-                                {agent.name}
-                              </SelectItem>
+                              <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
                       </div>
                     </div>
-                    <div className="space-y-1">
-                      <Label>Action</Label>
-                      <Input
-                        value={step.action}
-                        onChange={(e) =>
-                          updateStep(idx, "action", e.target.value)
-                        }
-                        placeholder="Action to perform"
-                        data-testid={`input-step-action-${idx}`}
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label>Action</Label>
+                        <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="Action to perform" data-testid={`input-step-action-${idx}`} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>Agent Role</Label>
+                        <Select value={step.roleLabel || "general"} onValueChange={(val) => updateStep(idx, "roleLabel", val === "general" ? "" : val)}>
+                          <SelectTrigger data-testid={`select-step-role-${idx}`}><SelectValue placeholder="Select role" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="general">General</SelectItem>
+                            <SelectItem value="Data Fetcher">Data Fetcher</SelectItem>
+                            <SelectItem value="Analyzer">Analyzer</SelectItem>
+                            <SelectItem value="Validator">Validator</SelectItem>
+                            <SelectItem value="Recommender">Recommender</SelectItem>
+                            <SelectItem value="Reporter">Reporter</SelectItem>
+                            <SelectItem value="Compliance Checker">Compliance Checker</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
                     <div className="space-y-1">
                       <Label>Prompt</Label>
-                      <Textarea
-                        value={step.input}
-                        onChange={(e) =>
-                          updateStep(idx, "input", e.target.value)
-                        }
-                        placeholder="Describe what this step should do..."
-                        className="text-sm"
-                        data-testid={`input-step-prompt-${idx}`}
-                      />
+                      <Textarea value={step.input} onChange={(e) => updateStep(idx, "input", e.target.value)} placeholder="Describe what this step should do..." className="text-sm" data-testid={`input-step-prompt-${idx}`} />
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Checkbox
-                        checked={step.stopOnError}
-                        onCheckedChange={(checked) =>
-                          updateStep(idx, "stopOnError", checked as boolean)
-                        }
-                        data-testid={`checkbox-step-stop-on-error-${idx}`}
-                      />
-                      <Label className="text-sm">Stop on error</Label>
+                    <div className="flex items-center gap-4 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <Checkbox checked={step.stopOnError} onCheckedChange={(checked) => updateStep(idx, "stopOnError", checked as boolean)} data-testid={`checkbox-step-stop-on-error-${idx}`} />
+                        <Label className="text-xs">Stop on error</Label>
+                      </div>
+                      {formOrchestrationType !== "sequential" && (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <Checkbox checked={step.requiresHumanApproval} onCheckedChange={(checked) => updateStep(idx, "requiresHumanApproval", checked as boolean)} data-testid={`checkbox-step-human-approval-${idx}`} />
+                            <Label className="text-xs">Requires human approval</Label>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Checkbox checked={step.retryOnFailure} onCheckedChange={(checked) => updateStep(idx, "retryOnFailure", checked as boolean)} data-testid={`checkbox-step-retry-${idx}`} />
+                            <Label className="text-xs">Retry on failure</Label>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </CardContent>
                 </Card>
               ))}
-            </div>
+            </TabsContent>
+          </Tabs>
 
-            <Button
-              onClick={handleSubmit}
-              disabled={
-                !formName ||
-                createMutation.isPending ||
-                updateMutation.isPending
-              }
-              className="w-full"
-              data-testid="button-submit-workflow"
-            >
-              {createMutation.isPending || updateMutation.isPending
-                ? "Saving..."
-                : editingWorkflow
-                  ? "Update Workflow"
-                  : "Create Workflow"}
-            </Button>
-          </div>
+          <Button
+            onClick={handleSubmit}
+            disabled={!formName || createMutation.isPending || updateMutation.isPending}
+            className="w-full mt-4"
+            data-testid="button-submit-workflow"
+          >
+            {createMutation.isPending || updateMutation.isPending
+              ? "Saving..."
+              : editingWorkflow ? "Update Workflow" : "Create Workflow"}
+          </Button>
         </DialogContent>
       </Dialog>
 
       <Dialog open={executeDialogOpen} onOpenChange={setExecuteDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle data-testid="text-execute-dialog-title">
-              Execute Workflow
-            </DialogTitle>
+            <DialogTitle data-testid="text-execute-dialog-title">Execute Workflow</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Are you sure you want to execute this workflow?
-          </p>
+          {executingWorkflowId && (() => {
+            const wf = workflows.find(w => w.id === executingWorkflowId);
+            const orchType = (wf as any)?.orchestrationType || "sequential";
+            return (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  {getOrchestrationBadge(orchType)}
+                  <span className="text-sm font-medium">{wf?.name}</span>
+                </div>
+                {orchType === "supervisor" && (
+                  <div className="bg-purple-50 dark:bg-purple-950/30 p-3 rounded-md text-xs text-purple-800 dark:text-purple-200">
+                    <div className="flex items-center gap-1.5 mb-1 font-medium">
+                      <Shield className="h-3.5 w-3.5" /> Supervisor Mode
+                    </div>
+                    The orchestrator will decompose tasks, delegate to specialist agents, retry on failures, and aggregate results. Steps flagged for human review will pause for your approval.
+                  </div>
+                )}
+                {orchType === "parallel" && (
+                  <div className="bg-blue-50 dark:bg-blue-950/30 p-3 rounded-md text-xs text-blue-800 dark:text-blue-200">
+                    <div className="flex items-center gap-1.5 mb-1 font-medium">
+                      <Zap className="h-3.5 w-3.5" /> Parallel Mode
+                    </div>
+                    All steps will execute simultaneously for faster processing.
+                  </div>
+                )}
+                <p className="text-sm text-muted-foreground">Are you sure you want to execute this workflow?</p>
+              </div>
+            );
+          })()}
           <div className="flex justify-end gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setExecuteDialogOpen(false)}
-              data-testid="button-cancel-execute"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                if (executingWorkflowId)
-                  executeMutation.mutate(executingWorkflowId);
-              }}
-              disabled={executeMutation.isPending}
-              data-testid="button-confirm-execute"
-            >
+            <Button variant="outline" onClick={() => setExecuteDialogOpen(false)} data-testid="button-cancel-execute">Cancel</Button>
+            <Button onClick={() => { if (executingWorkflowId) executeMutation.mutate(executingWorkflowId); }} disabled={executeMutation.isPending} data-testid="button-confirm-execute">
               <Play className="h-4 w-4 mr-2" />
               {executeMutation.isPending ? "Executing..." : "Execute"}
             </Button>
@@ -810,54 +1191,22 @@ export default function OrchestratorPage() {
       </Dialog>
 
       <Dialog open={resultsDialogOpen} onOpenChange={setResultsDialogOpen}>
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle data-testid="text-results-dialog-title">
-              Execution Results
-            </DialogTitle>
+            <DialogTitle data-testid="text-results-dialog-title">Execution Results</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4" data-testid="text-execution-result">
-            {(() => {
-              try {
-                const parsed = JSON.parse(executeResult || "{}");
-                const stepResults = parsed.results || [];
-                return stepResults.map((r: any, idx: number) => (
-                  <div key={idx} className="border rounded-lg p-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h4 className="font-medium text-sm">{r.step}</h4>
-                      <Badge variant={r.status === "completed" ? "default" : r.status === "failed" ? "destructive" : "secondary"}>
-                        {r.status}
-                      </Badge>
-                    </div>
-                    {r.durationMs && (
-                      <p className="text-xs text-muted-foreground">{(r.durationMs / 1000).toFixed(1)}s</p>
-                    )}
-                    {r.output && (
-                      <div className="bg-muted/50 p-3 rounded-md overflow-auto max-h-60">
-                        <pre className="text-xs whitespace-pre-wrap">
-                          {typeof r.output === "object" && r.output.response
-                            ? r.output.response
-                            : JSON.stringify(r.output, null, 2)}
-                        </pre>
-                      </div>
-                    )}
-                    {r.error && (
-                      <p className="text-xs text-destructive">{r.error}</p>
-                    )}
-                    {r.reason && (
-                      <p className="text-xs text-muted-foreground">{r.reason}</p>
-                    )}
-                  </div>
-                ));
-              } catch {
-                return (
-                  <pre className="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-96">
-                    {executeResult}
-                  </pre>
-                );
-              }
-            })()}
+          <div data-testid="text-execution-result">
+            <ExecutionResultsView executeResult={executeResult} onHumanReview={handleHumanReview} />
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={architectureOpen} onOpenChange={setArchitectureOpen}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Orchestration Architecture</DialogTitle>
+          </DialogHeader>
+          <ArchitecturePanel onClose={() => setArchitectureOpen(false)} />
         </DialogContent>
       </Dialog>
     </div>

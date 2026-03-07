@@ -37,6 +37,16 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
 - AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats)
+- AI Agent Orchestrator with Supervisor (Coordinator) pattern:
+  - Three orchestration types: Sequential, Supervisor, Parallel
+  - Supervisor mode: task decomposition, specialist agent delegation, progress monitoring, result aggregation
+  - Error handling with configurable retry (exponential backoff), error escalation policies (stop/skip/retry-then-skip)
+  - Human-in-the-loop review for high-stakes HR decisions (approve/reject with notes)
+  - State management with JSONB snapshots across workflow steps
+  - Per-step config: agent role labels (Data Fetcher, Analyzer, Validator, etc.), retry toggles, human approval flags
+  - Execution history with linked parent/child logs via parentLogId
+  - Architecture info panel showing design principles (Modularity, State Management, Error Handling, Scalability, Deployment)
+  - Resume workflow after human review completion
 - Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe/copy)
 - Orchestrator-to-Role mapping (platform users can map subscribed/local orchestrators to roles)
 

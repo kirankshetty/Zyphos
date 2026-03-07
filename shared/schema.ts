@@ -341,6 +341,9 @@ export const aiOrchestratorWorkflows = pgTable("ai_orchestrator_workflows", {
   isActive: boolean("is_active").notNull().default(true),
   publishStatus: text("publish_status").notNull().default("draft"),
   companyId: varchar("company_id"),
+  orchestrationType: text("orchestration_type").notNull().default("sequential"),
+  supervisorConfig: jsonb("supervisor_config").default({}),
+  metadata: jsonb("metadata").default({}),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -365,6 +368,13 @@ export const aiExecutionLogs = pgTable("ai_execution_logs", {
   errorMessage: text("error_message"),
   durationMs: integer("duration_ms"),
   triggeredBy: text("triggered_by").notNull().default("manual"),
+  parentLogId: varchar("parent_log_id"),
+  retryCount: integer("retry_count").notNull().default(0),
+  stepIndex: integer("step_index"),
+  state: jsonb("state"),
+  requiresHumanReview: boolean("requires_human_review").notNull().default(false),
+  humanReviewStatus: text("human_review_status"),
+  humanReviewNotes: text("human_review_notes"),
   startedAt: timestamp("started_at").defaultNow(),
   completedAt: timestamp("completed_at"),
 });

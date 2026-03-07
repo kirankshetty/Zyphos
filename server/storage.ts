@@ -160,6 +160,8 @@ export interface IStorage {
   deleteAiWorkflow(id: string): Promise<void>;
 
   getAiExecutionLogs(): Promise<AiExecutionLog[]>;
+  getAiExecutionLog(id: string): Promise<AiExecutionLog | undefined>;
+  getChildExecutionLogs(parentLogId: string): Promise<AiExecutionLog[]>;
   createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog>;
   updateAiExecutionLog(id: string, data: Partial<AiExecutionLog>): Promise<AiExecutionLog | undefined>;
 
@@ -670,6 +672,15 @@ export class DatabaseStorage implements IStorage {
 
   async getAiExecutionLogs(): Promise<AiExecutionLog[]> {
     return db.select().from(aiExecutionLogs).orderBy(desc(aiExecutionLogs.startedAt));
+  }
+
+  async getAiExecutionLog(id: string): Promise<AiExecutionLog | undefined> {
+    const [log] = await db.select().from(aiExecutionLogs).where(eq(aiExecutionLogs.id, id));
+    return log;
+  }
+
+  async getChildExecutionLogs(parentLogId: string): Promise<AiExecutionLog[]> {
+    return db.select().from(aiExecutionLogs).where(eq(aiExecutionLogs.parentLogId, parentLogId)).orderBy(aiExecutionLogs.stepIndex);
   }
 
   async createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog> {

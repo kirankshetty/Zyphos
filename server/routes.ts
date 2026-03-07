@@ -1579,15 +1579,32 @@ Ticket Details:
     res.json({ message: "Unsubscribed" });
   });
 
-  app.post("/api/ai-workflows/:id/execute", requireAdmin, async (req, res) => {
-    const wf = await storage.getAiWorkflow(req.params.id);
-    if (!wf) return res.status(404).json({ message: "Workflow not found" });
-    if (!wf.isActive) return res.status(400).json({ message: "Workflow is inactive" });
+  async function callAgent(agent: any, prompt: string): Promise<{ output: any; durationMs: number }> {
+    const openai = new OpenAI({
+      apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+    });
+    const startTime = Date.now();
+    const response = await openai.chat.completions.create({
+      model: agent.model,
+      messages: [
+        ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+        { role: "user", content: prompt },
+      ],
+      max_tokens: agent.maxTokens,
+    });
+    const durationMs = Date.now() - startTime;
+    const content = response.choices[0]?.message?.content || "";
+    let output: any;
+    try {
+      output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
+    } catch {
+      output = { response: content };
+    }
+    return { output, durationMs };
+  }
 
-    const steps = (wf.steps as any[]) || [];
-    const results: any[] = [];
-    const stepOutputs: Record<string, any> = {};
-
+  async function buildPlatformData() {
     const allEmployees = await storage.getEmployees();
     const allAttendance = await storage.getAttendanceRecords();
     const employeeData = allEmployees.map(e => ({
@@ -1599,72 +1616,301 @@ Ticket Details:
       employeeId: a.employeeId, date: a.date, checkIn: a.checkIn,
       checkOut: a.checkOut, status: a.status,
     }));
-    const platformData = `\n\n--- PLATFORM DATA ---\nEmployees:\n${JSON.stringify(employeeData, null, 2)}\n\nAttendance Records:\n${JSON.stringify(attendanceData, null, 2)}`;
+    return `\n\n--- PLATFORM DATA ---\nEmployees:\n${JSON.stringify(employeeData, null, 2)}\n\nAttendance Records:\n${JSON.stringify(attendanceData, null, 2)}`;
+  }
 
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      if (!step.agentId) continue;
-      const agent = await storage.getAiAgent(step.agentId);
-      if (!agent || !agent.isActive) {
-        results.push({ step: step.name, status: "skipped", reason: "Agent not found or inactive" });
-        continue;
-      }
-
-      const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
-      let contextFromPrevious = "";
-      if (Object.keys(stepOutputs).length > 0) {
-        contextFromPrevious = "\n\n--- OUTPUT FROM PREVIOUS STEPS ---\n" +
-          Object.entries(stepOutputs).map(([name, out]) =>
-            `Step "${name}":\n${typeof out === "string" ? out : JSON.stringify(out, null, 2)}`
-          ).join("\n\n");
-      }
-
-      const fullPrompt = stepPrompt + platformData + contextFromPrevious;
-
-      const log = await storage.createAiExecutionLog({
-        agentId: agent.id,
-        workflowId: wf.id,
-        agentName: agent.name,
-        module: agent.module,
-        action: step.action || "execute",
-        status: "running",
-        input: { prompt: stepPrompt },
-        triggeredBy: "workflow",
-      });
-
+  async function executeStepWithRetry(
+    agent: any, fullPrompt: string, maxRetries: number
+  ): Promise<{ output: any; durationMs: number; retryCount: number }> {
+    let lastError: any;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        const openai = new OpenAI({
-          apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-          baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-        });
-        const startTime = Date.now();
-        const response = await openai.chat.completions.create({
-          model: agent.model,
-          messages: [
-            ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
-            { role: "user", content: fullPrompt },
-          ],
-          max_tokens: agent.maxTokens,
-        });
-        const durationMs = Date.now() - startTime;
-        const content = response.choices[0]?.message?.content || "";
-        let output: any;
-        try {
-          output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
-        } catch {
-          output = { response: content };
-        }
-        stepOutputs[step.name] = output;
-        await storage.updateAiExecutionLog(log.id, { status: "completed", output, durationMs, completedAt: new Date() });
-        results.push({ step: step.name, status: "completed", output, durationMs });
+        const result = await callAgent(agent, fullPrompt);
+        return { ...result, retryCount: attempt };
       } catch (error: any) {
-        await storage.updateAiExecutionLog(log.id, { status: "failed", errorMessage: error.message, durationMs: 0, completedAt: new Date() });
-        results.push({ step: step.name, status: "failed", error: error.message });
-        if (step.stopOnError) break;
+        lastError = error;
+        if (attempt < maxRetries) {
+          await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  app.post("/api/ai-workflows/:id/execute", requireAdmin, async (req, res) => {
+    const wf = await storage.getAiWorkflow(req.params.id);
+    if (!wf) return res.status(404).json({ message: "Workflow not found" });
+    if (!wf.isActive) return res.status(400).json({ message: "Workflow is inactive" });
+
+    const orchestrationType = (wf as any).orchestrationType || "sequential";
+    const supervisorConfig = (wf as any).supervisorConfig || {};
+    const steps = (wf.steps as any[]) || [];
+    const results: any[] = [];
+    const stepOutputs: Record<string, any> = {};
+    const platformData = await buildPlatformData();
+
+    const maxRetries = supervisorConfig.maxRetries ?? 2;
+    const humanReviewThreshold = supervisorConfig.humanReviewThreshold || "none";
+    const errorEscalation = supervisorConfig.errorEscalation || "stop";
+    const autoDecompose = supervisorConfig.autoDecompose || false;
+
+    const masterLog = await storage.createAiExecutionLog({
+      agentId: null as any,
+      workflowId: wf.id,
+      agentName: "Supervisor Orchestrator",
+      module: "orchestrator",
+      action: "execute",
+      status: "running",
+      input: { orchestrationType, stepCount: steps.length, config: supervisorConfig },
+      triggeredBy: "workflow",
+    });
+
+    if (orchestrationType === "supervisor" && autoDecompose && steps.length > 0) {
+      const firstAgent = await storage.getAiAgent(steps[0]?.agentId);
+      if (firstAgent) {
+        try {
+          const decompositionPrompt = `You are a Supervisor AI Orchestrator. Analyze the following workflow and provide a task execution plan.
+
+Workflow: ${wf.name}
+Description: ${wf.description || "N/A"}
+Steps: ${JSON.stringify(steps.map((s: any, i: number) => ({ index: i, name: s.name, role: s.roleLabel || "general", action: s.action })))}
+
+Provide a brief execution plan as JSON: { "plan": "...", "stepOrder": [0,1,2...], "notes": "..." }`;
+          const { output: planOutput, durationMs: planDuration } = await callAgent(firstAgent, decompositionPrompt);
+          await storage.createAiExecutionLog({
+            agentId: firstAgent.id,
+            workflowId: wf.id,
+            agentName: "Task Decomposition",
+            module: "orchestrator",
+            action: "decompose",
+            status: "completed",
+            input: { prompt: "Task decomposition" },
+            output: planOutput,
+            durationMs: planDuration,
+            parentLogId: masterLog.id,
+            stepIndex: -1,
+            triggeredBy: "supervisor",
+            completedAt: new Date(),
+          } as any);
+          results.push({ step: "Task Decomposition", status: "completed", output: planOutput, durationMs: planDuration, role: "Supervisor" });
+        } catch (err: any) {
+          results.push({ step: "Task Decomposition", status: "failed", error: err.message, role: "Supervisor" });
+        }
       }
     }
 
-    res.json({ workflowId: wf.id, results });
+    if (orchestrationType === "parallel") {
+      const parallelPromises = steps.map(async (step: any, i: number) => {
+        if (!step.agentId) return { step: step.name, stepIndex: i, status: "skipped", reason: "No agent assigned", role: step.roleLabel || "general" };
+        const agent = await storage.getAiAgent(step.agentId);
+        if (!agent || !agent.isActive) return { step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive", role: step.roleLabel || "general" };
+
+        const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
+        const fullPrompt = stepPrompt + platformData;
+        const stepRetries = step.retryOnFailure ? maxRetries : 0;
+        const needsHumanReview = humanReviewThreshold === "all" || (humanReviewThreshold === "high-stakes-only" && step.requiresHumanApproval);
+
+        const log = await storage.createAiExecutionLog({
+          agentId: agent.id,
+          workflowId: wf.id,
+          agentName: agent.name,
+          module: agent.module,
+          action: step.action || "execute",
+          status: "running",
+          input: { prompt: stepPrompt },
+          triggeredBy: "supervisor",
+          parentLogId: masterLog.id,
+          stepIndex: i,
+          requiresHumanReview: needsHumanReview,
+          humanReviewStatus: needsHumanReview ? "pending" : null,
+        } as any);
+
+        try {
+          const { output, durationMs, retryCount } = await executeStepWithRetry(agent, fullPrompt, stepRetries);
+          const finalStatus = needsHumanReview ? "pending_review" : "completed";
+          await storage.updateAiExecutionLog(log.id, {
+            status: finalStatus, output, durationMs, retryCount, completedAt: new Date(),
+            state: { output },
+          } as any);
+          return { step: step.name, stepIndex: i, status: finalStatus, output, durationMs, retryCount, role: step.roleLabel || "general", logId: log.id, requiresHumanReview: needsHumanReview };
+        } catch (error: any) {
+          const needsEscalation = needsHumanReview;
+          await storage.updateAiExecutionLog(log.id, {
+            status: needsEscalation ? "pending_review" : "failed",
+            errorMessage: error.message, durationMs: 0, completedAt: new Date(),
+            requiresHumanReview: needsEscalation,
+            humanReviewStatus: needsEscalation ? "pending" : null,
+          } as any);
+          return { step: step.name, stepIndex: i, status: needsEscalation ? "pending_review" : "failed", error: error.message, role: step.roleLabel || "general", logId: log.id, requiresHumanReview: needsEscalation };
+        }
+      });
+
+      const parallelResults = await Promise.all(parallelPromises);
+      results.push(...parallelResults);
+    } else {
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i];
+        if (!step.agentId) continue;
+        const agent = await storage.getAiAgent(step.agentId);
+        if (!agent || !agent.isActive) {
+          results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive", role: step.roleLabel || "general" });
+          continue;
+        }
+
+        const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
+        let contextFromPrevious = "";
+        if (Object.keys(stepOutputs).length > 0) {
+          contextFromPrevious = "\n\n--- OUTPUT FROM PREVIOUS STEPS ---\n" +
+            Object.entries(stepOutputs).map(([name, out]) =>
+              `Step "${name}":\n${typeof out === "string" ? out : JSON.stringify(out, null, 2)}`
+            ).join("\n\n");
+        }
+
+        const fullPrompt = stepPrompt + platformData + contextFromPrevious;
+        const stepRetries = (orchestrationType === "supervisor" && step.retryOnFailure) ? maxRetries : 0;
+        const needsHumanReview = humanReviewThreshold === "all" || (humanReviewThreshold === "high-stakes-only" && step.requiresHumanApproval);
+
+        const log = await storage.createAiExecutionLog({
+          agentId: agent.id,
+          workflowId: wf.id,
+          agentName: agent.name,
+          module: agent.module,
+          action: step.action || "execute",
+          status: "running",
+          input: { prompt: stepPrompt },
+          triggeredBy: orchestrationType === "supervisor" ? "supervisor" : "workflow",
+          parentLogId: masterLog.id,
+          stepIndex: i,
+          requiresHumanReview: needsHumanReview,
+          humanReviewStatus: needsHumanReview ? "pending" : null,
+        } as any);
+
+        try {
+          const { output, durationMs, retryCount } = await executeStepWithRetry(agent, fullPrompt, stepRetries);
+          stepOutputs[step.name] = output;
+          const finalStatus = needsHumanReview ? "pending_review" : "completed";
+          await storage.updateAiExecutionLog(log.id, {
+            status: finalStatus, output, durationMs, retryCount, completedAt: new Date(),
+            state: { accumulatedOutputs: { ...stepOutputs } },
+          } as any);
+          results.push({ step: step.name, stepIndex: i, status: finalStatus, output, durationMs, retryCount, role: step.roleLabel || "general", logId: log.id, requiresHumanReview: needsHumanReview });
+        } catch (error: any) {
+          const needsEscalation = needsHumanReview;
+          await storage.updateAiExecutionLog(log.id, {
+            status: needsEscalation ? "pending_review" : "failed",
+            errorMessage: error.message, durationMs: 0, completedAt: new Date(),
+            requiresHumanReview: needsEscalation,
+            humanReviewStatus: needsEscalation ? "pending" : null,
+          } as any);
+          results.push({ step: step.name, stepIndex: i, status: needsEscalation ? "pending_review" : "failed", error: error.message, role: step.roleLabel || "general", logId: log.id, requiresHumanReview: needsEscalation });
+
+          if (errorEscalation === "stop" || (step.stopOnError && errorEscalation !== "skip")) break;
+        }
+      }
+    }
+
+    if (orchestrationType === "supervisor") {
+      const completedSteps = results.filter(r => r.status === "completed" || r.status === "pending_review");
+      const failedSteps = results.filter(r => r.status === "failed");
+      const pendingReview = results.filter(r => r.requiresHumanReview);
+
+      const summaryAgent = steps.length > 0 ? await storage.getAiAgent(steps[steps.length - 1].agentId) : null;
+      if (summaryAgent) {
+        try {
+          const summaryPrompt = `You are a Supervisor AI aggregating results from specialist agents in an HR workflow.
+
+Workflow: ${wf.name}
+Completed Steps: ${completedSteps.length}
+Failed Steps: ${failedSteps.length}
+Pending Human Review: ${pendingReview.length}
+
+Step Results:
+${results.map(r => `- ${r.step} (${r.role}): ${r.status}${r.output ? "\n  Output: " + JSON.stringify(r.output).substring(0, 500) : ""}${r.error ? "\n  Error: " + r.error : ""}`).join("\n")}
+
+Provide a consolidated summary with key findings, recommendations, and any items requiring attention. Format as JSON: { "summary": "...", "keyFindings": [...], "recommendations": [...], "actionsRequired": [...] }`;
+          const { output: summaryOutput, durationMs: summaryDuration } = await callAgent(summaryAgent, summaryPrompt);
+          await storage.createAiExecutionLog({
+            agentId: summaryAgent.id,
+            workflowId: wf.id,
+            agentName: "Result Aggregator",
+            module: "orchestrator",
+            action: "aggregate",
+            status: "completed",
+            input: { prompt: "Result aggregation" },
+            output: summaryOutput,
+            durationMs: summaryDuration,
+            parentLogId: masterLog.id,
+            stepIndex: steps.length,
+            triggeredBy: "supervisor",
+            completedAt: new Date(),
+          } as any);
+          results.push({ step: "Result Aggregation", status: "completed", output: summaryOutput, durationMs: summaryDuration, role: "Supervisor", logId: masterLog.id });
+        } catch (err: any) {
+          results.push({ step: "Result Aggregation", status: "failed", error: err.message, role: "Supervisor" });
+        }
+      }
+    }
+
+    const hasFailed = results.some(r => r.status === "failed");
+    const hasPendingReview = results.some(r => r.status === "pending_review");
+    const masterStatus = hasPendingReview ? "pending_review" : hasFailed ? "partial" : "completed";
+
+    await storage.updateAiExecutionLog(masterLog.id, {
+      status: masterStatus,
+      output: { resultCount: results.length, orchestrationType },
+      completedAt: new Date(),
+      durationMs: results.reduce((sum, r) => sum + (r.durationMs || 0), 0),
+    } as any);
+
+    res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, results });
+  });
+
+  app.get("/api/ai-execution-logs/:id/children", requireAdmin, async (req, res) => {
+    const children = await storage.getChildExecutionLogs(req.params.id);
+    res.json(children);
+  });
+
+  app.post("/api/ai-execution-logs/:id/human-review", requireAdmin, async (req, res) => {
+    const log = await storage.getAiExecutionLog(req.params.id);
+    if (!log) return res.status(404).json({ message: "Log not found" });
+    if (!log.requiresHumanReview) return res.status(400).json({ message: "This step does not require human review" });
+
+    const { decision, notes } = req.body;
+    if (!decision || !["approved", "rejected"].includes(decision)) {
+      return res.status(400).json({ message: "Decision must be 'approved' or 'rejected'" });
+    }
+
+    const updated = await storage.updateAiExecutionLog(log.id, {
+      humanReviewStatus: decision,
+      humanReviewNotes: notes || "",
+      status: decision === "approved" ? "completed" : "rejected",
+      completedAt: new Date(),
+    } as any);
+
+    res.json(updated);
+  });
+
+  app.post("/api/ai-execution-logs/:id/resume", requireAdmin, async (req, res) => {
+    const parentLog = await storage.getAiExecutionLog(req.params.id);
+    if (!parentLog) return res.status(404).json({ message: "Execution log not found" });
+    if (!parentLog.workflowId) return res.status(400).json({ message: "Not a workflow execution" });
+
+    const children = await storage.getChildExecutionLogs(req.params.id);
+    const pendingReview = children.filter(c => c.status === "pending_review" && c.humanReviewStatus === "pending");
+
+    if (pendingReview.length > 0) {
+      return res.status(400).json({ message: `${pendingReview.length} step(s) still pending human review`, pendingSteps: pendingReview.map(p => ({ id: p.id, step: p.agentName, stepIndex: p.stepIndex })) });
+    }
+
+    const allCompleted = children.every(c => c.status === "completed" || c.status === "rejected" || c.status === "skipped");
+    const hasFailed = children.some(c => c.status === "rejected");
+
+    await storage.updateAiExecutionLog(req.params.id, {
+      status: hasFailed ? "partial" : "completed",
+      completedAt: new Date(),
+    } as any);
+
+    res.json({ status: hasFailed ? "partial" : "completed", message: "Workflow resumed and finalized" });
   });
 
   // --- AI Execution Logs ---
