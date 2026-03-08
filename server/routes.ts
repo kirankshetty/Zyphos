@@ -17,7 +17,7 @@ import {
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
-  userRoles,
+  userRoles, creditNotes,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -343,23 +343,52 @@ async function generatePeriodicInvoices() {
             });
           }
 
-          await storage.createInvoice({
+          const unappliedCreditNotes = (await storage.getCreditNotes(company.id))
+            .filter((cn: any) => cn.status === "issued");
+          let creditNoteDiscount = 0;
+          const appliedNoteIds: string[] = [];
+          for (const cn of unappliedCreditNotes) {
+            const cnAmount = parseFloat(cn.amount || "0");
+            if (creditNoteDiscount + cnAmount <= totalAmount) {
+              creditNoteDiscount += cnAmount;
+              appliedNoteIds.push(cn.id);
+            } else {
+              break;
+            }
+          }
+          const adjustedTotal = totalAmount - creditNoteDiscount;
+
+          if (creditNoteDiscount > 0) {
+            items.push({
+              description: `Credit Note Adjustment (${appliedNoteIds.length} note(s) applied)`,
+              quantity: appliedNoteIds.length,
+              rate: (-creditNoteDiscount / appliedNoteIds.length).toFixed(2),
+              amount: (-creditNoteDiscount).toFixed(2),
+            });
+          }
+
+          const inv = await storage.createInvoice({
             invoiceNumber,
             companyId: company.id,
             items,
             subtotal: totalUsage.toFixed(2),
             taxRate: taxRate.toFixed(2),
             taxAmount: taxAmount.toFixed(2),
-            discount: "0.00",
-            totalAmount: totalAmount.toFixed(2),
+            discount: creditNoteDiscount.toFixed(2),
+            totalAmount: adjustedTotal.toFixed(2),
             currency: company.currency || "USD",
             dueDate: nextBillingDate.toISOString().split("T")[0],
-            notes: `Billing period: ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}. Terms: Due on Receipt.`,
+            notes: `Billing period: ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}. Terms: Due on Receipt.${creditNoteDiscount > 0 ? ` Credit note adjustment: -$${creditNoteDiscount.toFixed(2)}.` : ""}`,
             status: "sent",
           });
 
+          for (const noteId of appliedNoteIds) {
+            await storage.updateCreditNote(noteId, { status: "applied", appliedToInvoice: inv.id } as any);
+            await db.update(creditNotes).set({ appliedAt: new Date() }).where(eq(creditNotes.id, noteId));
+          }
+
           existingKeys.add(invoiceNumber);
-          console.log(`[billing] Invoice ${invoiceNumber} generated for ${company.orgName}: $${totalAmount.toFixed(2)}`);
+          console.log(`[billing] Invoice ${invoiceNumber} generated for ${company.orgName}: $${adjustedTotal.toFixed(2)}${creditNoteDiscount > 0 ? ` (credit note discount: $${creditNoteDiscount.toFixed(2)})` : ""}`);
         }
 
         lastBillingDate = new Date(nextBillingDate);
@@ -2985,10 +3014,11 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     await ensureSeedCredits(companyId);
-    const [transactions, companyInvoices, company] = await Promise.all([
+    const [transactions, companyInvoices, company, companyCreditNotes] = await Promise.all([
       storage.getAccountTransactions(companyId),
       storage.getInvoices(),
       storage.getCompany(companyId),
+      storage.getCreditNotes(companyId),
     ]);
     const filteredInvoices = companyInvoices.filter((inv: any) => inv.companyId === companyId);
     const totalBilled = filteredInvoices.reduce((sum: number, inv: any) => sum + parseFloat(inv.totalAmount || "0"), 0);
@@ -3014,6 +3044,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
       invoices: filteredInvoices,
       transactions,
       recentTransactions,
+      creditNotes: companyCreditNotes,
       summary: { totalBilled, totalPaid, outstanding: totalBilled - totalPaid, totalCredits },
       company: company ? { name: company.orgName, currency: company.currency, creditsBased: company.creditsBased, creditLimit: parseFloat(company.creditLimit || "-100") } : null,
     });
@@ -3172,6 +3203,61 @@ Provide a consolidated summary with key findings, recommendations, and any items
       }
     }
     res.json({ success: true });
+  });
+
+  app.get("/api/credit-notes", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const notes = await storage.getCreditNotes(companyId);
+    res.json(notes);
+  });
+
+  app.get("/api/admin/credit-notes", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || user.role !== "super-admin") return res.status(403).json({ message: "Super admin access required" });
+    const companies = await storage.getCompanies();
+    const allNotes: any[] = [];
+    for (const company of companies) {
+      const notes = await storage.getCreditNotes(company.id);
+      allNotes.push(...notes.map((n: any) => ({ ...n, companyName: company.orgName })));
+    }
+    allNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    res.json(allNotes);
+  });
+
+  app.post("/api/admin/credit-notes", requireAdmin, async (req, res) => {
+    const user = await storage.getUser(req.session.userId!);
+    if (!user || user.role !== "super-admin") return res.status(403).json({ message: "Super admin access required" });
+    const { companyId, amount, reason, currency } = req.body;
+    if (!companyId || !amount || !reason) {
+      return res.status(400).json({ message: "Company, amount, and reason are required" });
+    }
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ message: "Amount must be a positive number" });
+    }
+    const company = await storage.getCompany(companyId);
+    if (!company) return res.status(404).json({ message: "Company not found" });
+
+    const existingNotes = await storage.getCreditNotes(companyId);
+    const seq = existingNotes.length + 1;
+    const now = new Date();
+    const fy = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const creditNoteNumber = `CN/${String(fy + 1).slice(-2)}/${now.toISOString().slice(0, 7)}/${String(seq).padStart(4, "0")}`;
+
+    const note = await storage.createCreditNote({
+      creditNoteNumber,
+      companyId,
+      amount: parsedAmount.toFixed(2),
+      currency: currency || company.currency || "USD",
+      reason,
+      status: "issued",
+      issuedBy: "Super Admin",
+    });
+
+    await deductCredits(companyId, -parsedAmount, `Credit Note ${creditNoteNumber}: ${reason}`, `credit-note-${note.id}`);
+
+    res.status(201).json(note);
   });
 
   app.get("/api/usage-stats", requireAdmin, async (req, res) => {

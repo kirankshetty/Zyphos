@@ -6,7 +6,7 @@ import {
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
-  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings,
+  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -40,6 +40,7 @@ import {
   type AccountTransaction, type InsertAccountTransaction,
   type AutopayCard, type InsertAutopayCard,
   type AutopaySettings, type InsertAutopaySettings,
+  type CreditNote, type InsertCreditNote,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -222,6 +223,10 @@ export interface IStorage {
   deleteAutopayCard(id: string): Promise<void>;
   getAutopaySettings(companyId: string): Promise<AutopaySettings | undefined>;
   upsertAutopaySettings(settings: InsertAutopaySettings): Promise<AutopaySettings>;
+  getCreditNotes(companyId: string): Promise<CreditNote[]>;
+  getCreditNote(id: string): Promise<CreditNote | undefined>;
+  createCreditNote(note: InsertCreditNote): Promise<CreditNote>;
+  updateCreditNote(id: string, data: Partial<InsertCreditNote>): Promise<CreditNote | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -925,6 +930,24 @@ export class DatabaseStorage implements IStorage {
     }
     const [created] = await db.insert(autopaySettings).values(settings).returning();
     return created;
+  }
+  async getCreditNotes(companyId: string): Promise<CreditNote[]> {
+    return db.select().from(creditNotes).where(eq(creditNotes.companyId, companyId)).orderBy(desc(creditNotes.createdAt));
+  }
+
+  async getCreditNote(id: string): Promise<CreditNote | undefined> {
+    const [note] = await db.select().from(creditNotes).where(eq(creditNotes.id, id));
+    return note;
+  }
+
+  async createCreditNote(note: InsertCreditNote): Promise<CreditNote> {
+    const [created] = await db.insert(creditNotes).values(note).returning();
+    return created;
+  }
+
+  async updateCreditNote(id: string, data: Partial<InsertCreditNote>): Promise<CreditNote | undefined> {
+    const [updated] = await db.update(creditNotes).set(data).where(eq(creditNotes.id, id)).returning();
+    return updated;
   }
 }
 

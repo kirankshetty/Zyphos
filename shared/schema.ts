@@ -477,6 +477,24 @@ export const autopaySettings = pgTable("autopay_settings", {
 });
 
 export const insertAutopayCardSchema = createInsertSchema(autopayCards).omit({ id: true, createdAt: true, updatedAt: true });
+export const creditNotes = pgTable("credit_notes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  creditNoteNumber: text("credit_note_number").notNull().unique(),
+  companyId: varchar("company_id").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  currency: text("currency").notNull().default("USD"),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("issued"),
+  appliedToInvoice: varchar("applied_to_invoice"),
+  appliedAt: timestamp("applied_at"),
+  issuedBy: text("issued_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertCreditNoteSchema = createInsertSchema(creditNotes).omit({ id: true, createdAt: true, appliedAt: true });
+export type CreditNote = typeof creditNotes.$inferSelect;
+export type InsertCreditNote = z.infer<typeof insertCreditNoteSchema>;
+
 export const insertAutopaySettingsSchema = createInsertSchema(autopaySettings).omit({ id: true, createdAt: true, updatedAt: true });
 
 export const insertPageSectionSchema = createInsertSchema(pageSections).omit({ id: true, createdAt: true, updatedAt: true });

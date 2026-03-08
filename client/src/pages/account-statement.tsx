@@ -38,6 +38,20 @@ interface TransactionRecord {
   referenceId?: string;
 }
 
+interface CreditNoteRecord {
+  id: string;
+  creditNoteNumber: string;
+  companyId: string;
+  amount: string;
+  currency: string;
+  reason: string;
+  status: string;
+  appliedToInvoice: string | null;
+  appliedAt: string | null;
+  issuedBy: string;
+  createdAt: string;
+}
+
 interface AccountStatementData {
   invoices: Array<{
     id: string;
@@ -50,6 +64,7 @@ interface AccountStatementData {
   }>;
   transactions: TransactionRecord[];
   recentTransactions: TransactionRecord[];
+  creditNotes: CreditNoteRecord[];
   summary: {
     totalBilled: number;
     totalPaid: number;
@@ -607,6 +622,128 @@ function CostDetailsTab({ transactions, currency }: { transactions: TransactionR
   );
 }
 
+function CreditNotesTab({ creditNotes, currency }: { creditNotes: CreditNoteRecord[]; currency: string }) {
+  if (!creditNotes || creditNotes.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-6">
+          <div className="text-center py-8">
+            <CreditCard className="w-10 h-10 mx-auto text-muted-foreground/40 mb-3" />
+            <p className="text-sm text-muted-foreground" data-testid="text-no-credit-notes">
+              No credit notes have been issued to your account.
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Credit notes are issued by the platform when adjustments are made to your billing.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const totalIssued = creditNotes.reduce((s, cn) => s + parseFloat(cn.amount || "0"), 0);
+  const applied = creditNotes.filter((cn) => cn.status === "applied");
+  const totalApplied = applied.reduce((s, cn) => s + parseFloat(cn.amount || "0"), 0);
+  const pending = creditNotes.filter((cn) => cn.status === "issued");
+  const totalPending = pending.reduce((s, cn) => s + parseFloat(cn.amount || "0"), 0);
+
+  const STATUS_STYLES: Record<string, string> = {
+    issued: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400",
+    applied: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
+    expired: "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400",
+    cancelled: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400",
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">Total Credit Notes</p>
+            <p className="text-2xl font-bold mt-1 text-green-600" data-testid="text-total-cn-issued">
+              {formatCurrency(totalIssued, currency)}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">{creditNotes.length} note(s) issued</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">Applied to Invoices</p>
+            <p className="text-2xl font-bold mt-1" data-testid="text-total-cn-applied">
+              {formatCurrency(totalApplied, currency)}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">{applied.length} applied</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">Pending Adjustment</p>
+            <p className={`text-2xl font-bold mt-1 ${totalPending > 0 ? "text-amber-600" : ""}`} data-testid="text-total-cn-pending">
+              {formatCurrency(totalPending, currency)}
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {pending.length} pending — will be adjusted in next billing cycle
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <CreditCard className="w-4 h-4" />
+            Credit Notes ({creditNotes.length})
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Credit Note #</TableHead>
+                <TableHead>Date Issued</TableHead>
+                <TableHead>Reason</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Applied Date</TableHead>
+                <TableHead>Issued By</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {creditNotes.map((cn) => (
+                <TableRow key={cn.id} data-testid={`row-credit-note-${cn.id}`}>
+                  <TableCell className="font-medium" data-testid={`text-cn-number-${cn.id}`}>
+                    {cn.creditNoteNumber}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{formatDate(cn.createdAt)}</TableCell>
+                  <TableCell className="max-w-[250px] truncate" data-testid={`text-cn-reason-${cn.id}`}>
+                    {cn.reason}
+                  </TableCell>
+                  <TableCell className="text-right font-medium text-green-600" data-testid={`text-cn-amount-${cn.id}`}>
+                    +{formatCurrency(cn.amount, cn.currency || currency)}
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      className={STATUS_STYLES[cn.status] || STATUS_STYLES.issued}
+                      variant="outline"
+                      data-testid={`badge-cn-status-${cn.id}`}
+                    >
+                      {cn.status.charAt(0).toUpperCase() + cn.status.slice(1)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {cn.appliedAt ? formatDate(cn.appliedAt) : "—"}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground text-xs">{cn.issuedBy || "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function TransactionsTab({ transactions, title }: { transactions: TransactionRecord[]; title: string }) {
   if (!transactions || transactions.length === 0) {
     return (
@@ -705,10 +842,10 @@ export default function AccountStatementPage() {
   const currency = data?.company?.currency ?? "INR";
 
   const recentTransactions = data?.recentTransactions ?? [];
+  const creditNoteRecords = data?.creditNotes ?? [];
   const usageTransactions = transactions.filter((t) => t.type === "debit");
   const costTransactions = transactions.filter((t) => t.type === "debit");
   const creditTransactions = transactions.filter((t) => t.type === "credit");
-  const creditNoteTransactions = transactions.filter((t) => t.type === "credit");
 
   return (
     <div className="p-6 space-y-6">
@@ -771,7 +908,7 @@ export default function AccountStatementPage() {
         </TabsContent>
 
         <TabsContent value="credit-notes">
-          <TransactionsTab transactions={creditNoteTransactions} title="Credit Notes" />
+          <CreditNotesTab creditNotes={creditNoteRecords} currency={currency} />
         </TabsContent>
       </Tabs>
     </div>
