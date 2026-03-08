@@ -547,6 +547,7 @@ export const insertPayrollConfigSubscriptionSchema = createInsertSchema(payrollC
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
+  shortCode: z.string().optional(),
 });
 
 export type InsertUser = z.infer<typeof insertUserSchema>;

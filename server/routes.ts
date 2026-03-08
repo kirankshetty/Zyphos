@@ -467,6 +467,12 @@ export async function registerRoutes(
         if (platformUser.status !== "active") {
           return res.status(403).json({ message: "Account is inactive" });
         }
+        if (parsed.data.shortCode) {
+          const company = await storage.getCompanyByShortCode(parsed.data.shortCode);
+          if (!company || company.id !== platformUser.companyId) {
+            return res.status(401).json({ message: "Invalid email or password" });
+          }
+        }
         req.session.userId = platformUser.id;
         const perms = await getPlatformUserPermissions(platformUser.id);
         const normalized = normalizePlatformUser(platformUser, perms);

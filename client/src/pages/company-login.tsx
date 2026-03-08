@@ -243,7 +243,7 @@ export default function CompanyLoginPage() {
   });
 
   const loginMutation = useMutation({
-    mutationFn: async (data: { email: string; password: string }) => {
+    mutationFn: async (data: { email: string; password: string; shortCode?: string }) => {
       const res = await apiRequest("POST", "/api/auth/login", data);
       return res.json();
     },
@@ -275,7 +275,7 @@ export default function CompanyLoginPage() {
     e.preventDefault();
     setError("");
     if (mode === "login") {
-      loginMutation.mutate({ email, password });
+      loginMutation.mutate({ email, password, shortCode: shortCode || undefined });
     } else {
       if (password.length < 6) {
         setError("Password must be at least 6 characters");
