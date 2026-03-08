@@ -42,7 +42,7 @@ export default function BillingInfraCreditsPage() {
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
       <div>
-        <h1 className="text-2xl font-bold" data-testid="text-page-title">Infra Credit Details</h1>
+        <h1 className="text-2xl font-bold" data-testid="text-page-title">Credit Details</h1>
         <p className="text-muted-foreground mt-1">View your infrastructure credits and their usage</p>
       </div>
 

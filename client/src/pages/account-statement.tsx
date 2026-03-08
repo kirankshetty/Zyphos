@@ -742,7 +742,7 @@ export default function AccountStatementPage() {
           </TabsTrigger>
           <TabsTrigger value="infra-credit" data-testid="tab-infra-credit">
             <Gift className="h-4 w-4 mr-1" />
-            Infra Credit Details
+            Credit Details
           </TabsTrigger>
           <TabsTrigger value="credit-notes" data-testid="tab-credit-notes">
             <CreditCard className="h-4 w-4 mr-1" />
@@ -767,7 +767,7 @@ export default function AccountStatementPage() {
         </TabsContent>
 
         <TabsContent value="infra-credit">
-          <TransactionsTab transactions={creditTransactions} title="Infra Credit Details" />
+          <TransactionsTab transactions={creditTransactions} title="Credit Details" />
         </TabsContent>
 
         <TabsContent value="credit-notes">

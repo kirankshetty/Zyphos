@@ -70,7 +70,7 @@ const accountStatementSubNav = [
   { title: "Recent Transactions", url: "/billing/recent-transactions", icon: ArrowUpDown },
   { title: "Usage Details", url: "/billing/usage-details", icon: BarChart3 },
   { title: "Cost Details", url: "/billing/cost-details", icon: Wallet },
-  { title: "Infra Credit Details", url: "/billing/infra-credits", icon: Gift },
+  { title: "Credit Details", url: "/billing/infra-credits", icon: Gift },
   { title: "Credit Notes", url: "/billing/credit-notes", icon: FileText },
 ];
 
