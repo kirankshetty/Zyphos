@@ -546,6 +546,7 @@ export default function CommandCentrePage() {
   const summary = data?.summary || {};
   const dailyStats = data?.dailyStats || [];
   const agentStats = data?.agentStats || [];
+  const orchestrators = data?.orchestrators || [];
   const scheduledWorkflows = data?.scheduledWorkflows || [];
   const alerts = data?.alerts || [];
   const anomalies = data?.anomalies || [];
@@ -690,18 +691,45 @@ export default function CommandCentrePage() {
             <TabsTrigger value="severity" data-testid="tab-severity">Severity Tiers</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="overview" className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {agentStats.length === 0 && (
-                <Card className="col-span-full">
-                  <CardContent className="py-12 text-center">
-                    <Bot className="w-12 h-12 mx-auto text-muted-foreground/30 mb-3" />
-                    <p className="text-muted-foreground">No active AI agents configured</p>
-                    <p className="text-xs text-muted-foreground mt-1">Configure agents in the AI Agents section to see observability data here</p>
-                  </CardContent>
-                </Card>
-              )}
-              {agentStats.map((agent: any) => {
+          <TabsContent value="overview" className="space-y-6">
+            {agentStats.length === 0 && (
+              <Card>
+                <CardContent className="py-12 text-center">
+                  <Bot className="w-12 h-12 mx-auto text-muted-foreground/30 mb-3" />
+                  <p className="text-muted-foreground">No active AI agents configured</p>
+                  <p className="text-xs text-muted-foreground mt-1">Configure agents in the AI Agents section to see observability data here</p>
+                </CardContent>
+              </Card>
+            )}
+            {(() => {
+              const agentIdToOrchestrators = new Map<string, any[]>();
+              orchestrators.forEach((orch: any) => {
+                (orch.agentIds || []).forEach((agentId: string) => {
+                  if (!agentIdToOrchestrators.has(agentId)) agentIdToOrchestrators.set(agentId, []);
+                  agentIdToOrchestrators.get(agentId)!.push(orch);
+                });
+              });
+
+              const groupedByOrchestrator = new Map<string, { orchestrator: any; agents: any[] }>();
+              const ungroupedAgents: any[] = [];
+
+              agentStats.forEach((agent: any) => {
+                const orchList = agentIdToOrchestrators.get(agent.id);
+                if (orchList && orchList.length > 0) {
+                  orchList.forEach((orch: any) => {
+                    if (!groupedByOrchestrator.has(orch.id)) {
+                      groupedByOrchestrator.set(orch.id, { orchestrator: orch, agents: [] });
+                    }
+                    groupedByOrchestrator.get(orch.id)!.agents.push(agent);
+                  });
+                } else {
+                  ungroupedAgents.push(agent);
+                }
+              });
+
+              const groups = Array.from(groupedByOrchestrator.values());
+
+              const renderAgentCard = (agent: any) => {
                 const hasIssue = agent.errorRate > 5 || agent.failedExecutions > 0;
                 return (
                   <Card key={agent.id} className={`${hasIssue ? "border-red-200 dark:border-red-800" : ""}`} data-testid={`card-agent-${agent.id}`}>
@@ -758,8 +786,41 @@ export default function CommandCentrePage() {
                     </CardContent>
                   </Card>
                 );
-              })}
-            </div>
+              };
+
+              return (
+                <>
+                  {groups.map(({ orchestrator, agents }) => (
+                    <div key={orchestrator.id} className="space-y-3" data-testid={`orchestrator-group-${orchestrator.id}`}>
+                      <div className="flex items-center gap-2">
+                        <GitBranch className="w-4 h-4 text-primary" />
+                        <h3 className="text-sm font-semibold">{orchestrator.name}</h3>
+                        <Badge variant="outline" className="text-[10px] capitalize">{orchestrator.orchestrationType}</Badge>
+                        <Badge variant={orchestrator.isActive ? "default" : "secondary"} className="text-[10px]">
+                          {orchestrator.isActive ? "Active" : "Inactive"}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground ml-auto">{agents.length} agent{agents.length !== 1 ? "s" : ""}</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pl-6 border-l-2 border-primary/20">
+                        {agents.map(renderAgentCard)}
+                      </div>
+                    </div>
+                  ))}
+                  {ungroupedAgents.length > 0 && (
+                    <div className="space-y-3" data-testid="orchestrator-group-unassigned">
+                      <div className="flex items-center gap-2">
+                        <Bot className="w-4 h-4 text-muted-foreground" />
+                        <h3 className="text-sm font-semibold text-muted-foreground">Unassigned Agents</h3>
+                        <span className="text-xs text-muted-foreground ml-auto">{ungroupedAgents.length} agent{ungroupedAgents.length !== 1 ? "s" : ""}</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pl-6 border-l-2 border-muted">
+                        {ungroupedAgents.map(renderAgentCard)}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </TabsContent>
 
           <TabsContent value="schedules" className="space-y-4">

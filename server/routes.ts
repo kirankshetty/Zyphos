@@ -3333,7 +3333,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.json({
       summary: { totalExecutions24h: 0, failedExecutions24h: 0, errorRate: 0, avgLatency: 0, p99Latency: 0, totalRetries: 0, pendingReviews: 0, openAlerts: 0, p0Alerts: 0, p1Alerts: 0 },
-      dailyStats: [], agentStats: [], scheduledWorkflows: [], alerts: [], anomalies: [], thresholds: {}, recentExecutions: [],
+      dailyStats: [], agentStats: [], orchestrators: [], scheduledWorkflows: [], alerts: [], anomalies: [], thresholds: {}, recentExecutions: [],
     });
 
     const [alerts, workflows, agents, logs] = await Promise.all([
@@ -3416,6 +3416,18 @@ Provide a consolidated summary with key findings, recommendations, and any items
           startedAt: lastExecution.startedAt,
           durationMs: lastExecution.durationMs,
         } : null,
+      };
+    });
+
+    const orchestrators = companyWorkflows.map((w: any) => {
+      const steps = (w.steps as any[]) || [];
+      const agentIds = steps.map((s: any) => s.agentId).filter(Boolean);
+      return {
+        id: w.id,
+        name: w.name,
+        orchestrationType: w.orchestrationType,
+        isActive: w.isActive,
+        agentIds,
       };
     });
 
@@ -3515,6 +3527,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
       },
       dailyStats,
       agentStats,
+      orchestrators,
       scheduledWorkflows,
       alerts: openAlerts,
       anomalies: activeAnomalies,
