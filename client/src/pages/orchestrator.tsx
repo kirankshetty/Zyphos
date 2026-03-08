@@ -852,11 +852,9 @@ export default function OrchestratorPage() {
           <Button variant="outline" onClick={() => { setGenerateDialogOpen(true); setGeneratePrompt(""); setGeneratedWorkflow(null); }} data-testid="button-generate-workflow">
             <Sparkles className="h-4 w-4 mr-2" /> Generate with AI
           </Button>
-          {!isPlatformUser && (
-            <Button onClick={openCreateDialog} data-testid="button-create-workflow">
-              <Plus className="h-4 w-4 mr-2" /> Create Workflow
-            </Button>
-          )}
+          <Button onClick={openCreateDialog} data-testid="button-create-workflow">
+            <Plus className="h-4 w-4 mr-2" /> Create Workflow
+          </Button>
         </div>
       </div>
 
