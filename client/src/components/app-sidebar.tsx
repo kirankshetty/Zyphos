@@ -72,6 +72,7 @@ const accountStatementSubNav = [
   { title: "Cost Details", url: "/billing/cost-details", icon: Wallet },
   { title: "Credit Details", url: "/billing/infra-credits", icon: Gift },
   { title: "Credit Notes", url: "/billing/credit-notes", icon: FileText },
+  { title: "Company Profile", url: "/customer-profile", icon: UserCircle },
 ];
 
 const supportNav = [
@@ -414,7 +415,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(settingsNav).length > 0 && (
+        {!isPlatformUser && filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>
           <SidebarGroupContent>
