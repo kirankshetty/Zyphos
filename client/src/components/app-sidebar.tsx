@@ -78,19 +78,56 @@ const PLATFORM_USER_ONLY_URLS = [
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
 ];
 
+const URL_TO_PERMISSION_MODULE: Record<string, string> = {
+  "/employees": "employees",
+  "/recruitment": "recruitment",
+  "/leave": "leave",
+  "/attendance": "attendance",
+  "/payroll": "payroll",
+  "/companies": "companies",
+  "/sub-companies": "sub-companies",
+  "/platform-users": "users",
+  "/roles": "roles",
+  "/announcements": "announcements",
+  "/notifications": "notifications",
+  "/country-payroll": "country-payroll",
+  "/invoicing": "invoicing",
+  "/payment-methods": "payment-methods",
+  "/account-statement": "account-statement",
+  "/helpdesk": "helpdesk",
+  "/email-service": "email-service",
+  "/observability": "observability",
+  "/ai-agents": "ai-agents",
+  "/orchestrator": "orchestrator",
+  "/custom-pages": "pages",
+  "/execution-logs": "execution-logs",
+  "/customer-profile": "customer-profile",
+  "/data-handling": "data-handling",
+};
+
 export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
   const isPlatformUser = !!(user as any)?._isPlatformUser;
+  const userPermissions: string[] = (user as any)?.permissions || [];
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
   });
 
-  const filterNav = (items: typeof mainNav) =>
-    isPlatformUser
+  const hasModuleAccess = (url: string): boolean => {
+    if (!isPlatformUser) return true;
+    const mod = URL_TO_PERMISSION_MODULE[url];
+    if (!mod) return true;
+    return userPermissions.some(p => p.startsWith(`${mod}:`));
+  };
+
+  const filterNav = (items: typeof mainNav) => {
+    const filtered = isPlatformUser
       ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url))
       : items.filter(i => !PLATFORM_USER_ONLY_URLS.includes(i.url));
+    return filtered.filter(i => hasModuleAccess(i.url));
+  };
 
   return (
     <Sidebar>
@@ -132,6 +169,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
+        {filterNav(adminNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Administration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -156,11 +194,13 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
+        {filterNav(supportNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Support</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {supportNav.map((item) => {
+              {filterNav(supportNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -180,6 +220,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         {filterNav(notificationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Notifications</SidebarGroupLabel>
@@ -258,11 +299,12 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
+        {filterNav(configurationNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Configuration</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {configurationNav.map((item) => {
+              {filterNav(configurationNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -282,6 +324,7 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        )}
         {filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>

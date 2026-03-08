@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import multer from "multer";
 import path from "path";
-import { sql } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
 import {
@@ -17,6 +17,7 @@ import {
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
+  userRoles,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -51,7 +52,7 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-function normalizePlatformUser(pu: any) {
+function normalizePlatformUser(pu: any, permissions?: string[]) {
   const nameParts = (pu.name || "").split(" ");
   return {
     id: pu.id,
@@ -66,7 +67,23 @@ function normalizePlatformUser(pu: any) {
     code: pu.code,
     designation: pu.designation,
     companyId: pu.companyId,
+    permissions: permissions || [],
   };
+}
+
+async function getPlatformUserPermissions(userId: string): Promise<string[]> {
+  const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
+  if (userRoleRows.length === 0) return [];
+  const roleIds = userRoleRows.map(r => r.roleId);
+  const allRoles = await storage.getRoles();
+  const matchedRoles = allRoles.filter(r => roleIds.includes(r.id) && r.status === "active");
+  const perms = new Set<string>();
+  for (const role of matchedRoles) {
+    if (role.permissions) {
+      for (const p of role.permissions) perms.add(p);
+    }
+  }
+  return [...perms];
 }
 
 async function requireAdmin(req: Request, res: Response, next: NextFunction) {
@@ -82,6 +99,24 @@ async function requireAdmin(req: Request, res: Response, next: NextFunction) {
     return next();
   }
   return res.status(403).json({ message: "Forbidden: admin access required" });
+}
+
+function requirePermission(module: string) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
+    const user = await storage.getUser(req.session.userId);
+    if (user) return next();
+    const platformUser = await storage.getPlatformUser(req.session.userId);
+    if (!platformUser || platformUser.status !== "active") {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+    const perms = await getPlatformUserPermissions(platformUser.id);
+    const hasAccess = perms.some(p => p.startsWith(`${module}:`));
+    if (!hasAccess) {
+      return res.status(403).json({ message: "You do not have permission to access this module" });
+    }
+    return next();
+  };
 }
 
 async function getSessionCompanyId(req: Request): Promise<string | null> {
@@ -153,7 +188,8 @@ export async function registerRoutes(
           return res.status(403).json({ message: "Account is inactive" });
         }
         req.session.userId = platformUser.id;
-        const normalized = normalizePlatformUser(platformUser);
+        const perms = await getPlatformUserPermissions(platformUser.id);
+        const normalized = normalizePlatformUser(platformUser, perms);
         const { password, ...safeUser } = normalized;
         return res.json(safeUser);
       }
@@ -181,7 +217,8 @@ export async function registerRoutes(
     }
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (platformUser) {
-      const normalized = normalizePlatformUser(platformUser);
+      const perms = await getPlatformUserPermissions(platformUser.id);
+      const normalized = normalizePlatformUser(platformUser, perms);
       const { password, ...safeUser } = normalized;
       return res.json(safeUser);
     }
@@ -2265,12 +2302,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, results });
   });
 
-  app.get("/api/ai-execution-logs/:id/children", requireAdmin, async (req, res) => {
+  app.get("/api/ai-execution-logs/:id/children", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const children = await storage.getChildExecutionLogs(req.params.id);
     res.json(children);
   });
 
-  app.post("/api/ai-execution-logs/:id/human-review", requireAdmin, async (req, res) => {
+  app.post("/api/ai-execution-logs/:id/human-review", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const log = await storage.getAiExecutionLog(req.params.id);
     if (!log) return res.status(404).json({ message: "Log not found" });
     if (!log.requiresHumanReview) return res.status(400).json({ message: "This step does not require human review" });
@@ -2290,7 +2327,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json(updated);
   });
 
-  app.post("/api/ai-execution-logs/:id/stop", requireAdmin, async (req, res) => {
+  app.post("/api/ai-execution-logs/:id/stop", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const log = await storage.getAiExecutionLog(req.params.id);
     if (!log) return res.status(404).json({ message: "Log not found" });
     if (log.status !== "running" && log.status !== "pending_review") {
@@ -2317,7 +2354,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json(updated);
   });
 
-  app.post("/api/ai-execution-logs/:id/resume", requireAdmin, async (req, res) => {
+  app.post("/api/ai-execution-logs/:id/resume", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const parentLog = await storage.getAiExecutionLog(req.params.id);
     if (!parentLog) return res.status(404).json({ message: "Execution log not found" });
     if (!parentLog.workflowId) return res.status(400).json({ message: "Not a workflow execution" });
@@ -2341,7 +2378,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
   });
 
   // --- AI Execution Logs ---
-  app.get("/api/ai-execution-logs", requireAdmin, async (_req, res) => {
+  app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (_req, res) => {
     const logs = await storage.getAiExecutionLogs();
     res.json(logs);
   });
