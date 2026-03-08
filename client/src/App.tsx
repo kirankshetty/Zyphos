@@ -1,11 +1,14 @@
-import { Switch, Route, Redirect, useLocation } from "wouter";
+import { Switch, Route, Redirect, useLocation, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Coins, Bell } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
 import Dashboard from "@/pages/dashboard";
@@ -56,6 +59,51 @@ const RESERVED_PATHS = [
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/api",
 ];
+
+function PlatformHeaderBar() {
+  const { data: statementData } = useQuery<{ summary: { totalCredits: number } }>({
+    queryKey: ["/api/account-statement"],
+  });
+
+  const { data: notifications = [] } = useQuery<Array<{ id: string; read: boolean }>>({
+    queryKey: ["/api/notifications"],
+  });
+
+  const availableCredits = statementData?.summary?.totalCredits ?? 0;
+  const unreadCount = notifications.filter((n: any) => !n.read).length;
+
+  return (
+    <div className="flex items-center gap-2">
+      <Link href="/billing/infra-credits">
+        <div
+          className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors"
+          data-testid="header-available-credits"
+        >
+          <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+            ${availableCredits.toFixed(2)}
+          </span>
+          <span className="text-xs text-emerald-600/70 dark:text-emerald-400/70 hidden sm:inline">
+            Credits
+          </span>
+        </div>
+      </Link>
+      <Link href="/notifications">
+        <Button variant="ghost" size="icon" className="relative h-9 w-9" data-testid="header-notifications-bell">
+          <Bell className="w-4 h-4" />
+          {unreadCount > 0 && (
+            <span
+              className="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold"
+              data-testid="header-notifications-count"
+            >
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </Button>
+      </Link>
+    </div>
+  );
+}
 
 function AuthenticatedLayout() {
   const { user, isLoading } = useAuth();
@@ -112,6 +160,7 @@ function AuthenticatedLayout() {
           <header className="flex items-center gap-2 p-2 border-b bg-background sticky top-0 z-50">
             <SidebarTrigger data-testid="button-sidebar-toggle" />
             <div className="flex-1" />
+            {isPlatformUser && <PlatformHeaderBar />}
           </header>
           <main className="flex-1 overflow-y-auto">
             <Switch>
