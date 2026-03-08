@@ -32,6 +32,7 @@ interface TransactionRecord {
   currency: string;
   status: string;
   createdAt: string;
+  referenceId?: string;
 }
 
 interface AccountStatementData {
@@ -248,6 +249,106 @@ function RecentTransactionsTab({ transactions }: { transactions: TransactionReco
   );
 }
 
+function UsageDetailsTab({ transactions, currency }: { transactions: TransactionRecord[]; currency: string }) {
+  const dailyUsage = transactions.filter((t) => t.referenceId?.startsWith("daily-usage-"));
+  const aiUsage = transactions.filter((t) => !t.referenceId?.startsWith("daily-usage-"));
+  const totalUsage = transactions.reduce((s, t) => s + Math.abs(parseFloat(t.amount || "0")), 0);
+  const dailyTotal = dailyUsage.reduce((s, t) => s + Math.abs(parseFloat(t.amount || "0")), 0);
+  const aiTotal = aiUsage.reduce((s, t) => s + Math.abs(parseFloat(t.amount || "0")), 0);
+
+  if (!transactions || transactions.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-6">
+          <div className="text-center py-8">
+            <BarChart3 className="w-10 h-10 mx-auto text-muted-foreground/40 mb-3" />
+            <p className="text-sm text-muted-foreground" data-testid="text-no-usage-details">
+              No usage data found for this organisation yet.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">Total Usage Charges</p>
+            <p className="text-2xl font-bold mt-1 text-red-600" data-testid="text-total-usage">{formatCurrency(totalUsage, currency)}</p>
+            <p className="text-xs text-muted-foreground mt-1">{transactions.length} transaction(s)</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">Platform Daily Usage</p>
+            <p className="text-2xl font-bold mt-1" data-testid="text-daily-total">{formatCurrency(dailyTotal, currency)}</p>
+            <p className="text-xs text-muted-foreground mt-1">{dailyUsage.length} day(s)</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <p className="text-sm text-muted-foreground">AI & Workflow Charges</p>
+            <p className="text-2xl font-bold mt-1" data-testid="text-ai-total">{formatCurrency(aiTotal, currency)}</p>
+            <p className="text-xs text-muted-foreground mt-1">{aiUsage.length} transaction(s)</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <BarChart3 className="w-4 h-4" />
+            Usage Breakdown ({transactions.length} entries)
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {transactions.map((tx) => {
+                const isDailyUsage = tx.referenceId?.startsWith("daily-usage-");
+                const amount = Math.abs(parseFloat(tx.amount || "0"));
+                return (
+                  <TableRow key={tx.id} data-testid={`row-usage-${tx.id}`}>
+                    <TableCell className="text-muted-foreground">{formatDate(tx.createdAt)}</TableCell>
+                    <TableCell>
+                      <Badge
+                        className={isDailyUsage
+                          ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+                          : "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"}
+                        variant="outline"
+                        data-testid={`badge-usage-category-${tx.id}`}
+                      >
+                        {isDailyUsage ? "Daily Platform" : "AI / Workflow"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-w-[350px]">
+                      <p className="text-sm truncate" data-testid={`text-usage-desc-${tx.id}`}>{tx.description}</p>
+                    </TableCell>
+                    <TableCell className="text-right font-medium text-red-600" data-testid={`text-usage-amount-${tx.id}`}>
+                      -{formatCurrency(amount, tx.currency || currency)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 function TransactionsTab({ transactions, title }: { transactions: TransactionRecord[]; title: string }) {
   if (!transactions || transactions.length === 0) {
     return (
@@ -346,10 +447,10 @@ export default function AccountStatementPage() {
   const currency = data?.company?.currency ?? "INR";
 
   const recentTransactions = data?.recentTransactions ?? [];
-  const usageTransactions = transactions.filter((t) => t.type === "usage");
-  const costTransactions = transactions.filter((t) => t.type === "cost");
+  const usageTransactions = transactions.filter((t) => t.type === "debit");
+  const costTransactions = transactions.filter((t) => t.type === "debit");
   const creditTransactions = transactions.filter((t) => t.type === "credit");
-  const creditNoteTransactions = transactions.filter((t) => t.type === "credit-note");
+  const creditNoteTransactions = transactions.filter((t) => t.type === "credit");
 
   return (
     <div className="p-6 space-y-6">
@@ -400,7 +501,7 @@ export default function AccountStatementPage() {
         </TabsContent>
 
         <TabsContent value="usage">
-          <TransactionsTab transactions={usageTransactions} title="Usage Details" />
+          <UsageDetailsTab transactions={usageTransactions} currency={currency} />
         </TabsContent>
 
         <TabsContent value="cost">
