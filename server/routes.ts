@@ -127,6 +127,46 @@ async function getSessionCompanyId(req: Request): Promise<string | null> {
   return pu?.companyId || null;
 }
 
+async function deductCredits(companyId: string, amount: number, description: string, referenceId?: string) {
+  try {
+    await storage.createAccountTransaction({
+      companyId,
+      type: "debit",
+      description,
+      amount: amount.toFixed(2),
+      currency: "USD",
+      referenceId: referenceId || null,
+      status: "completed",
+    });
+  } catch (e) {
+    console.error("Failed to deduct credits:", e);
+  }
+}
+
+async function ensureSeedCredits(companyId: string) {
+  const existing = await storage.getAccountTransactions(companyId);
+  if (existing.length === 0) {
+    await storage.createAccountTransaction({
+      companyId,
+      type: "credit",
+      description: "Welcome bonus — platform onboarding credits",
+      amount: "500.00",
+      currency: "USD",
+      referenceId: "seed-welcome-bonus",
+      status: "completed",
+    });
+    await storage.createAccountTransaction({
+      companyId,
+      type: "credit",
+      description: "Promotional credit — early adopter reward",
+      amount: "250.00",
+      currency: "USD",
+      referenceId: "seed-promo-credit",
+      status: "completed",
+    });
+  }
+}
+
 function generateHashcode(userId: string, payPeriod: string, year: number): string {
   const raw = `${userId}-${payPeriod}-${year}-${Date.now()}-${crypto.randomBytes(16).toString("hex")}`;
   return crypto.createHash("sha256").update(raw).digest("hex").substring(0, 32);
@@ -1627,6 +1667,11 @@ Respond ONLY with valid JSON. No markdown, no explanation.`;
         return res.status(500).json({ message: "AI did not return a valid page definition" });
       }
 
+      const companyId = await getSessionCompanyId(req);
+      if (companyId) {
+        await deductCredits(companyId, 1.50, `AI Page Generation — "${pageDef.name || 'Custom Page'}"`, null as any);
+      }
+
       res.json(pageDef);
     } catch (error: any) {
       res.status(500).json({ message: "Failed to generate page", error: error.message });
@@ -1957,6 +2002,12 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
       }
 
       const created = await storage.createAiWorkflow(parsed.data);
+
+      const companyId = await getSessionCompanyId(req);
+      if (companyId) {
+        await deductCredits(companyId, 2.50, `AI Workflow Generation — "${created.name}"`, created.id);
+      }
+
       res.json({ workflow: created, stepCount: validSteps.length });
     } catch (error: any) {
       res.status(500).json({ message: "Failed to generate workflow", error: error.message });
@@ -2340,6 +2391,13 @@ Provide a consolidated summary with key findings, recommendations, and any items
       durationMs: results.reduce((sum, r) => sum + (r.durationMs || 0), 0),
     } as any);
 
+    const companyId = await getSessionCompanyId(req);
+    if (companyId) {
+      const stepCost = 1.00;
+      const totalCost = results.length * stepCost;
+      await deductCredits(companyId, totalCost, `Workflow Execution — "${wf.name}" (${results.length} steps)`, wf.id);
+    }
+
     res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, results });
   });
 
@@ -2692,6 +2750,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/account-statement", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
+    await ensureSeedCredits(companyId);
     const [transactions, companyInvoices, company] = await Promise.all([
       storage.getAccountTransactions(companyId),
       storage.getInvoices(),
@@ -2701,7 +2760,10 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const totalBilled = filteredInvoices.reduce((sum: number, inv: any) => sum + parseFloat(inv.totalAmount || "0"), 0);
     const totalPaid = filteredInvoices.filter((inv: any) => inv.status === "paid").reduce((sum: number, inv: any) => sum + parseFloat(inv.totalAmount || "0"), 0);
     const creditTransactions = transactions.filter((t: any) => t.type === "credit");
-    const totalCredits = creditTransactions.reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
+    const debitTransactions = transactions.filter((t: any) => t.type === "debit");
+    const totalCredited = creditTransactions.reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
+    const totalDebited = debitTransactions.reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
+    const totalCredits = totalCredited - totalDebited;
     res.json({
       invoices: filteredInvoices,
       transactions,

@@ -657,6 +657,7 @@ export default function OrchestratorPage() {
     onSuccess: (data) => {
       setGeneratedWorkflow(data.workflow);
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/account-statement"] });
       toast({ title: `Workflow created with ${data.stepCount} steps` });
     },
     onError: (err: Error) => {
@@ -675,6 +676,7 @@ export default function OrchestratorPage() {
       setResultsDialogOpen(true);
       queryClient.invalidateQueries({ queryKey: ["/api/ai-workflows"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ai-execution-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/account-statement"] });
       toast({ title: "Workflow executed successfully" });
     },
     onError: () => toast({ title: "Failed to execute workflow", variant: "destructive" }),
