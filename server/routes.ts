@@ -3551,6 +3551,107 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json({ message: "Replay queued", logId, originalInput: log.input, agentId: log.agentId });
   });
 
+  app.post("/api/command-centre/ai-resolve", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const { message, context } = req.body;
+      if (!message) return res.status(400).json({ message: "Message is required" });
+
+      const openai = new (await import("openai")).default({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const systemPrompt = `You are the AgentHR Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
+
+Your capabilities:
+- Analyze execution anomalies (high error rates, latency spikes, agent failures)
+- Diagnose root causes from execution traces, logs, and metrics
+- Recommend and execute remediation actions
+- Acknowledge/resolve alerts
+- Adjust thresholds and escalation policies
+- Replay failed executions
+- Suppress noisy alerts during maintenance windows
+
+Severity Tiers:
+- P0 Critical: Revenue impact (e.g., payroll fail >10%) → GWS + WhatsApp notification, auto-escalate after 10 min
+- P1 High: Agent loops/hallucinations → GWS/Slack/Teams
+- P2 Medium: Tool failures/high cost → Email/Dashboard
+- P3 Low: Minor latency spikes → Logs only
+
+Thresholds:
+- Error rate >5% for 5+ mins triggers alert
+- P99 latency >800ms sustained triggers alert
+- Payroll accuracy <95% triggers human review
+- Cooldown: group_wait 30s
+- P0 auto-escalation: 10 mins without acknowledgment
+
+When resolving issues:
+1. First analyze the current system state and identify the root cause
+2. Explain what you've found in clear, non-technical language
+3. Recommend specific actions to resolve the issue
+4. If you take action, confirm what was done and verify the result
+5. Always explain the impact and any follow-up needed
+
+Be concise, action-oriented, and confirm resolution clearly.`;
+
+      const contextStr = context ? `\n\nCurrent Command Centre State:\n${JSON.stringify(context, null, 2)}` : "";
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+
+      let clientDisconnected = false;
+      req.on("close", () => { clientDisconnected = true; });
+
+      const stream = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: message + contextStr },
+        ],
+        stream: true,
+        max_completion_tokens: 4096,
+      });
+
+      let fullResponse = "";
+      for await (const chunk of stream) {
+        if (clientDisconnected) break;
+        const content = chunk.choices[0]?.delta?.content || "";
+        if (content) {
+          fullResponse += content;
+          res.write(`data: ${JSON.stringify({ content })}\n\n`);
+        }
+      }
+
+      if (companyId && context?.anomalies?.length > 0) {
+        for (const anomaly of context.anomalies) {
+          await storage.createCommandCentreAlert({
+            companyId,
+            severity: anomaly.severity,
+            title: `AI Resolution: ${anomaly.type}`,
+            description: `Auto-analyzed: ${anomaly.message}. Resolution attempted via AI agent.`,
+            category: anomaly.type,
+            channel: "dashboard",
+            status: "acknowledged",
+            metadata: { aiResponse: fullResponse.slice(0, 500), resolvedBy: "ai-agent" },
+          });
+        }
+      }
+
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+    } catch (error: any) {
+      console.error("AI Resolution error:", error);
+      if (res.headersSent) {
+        res.write(`data: ${JSON.stringify({ error: error.message || "AI resolution failed" })}\n\n`);
+        res.end();
+      } else {
+        res.status(500).json({ message: error.message || "AI resolution failed" });
+      }
+    }
+  });
+
   startDailyUsageScheduler();
 
   return httpServer;

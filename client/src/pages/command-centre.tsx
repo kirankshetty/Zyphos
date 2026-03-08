@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -9,10 +9,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   AlertTriangle, Activity, Clock, Zap, Shield, Eye, RotateCcw, CheckCircle,
   XCircle, AlertCircle, TrendingUp, Bot, GitBranch, Timer, DollarSign,
-  ChevronRight, Play, Pause, RefreshCw, Search, Filter
+  ChevronRight, Play, Pause, RefreshCw, Search, Filter, Send, X, Sparkles,
+  MessageSquare, Loader2
 } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -223,12 +226,294 @@ function ExecutionDetailDialog({ execution, open, onClose }: { execution: any; o
   );
 }
 
+interface AiMessage {
+  role: "user" | "assistant";
+  content: string;
+  timestamp: Date;
+}
+
+function AiResolutionAgent({ commandCentreData, isOpen, onClose }: { commandCentreData: any; isOpen: boolean; onClose: () => void }) {
+  const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    if (isOpen && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [isOpen]);
+
+  const buildContext = useCallback(() => {
+    if (!commandCentreData) return null;
+    return {
+      summary: commandCentreData.summary,
+      anomalies: commandCentreData.anomalies,
+      thresholds: commandCentreData.thresholds,
+      alertCount: commandCentreData.alerts?.length || 0,
+      alerts: commandCentreData.alerts?.slice(0, 5),
+      agentStats: commandCentreData.agentStats?.map((a: any) => ({
+        name: a.name, module: a.module, errorRate: a.errorRate,
+        avgLatency: a.avgLatency, failedExecutions: a.failedExecutions,
+        totalExecutions: a.totalExecutions, retries: a.retries,
+      })),
+      recentFailures: commandCentreData.recentExecutions
+        ?.filter((e: any) => e.status === "failed")
+        .slice(0, 5)
+        .map((e: any) => ({
+          agentName: e.agentName, action: e.action, errorMessage: e.errorMessage,
+          durationMs: e.durationMs, retryCount: e.retryCount, startedAt: e.startedAt,
+        })),
+      pendingReviews: commandCentreData.recentExecutions
+        ?.filter((e: any) => e.requiresHumanReview && e.humanReviewStatus !== "approved")
+        .slice(0, 3)
+        .map((e: any) => ({
+          agentName: e.agentName, action: e.action, humanReviewStatus: e.humanReviewStatus,
+        })),
+    };
+  }, [commandCentreData]);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const sendMessage = async (customMessage?: string) => {
+    const messageText = customMessage || input.trim();
+    if (!messageText || isStreaming) return;
+    if (!customMessage) setInput("");
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    const userMsg: AiMessage = { role: "user", content: messageText, timestamp: new Date() };
+    const assistantMsg: AiMessage = { role: "assistant", content: "", timestamp: new Date() };
+    setMessages(prev => [...prev, userMsg, assistantMsg]);
+    setIsStreaming(true);
+
+    try {
+      const response = await fetch("/api/command-centre/ai-resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: messageText, context: buildContext() }),
+        credentials: "include",
+        signal: abortController.signal,
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({ message: "Failed to connect to AI agent" }));
+        throw new Error(errorBody.message || "Failed to connect to AI agent");
+      }
+
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder();
+
+      if (reader) {
+        let buffer = "";
+        let streamDone = false;
+        while (!streamDone) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (line.startsWith("data: ")) {
+              try {
+                const parsed = JSON.parse(line.slice(6));
+                if (parsed.done) { streamDone = true; break; }
+                if (parsed.error) throw new Error(parsed.error);
+                if (parsed.content) {
+                  setMessages(prev => {
+                    const updated = [...prev];
+                    const lastIdx = updated.length - 1;
+                    if (lastIdx >= 0 && updated[lastIdx].role === "assistant") {
+                      updated[lastIdx] = { ...updated[lastIdx], content: updated[lastIdx].content + parsed.content };
+                    }
+                    return updated;
+                  });
+                }
+              } catch (e) {
+                if (e instanceof SyntaxError) continue;
+                throw e;
+              }
+            }
+          }
+        }
+        reader.cancel();
+      }
+
+      queryClient.invalidateQueries({ queryKey: ["/api/command-centre"] });
+    } catch (error: any) {
+      if (error.name === "AbortError") return;
+      setMessages(prev => {
+        const updated = [...prev];
+        const lastIdx = updated.length - 1;
+        if (lastIdx >= 0 && updated[lastIdx].role === "assistant" && !updated[lastIdx].content) {
+          updated[lastIdx] = { ...updated[lastIdx], content: "I encountered an error while processing your request. Please try again." };
+        }
+        return updated;
+      });
+      toast({ title: "AI Agent Error", description: error.message, variant: "destructive" });
+    } finally {
+      setIsStreaming(false);
+      abortControllerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
+
+  const quickActions = [
+    { label: "Analyze all issues", prompt: "Analyze all current anomalies and alerts. What's the root cause and how can we fix them?" },
+    { label: "Fix high latency", prompt: "The P99 latency is above threshold. Diagnose the root cause and recommend specific actions to resolve the latency issue." },
+    { label: "Review pending items", prompt: "Review all pending human review items and provide recommendations for each." },
+    { label: "System health check", prompt: "Perform a comprehensive system health check. Analyze error rates, latency, retries, and agent performance. Provide an overall status report." },
+  ];
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed bottom-0 right-0 w-full md:w-[440px] h-[600px] bg-background border-l border-t rounded-tl-xl shadow-2xl z-50 flex flex-col" data-testid="panel-ai-resolution">
+      <div className="flex items-center justify-between px-4 py-3 border-b bg-gradient-to-r from-primary/5 to-primary/10">
+        <div className="flex items-center gap-2">
+          <div className="p-1.5 rounded-lg bg-primary/10">
+            <Sparkles className="w-4 h-4 text-primary" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold">AI Resolution Agent</h3>
+            <p className="text-[10px] text-muted-foreground">Analyzes issues and recommends fixes</p>
+          </div>
+        </div>
+        <Button variant="ghost" size="icon" onClick={onClose} data-testid="button-close-ai-panel">
+          <X className="w-4 h-4" />
+        </Button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4" ref={scrollRef}>
+        {messages.length === 0 && (
+          <div className="text-center py-8 space-y-4">
+            <div className="p-3 rounded-full bg-primary/10 w-fit mx-auto">
+              <Bot className="w-8 h-8 text-primary" />
+            </div>
+            <div>
+              <p className="text-sm font-medium">How can I help resolve issues?</p>
+              <p className="text-xs text-muted-foreground mt-1">I can analyze anomalies, diagnose root causes, and help fix problems in your AI agent orchestration.</p>
+            </div>
+            <div className="space-y-2">
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Quick Actions</p>
+              {quickActions.map((action, i) => (
+                <Button
+                  key={i}
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start text-left text-xs"
+                  onClick={() => sendMessage(action.prompt)}
+                  data-testid={`button-quick-action-${i}`}
+                >
+                  <Sparkles className="w-3 h-3 mr-2 flex-shrink-0 text-primary" />
+                  {action.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {messages.map((msg, i) => (
+          <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[85%] rounded-lg px-3 py-2 ${
+              msg.role === "user"
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted"
+            }`} data-testid={`message-${msg.role}-${i}`}>
+              {msg.role === "assistant" && (
+                <div className="flex items-center gap-1 mb-1">
+                  <Bot className="w-3 h-3 text-primary" />
+                  <span className="text-[10px] font-medium text-primary">AI Agent</span>
+                </div>
+              )}
+              <div className="text-sm whitespace-pre-wrap">{msg.content || (
+                <span className="flex items-center gap-1 text-muted-foreground">
+                  <Loader2 className="w-3 h-3 animate-spin" /> Analyzing...
+                </span>
+              )}</div>
+              <p className={`text-[9px] mt-1 ${msg.role === "user" ? "text-primary-foreground/60" : "text-muted-foreground"}`}>
+                {msg.timestamp.toLocaleTimeString()}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="border-t p-3 space-y-2">
+        {messages.length > 0 && !isStreaming && (
+          <div className="flex gap-1 overflow-x-auto pb-1">
+            {quickActions.slice(0, 2).map((action, i) => (
+              <Button
+                key={i}
+                variant="outline"
+                size="sm"
+                className="text-[10px] flex-shrink-0"
+                onClick={() => sendMessage(action.prompt)}
+                data-testid={`button-followup-${i}`}
+              >
+                {action.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <Textarea
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Describe the issue or ask for help..."
+            className="min-h-[40px] max-h-[100px] resize-none text-sm"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
+            disabled={isStreaming}
+            data-testid="input-ai-message"
+          />
+          <Button
+            size="icon"
+            onClick={() => sendMessage()}
+            disabled={!input.trim() || isStreaming}
+            data-testid="button-send-ai-message"
+          >
+            {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function CommandCentrePage() {
   const { toast } = useToast();
   const [selectedExecution, setSelectedExecution] = useState<any>(null);
   const [activeTab, setActiveTab] = useState("overview");
   const [agentFilter, setAgentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
 
   const { data, isLoading } = useQuery<any>({
     queryKey: ["/api/command-centre"],
@@ -283,10 +568,24 @@ export default function CommandCentrePage() {
             <h1 className="text-2xl font-bold" data-testid="text-page-title">Command Centre</h1>
             <p className="text-sm text-muted-foreground">AI Agent orchestration monitoring, observability, and alerting</p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/command-centre"] })} data-testid="button-refresh">
-            <RefreshCw className="w-4 h-4 mr-1" />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant={aiPanelOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setAiPanelOpen(!aiPanelOpen)}
+              data-testid="button-ai-agent"
+            >
+              <Sparkles className="w-4 h-4 mr-1" />
+              AI Agent
+              {(summary.openAlerts > 0 || anomalies.length > 0) && (
+                <Badge variant="destructive" className="ml-1 text-[10px] px-1">{(summary.openAlerts || 0) + anomalies.length}</Badge>
+              )}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/command-centre"] })} data-testid="button-refresh">
+              <RefreshCw className="w-4 h-4 mr-1" />
+              Refresh
+            </Button>
+          </div>
         </div>
 
         {(anomalies.length > 0 || summary.p0Alerts > 0) && (
@@ -781,6 +1080,12 @@ export default function CommandCentrePage() {
           execution={selectedExecution}
           open={!!selectedExecution}
           onClose={() => setSelectedExecution(null)}
+        />
+
+        <AiResolutionAgent
+          commandCentreData={data}
+          isOpen={aiPanelOpen}
+          onClose={() => setAiPanelOpen(false)}
         />
       </div>
     </TooltipProvider>
