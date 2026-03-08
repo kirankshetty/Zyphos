@@ -201,58 +201,6 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(notificationsNav).length > 0 && (
-        <SidebarGroup>
-          <SidebarGroupLabel>Notifications</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {filterNav(notificationsNav).map((item) => {
-                const isActive = location.startsWith(item.url);
-                return (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive}
-                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
-                    >
-                      <Link href={item.url}>
-                        <item.icon className="w-4 h-4" />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        )}
-        {filterNav(supportNav).length > 0 && (
-        <SidebarGroup>
-          <SidebarGroupLabel>Support</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {filterNav(supportNav).map((item) => {
-                const isActive = location.startsWith(item.url);
-                return (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive}
-                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
-                    >
-                      <Link href={item.url}>
-                        <item.icon className="w-4 h-4" />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        )}
         {filterNav(configurationNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Configuration</SidebarGroupLabel>
@@ -285,6 +233,58 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               {filterNav(billingNav).map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        )}
+        {filterNav(notificationsNav).length > 0 && (
+        <SidebarGroup>
+          <SidebarGroupLabel>Notifications</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {filterNav(notificationsNav).map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        )}
+        {filterNav(supportNav).length > 0 && (
+        <SidebarGroup>
+          <SidebarGroupLabel>Support</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {filterNav(supportNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
