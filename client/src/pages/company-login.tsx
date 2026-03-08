@@ -11,7 +11,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Building2, Loader2, Mail, Lock, User, ArrowRight, Sparkles,
   Layers, Cpu, Palette, Rocket, Bot, Send, X, Briefcase,
-  Globe, Wand2, Blocks, Zap, ChevronRight
+  Globe, Wand2, Blocks, Zap, ChevronRight, Phone
 } from "lucide-react";
 
 interface OnboardMessage {
@@ -194,6 +194,7 @@ export default function CompanyLoginPage() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [designation, setDesignation] = useState("");
+  const [mobileNumber, setMobileNumber] = useState("");
   const [orgName, setOrgName] = useState("");
   const [regShortCode, setRegShortCode] = useState("");
   const [shortCodeStatus, setShortCodeStatus] = useState<{ available: boolean; message: string } | null>(null);
@@ -256,7 +257,7 @@ export default function CompanyLoginPage() {
   });
 
   const registerMutation = useMutation({
-    mutationFn: async (data: { name: string; email: string; password: string; shortCode: string; designation: string; orgName: string }) => {
+    mutationFn: async (data: { name: string; email: string; password: string; shortCode: string; designation: string; orgName: string; mobileNumber: string }) => {
       const res = await apiRequest("POST", "/api/auth/register", data);
       return res.json();
     },
@@ -292,7 +293,7 @@ export default function CompanyLoginPage() {
         setError("This short code is already taken. Please choose another.");
         return;
       }
-      registerMutation.mutate({ name, email, password, shortCode: regShortCode, designation, orgName });
+      registerMutation.mutate({ name, email, password, shortCode: regShortCode, designation, orgName, mobileNumber });
     }
   }
 
@@ -489,6 +490,21 @@ export default function CompanyLoginPage() {
                           placeholder="e.g. Manager, Developer (optional)"
                           className="pl-10"
                           data-testid="input-register-designation"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="mobile">Mobile Number</Label>
+                      <div className="relative">
+                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                        <Input
+                          id="mobile"
+                          type="tel"
+                          value={mobileNumber}
+                          onChange={e => setMobileNumber(e.target.value)}
+                          placeholder="+91 9876543210"
+                          className="pl-10"
+                          data-testid="input-register-mobile"
                         />
                       </div>
                     </div>

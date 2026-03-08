@@ -491,7 +491,7 @@ export async function registerRoutes(
 
   app.post("/api/auth/register", async (req, res) => {
     try {
-      const { name, email, password, shortCode, designation, orgName } = req.body;
+      const { name, email, password, shortCode, designation, orgName, mobileNumber } = req.body;
 
       if (!name || typeof name !== "string" || name.trim().length < 2) {
         return res.status(400).json({ message: "Name must be at least 2 characters" });
@@ -542,15 +542,54 @@ export async function registerRoutes(
       const hashedPassword = await bcrypt.hash(password, 10);
       const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
 
+      const trimmedMobile = (mobileNumber && typeof mobileNumber === "string") ? mobileNumber.trim() : undefined;
+
       const newUser = await storage.createPlatformUser({
         code: userCode,
         name: trimmedName,
-        designation: trimmedDesignation,
+        designation: trimmedDesignation || "Administrator",
         emailId: trimmedEmail,
+        mobileNumber: trimmedMobile || null,
         password: hashedPassword,
         status: "active",
         companyId: newCompany.id,
       });
+
+      const allRoles = await storage.getRoles();
+      let adminRole = allRoles.find(r => r.name === "Administrator");
+      if (!adminRole) {
+        const adminPermissions = [
+          "employees:read", "employees:write",
+          "recruitment:read", "recruitment:write",
+          "leave:read", "leave:write",
+          "attendance:read", "attendance:write",
+          "payroll:read", "payroll:write",
+          "users:read", "users:write",
+          "roles:read", "roles:write",
+          "announcements:read", "announcements:write",
+          "notifications:read", "notifications:write",
+          "country-payroll:read", "country-payroll:write",
+          "invoicing:read", "invoicing:write",
+          "payment-methods:read", "payment-methods:write",
+          "account-statement:read", "account-statement:write",
+          "helpdesk:read", "helpdesk:write",
+          "email-service:read", "email-service:write",
+          "ai-agents:read", "ai-agents:write",
+          "orchestrator:read", "orchestrator:write",
+          "execution-logs:read", "execution-logs:write",
+          "pages:read", "pages:write",
+          "sections:read", "sections:write",
+          "customer-profile:read", "customer-profile:write",
+          "sub-companies:read", "sub-companies:write",
+        ];
+        adminRole = await storage.createRole({
+          name: "Administrator",
+          description: "Full platform access for organisation administrators",
+          permissions: adminPermissions,
+          status: "active",
+        });
+      }
+      await storage.assignRole({ userId: newUser.id, roleId: adminRole.id });
 
       req.session.userId = newUser.id;
       const perms = await getPlatformUserPermissions(newUser.id);
