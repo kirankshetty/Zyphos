@@ -194,16 +194,42 @@ export default function CompanyLoginPage() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [designation, setDesignation] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [regShortCode, setRegShortCode] = useState("");
+  const [shortCodeStatus, setShortCodeStatus] = useState<{ available: boolean; message: string } | null>(null);
+  const [checkingShortCode, setCheckingShortCode] = useState(false);
   const [error, setError] = useState("");
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [newUserInfo, setNewUserInfo] = useState<{ name: string; companyName: string } | null>(null);
   const { toast } = useToast();
   const [activeShowcase, setActiveShowcase] = useState(0);
+  const shortCodeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => setActiveShowcase(prev => (prev + 1) % SHOWCASE_ITEMS.length), 3000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!regShortCode || regShortCode.length < 2) {
+      setShortCodeStatus(null);
+      return;
+    }
+    if (shortCodeTimerRef.current) clearTimeout(shortCodeTimerRef.current);
+    setCheckingShortCode(true);
+    shortCodeTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/auth/check-shortcode/${encodeURIComponent(regShortCode.toLowerCase())}`, { credentials: "include" });
+        const data = await res.json();
+        setShortCodeStatus(data);
+      } catch {
+        setShortCodeStatus(null);
+      } finally {
+        setCheckingShortCode(false);
+      }
+    }, 500);
+    return () => { if (shortCodeTimerRef.current) clearTimeout(shortCodeTimerRef.current); };
+  }, [regShortCode]);
 
   const { data: company, isLoading: companyLoading, error: companyError } = useQuery<any>({
     queryKey: ["/api/companies/by-code", shortCode],
@@ -230,13 +256,13 @@ export default function CompanyLoginPage() {
   });
 
   const registerMutation = useMutation({
-    mutationFn: async (data: { name: string; email: string; password: string; shortCode: string; designation: string }) => {
+    mutationFn: async (data: { name: string; email: string; password: string; shortCode: string; designation: string; orgName: string }) => {
       const res = await apiRequest("POST", "/api/auth/register", data);
       return res.json();
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-      setNewUserInfo({ name: data.user?.name || name, companyName: data.companyName || company?.orgName || "" });
+      setNewUserInfo({ name: data.user?.name || name, companyName: data.companyName || orgName });
       setShowOnboarding(true);
     },
     onError: (err: Error) => {
@@ -254,11 +280,28 @@ export default function CompanyLoginPage() {
         setError("Password must be at least 6 characters");
         return;
       }
-      registerMutation.mutate({ name, email, password, shortCode, designation });
+      if (!orgName.trim() || orgName.trim().length < 2) {
+        setError("Organisation name must be at least 2 characters");
+        return;
+      }
+      if (!regShortCode.trim() || regShortCode.trim().length < 2) {
+        setError("Short code must be at least 2 characters");
+        return;
+      }
+      if (shortCodeStatus && !shortCodeStatus.available) {
+        setError("This short code is already taken. Please choose another.");
+        return;
+      }
+      registerMutation.mutate({ name, email, password, shortCode: regShortCode, designation, orgName });
     }
   }
 
   const isSubmitting = loginMutation.isPending || registerMutation.isPending;
+  const registerDisabled = mode === "register" && (
+    isSubmitting || 
+    checkingShortCode || 
+    (shortCodeStatus !== null && !shortCodeStatus.available)
+  );
 
   if (companyLoading) {
     return (
@@ -268,19 +311,7 @@ export default function CompanyLoginPage() {
     );
   }
 
-  if (companyError || !company) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted" data-testid="company-not-found">
-        <Card className="w-full max-w-sm">
-          <CardContent className="pt-8 pb-6 text-center">
-            <Building2 className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-            <h1 className="text-xl font-bold mb-2">Organisation Not Found</h1>
-            <p className="text-sm text-muted-foreground">The URL you entered does not match any registered organisation.</p>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  const companyFound = !companyLoading && !companyError && !!company;
 
   return (
     <div className="min-h-screen flex" data-testid="page-company-login">
@@ -366,18 +397,36 @@ export default function CompanyLoginPage() {
 
         <div className="w-full max-w-md relative z-10">
           <div className="flex flex-col items-center mb-8">
-            <Avatar className="w-14 h-14 rounded-xl mb-4 ring-2 ring-primary/10 ring-offset-2 ring-offset-background">
-              {company.companyLogoUrl ? (
-                <AvatarImage src={company.companyLogoUrl} alt={company.orgName} />
-              ) : null}
-              <AvatarFallback className="rounded-xl bg-primary/10 text-primary text-lg font-bold">
-                {company.orgName?.substring(0, 2).toUpperCase()}
-              </AvatarFallback>
-            </Avatar>
-            <h1 className="text-2xl font-bold tracking-tight" data-testid="text-company-name">{company.orgName}</h1>
-            <p className="text-muted-foreground mt-1 text-sm">
-              {mode === "login" ? "Welcome back! Sign in to continue." : "Create your account to get started."}
-            </p>
+            {mode === "login" && companyFound ? (
+              <>
+                <Avatar className="w-14 h-14 rounded-xl mb-4 ring-2 ring-primary/10 ring-offset-2 ring-offset-background">
+                  {company.companyLogoUrl ? (
+                    <AvatarImage src={company.companyLogoUrl} alt={company.orgName} />
+                  ) : null}
+                  <AvatarFallback className="rounded-xl bg-primary/10 text-primary text-lg font-bold">
+                    {company.orgName?.substring(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <h1 className="text-2xl font-bold tracking-tight" data-testid="text-company-name">{company.orgName}</h1>
+                <p className="text-muted-foreground mt-1 text-sm">Welcome back! Sign in to continue.</p>
+              </>
+            ) : mode === "login" ? (
+              <>
+                <div className="w-14 h-14 rounded-xl mb-4 bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center ring-2 ring-primary/10 ring-offset-2 ring-offset-background">
+                  <Zap className="w-6 h-6 text-primary" />
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight" data-testid="text-login-title">Sign In</h1>
+                <p className="text-muted-foreground mt-1 text-sm">Enter your credentials to access the platform.</p>
+              </>
+            ) : (
+              <>
+                <div className="w-14 h-14 rounded-xl mb-4 bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center ring-2 ring-primary/10 ring-offset-2 ring-offset-background">
+                  <Rocket className="w-6 h-6 text-primary" />
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight" data-testid="text-register-title">Create Your Platform</h1>
+                <p className="text-muted-foreground mt-1 text-sm">Register your organisation and start building.</p>
+              </>
+            )}
           </div>
 
           <div className="flex rounded-lg bg-muted p-1 mb-6">
@@ -481,23 +530,52 @@ export default function CompanyLoginPage() {
                 </div>
 
                 {mode === "register" && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="orgCode">Organisation Code</Label>
-                    <div className="relative">
-                      <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                      <Input
-                        id="orgCode"
-                        value={shortCode}
-                        disabled
-                        className="pl-10 bg-muted"
-                        data-testid="input-register-orgcode"
-                      />
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="orgName">Organisation Name</Label>
+                      <div className="relative">
+                        <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                        <Input
+                          id="orgName"
+                          value={orgName}
+                          onChange={e => setOrgName(e.target.value)}
+                          required
+                          placeholder="Your organisation name"
+                          className="pl-10"
+                          data-testid="input-register-orgname"
+                        />
+                      </div>
                     </div>
-                    <p className="text-[10px] text-muted-foreground">Auto-detected from your URL</p>
-                  </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="orgCode">Short Code</Label>
+                      <div className="relative">
+                        <Globe className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                        <Input
+                          id="orgCode"
+                          value={regShortCode}
+                          onChange={e => setRegShortCode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase())}
+                          required
+                          placeholder="e.g. mycompany"
+                          className="pl-10"
+                          data-testid="input-register-shortcode"
+                        />
+                        {checkingShortCode && (
+                          <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground animate-spin" />
+                        )}
+                      </div>
+                      {shortCodeStatus && regShortCode.length >= 2 && (
+                        <p className={`text-[10px] font-medium ${shortCodeStatus.available ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`} data-testid="text-shortcode-status">
+                          {shortCodeStatus.message}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-muted-foreground">
+                        This will be your login URL: /{regShortCode || "yourcode"}
+                      </p>
+                    </div>
+                  </>
                 )}
 
-                <Button type="submit" className="w-full" disabled={isSubmitting} data-testid="button-company-login-submit">
+                <Button type="submit" className="w-full" disabled={isSubmitting || registerDisabled} data-testid="button-company-login-submit">
                   {isSubmitting ? (
                     <span className="flex items-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin" />

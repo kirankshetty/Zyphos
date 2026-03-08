@@ -480,9 +480,18 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/auth/check-shortcode/:code", async (req, res) => {
+    const code = req.params.code?.toLowerCase().trim();
+    if (!code || !/^[a-z0-9_-]+$/.test(code)) {
+      return res.json({ available: false, message: "Short code can only contain lowercase letters, numbers, hyphens and underscores" });
+    }
+    const existing = await storage.getCompanyByShortCode(code);
+    return res.json({ available: !existing, message: existing ? "This short code is already taken. Please choose another." : "Available" });
+  });
+
   app.post("/api/auth/register", async (req, res) => {
     try {
-      const { name, email, password, shortCode, designation } = req.body;
+      const { name, email, password, shortCode, designation, orgName } = req.body;
 
       if (!name || typeof name !== "string" || name.trim().length < 2) {
         return res.status(400).json({ message: "Name must be at least 2 characters" });
@@ -493,23 +502,42 @@ export async function registerRoutes(
       if (!password || typeof password !== "string" || password.length < 6) {
         return res.status(400).json({ message: "Password must be at least 6 characters" });
       }
-      if (!shortCode || typeof shortCode !== "string") {
-        return res.status(400).json({ message: "Organisation code is required" });
+      if (!orgName || typeof orgName !== "string" || orgName.trim().length < 2) {
+        return res.status(400).json({ message: "Organisation name must be at least 2 characters" });
+      }
+      if (!shortCode || typeof shortCode !== "string" || !/^[a-zA-Z0-9_-]+$/.test(shortCode.trim())) {
+        return res.status(400).json({ message: "Short code is required and can only contain letters, numbers, hyphens and underscores" });
       }
 
       const trimmedName = name.trim();
       const trimmedEmail = email.trim().toLowerCase();
       const trimmedDesignation = (designation && typeof designation === "string") ? designation.trim() : "Member";
+      const trimmedOrgName = orgName.trim();
+      const trimmedShortCode = shortCode.trim().toLowerCase();
 
-      const company = await storage.getCompanyByShortCode(shortCode.toLowerCase().trim());
-      if (!company || company.status !== "active") {
-        return res.status(404).json({ message: "Organisation not found. Please check your organisation code." });
+      const existingCompany = await storage.getCompanyByShortCode(trimmedShortCode);
+      if (existingCompany) {
+        return res.status(409).json({ message: "This short code is already taken. Please choose another." });
       }
 
       const existingUser = await storage.getPlatformUserByEmail(trimmedEmail);
       if (existingUser) {
         return res.status(409).json({ message: "An account with this email already exists" });
       }
+
+      const newCompany = await storage.createCompany({
+        orgName: trimmedOrgName,
+        orgType: "Private",
+        shortCode: trimmedShortCode,
+        address: "To be updated",
+        country: "To be updated",
+        state: "To be updated",
+        city: "To be updated",
+        postalCode: "000000",
+        emailId: trimmedEmail,
+        customerType: "trial",
+        status: "active",
+      });
 
       const hashedPassword = await bcrypt.hash(password, 10);
       const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
@@ -521,14 +549,14 @@ export async function registerRoutes(
         emailId: trimmedEmail,
         password: hashedPassword,
         status: "active",
-        companyId: company.id,
+        companyId: newCompany.id,
       });
 
       req.session.userId = newUser.id;
       const perms = await getPlatformUserPermissions(newUser.id);
       const normalized = normalizePlatformUser(newUser, perms);
       const { password: _, ...safeUser } = normalized;
-      return res.json({ user: safeUser, isNewUser: true, companyName: company.orgName });
+      return res.json({ user: safeUser, isNewUser: true, companyName: newCompany.orgName });
     } catch (error: any) {
       console.error("Registration error:", error);
       return res.status(500).json({ message: "Registration failed. Please try again." });
