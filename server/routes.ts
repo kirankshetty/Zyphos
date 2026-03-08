@@ -167,6 +167,85 @@ async function ensureSeedCredits(companyId: string) {
   }
 }
 
+const DAILY_USAGE_COSTS = {
+  platformBaseFee: 1.50,
+  perActiveUser: 0.25,
+  perEmployee: 0.10,
+  perActiveWorkflow: 0.20,
+  perAiAgent: 0.15,
+  storageBase: 0.50,
+};
+
+async function runDailyUsageDeductions() {
+  const today = new Date().toISOString().split("T")[0];
+  try {
+    const companies = await storage.getCompanies();
+    for (const company of companies) {
+      const transactions = await storage.getAccountTransactions(company.id);
+      const alreadyDeducted = transactions.some(
+        (t: any) => t.type === "debit" && t.referenceId === `daily-usage-${today}`
+      );
+      if (alreadyDeducted) continue;
+
+      const platformUsers = (await storage.getPlatformUsers()).filter(
+        (pu: any) => pu.companyId === company.id
+      );
+      const employees = (await storage.getEmployees()).filter(
+        (e: any) => e.companyId === company.id
+      );
+      const workflows = (await storage.getAiWorkflows()).filter(
+        (w: any) => w.isActive && w.companyId === company.id
+      );
+      const agents = (await storage.getAiAgents()).filter(
+        (a: any) => a.isActive
+      );
+
+      const activeUserCount = platformUsers.length;
+      const employeeCount = employees.length;
+      const activeWorkflowCount = workflows.length;
+      const totalCompanies = companies.length || 1;
+      const agentCount = Math.ceil(agents.length / totalCompanies);
+
+      let totalDailyCost = DAILY_USAGE_COSTS.platformBaseFee;
+      totalDailyCost += activeUserCount * DAILY_USAGE_COSTS.perActiveUser;
+      totalDailyCost += employeeCount * DAILY_USAGE_COSTS.perEmployee;
+      totalDailyCost += activeWorkflowCount * DAILY_USAGE_COSTS.perActiveWorkflow;
+      totalDailyCost += agentCount * DAILY_USAGE_COSTS.perAiAgent;
+      totalDailyCost += DAILY_USAGE_COSTS.storageBase;
+
+      const breakdown = [
+        `Platform fee: $${DAILY_USAGE_COSTS.platformBaseFee.toFixed(2)}`,
+        `${activeUserCount} user(s): $${(activeUserCount * DAILY_USAGE_COSTS.perActiveUser).toFixed(2)}`,
+        `${employeeCount} employee(s): $${(employeeCount * DAILY_USAGE_COSTS.perEmployee).toFixed(2)}`,
+        `${activeWorkflowCount} workflow(s): $${(activeWorkflowCount * DAILY_USAGE_COSTS.perActiveWorkflow).toFixed(2)}`,
+        `${agentCount} AI agent(s): $${(agentCount * DAILY_USAGE_COSTS.perAiAgent).toFixed(2)}`,
+        `Storage: $${DAILY_USAGE_COSTS.storageBase.toFixed(2)}`,
+      ].join(", ");
+
+      await storage.createAccountTransaction({
+        companyId: company.id,
+        type: "debit",
+        description: `Daily usage — ${today} (${breakdown})`,
+        amount: totalDailyCost.toFixed(2),
+        currency: "USD",
+        referenceId: `daily-usage-${today}`,
+        status: "completed",
+      });
+
+      console.log(`[billing] Daily deduction for ${company.orgName}: $${totalDailyCost.toFixed(2)}`);
+    }
+  } catch (e) {
+    console.error("[billing] Daily usage deduction failed:", e);
+  }
+}
+
+function startDailyUsageScheduler() {
+  runDailyUsageDeductions();
+  setInterval(() => {
+    runDailyUsageDeductions();
+  }, 60 * 60 * 1000);
+}
+
 function generateHashcode(userId: string, payPeriod: string, year: number): string {
   const raw = `${userId}-${payPeriod}-${year}-${Date.now()}-${crypto.randomBytes(16).toString("hex")}`;
   return crypto.createHash("sha256").update(raw).digest("hex").substring(0, 32);
@@ -2772,6 +2851,53 @@ Provide a consolidated summary with key findings, recommendations, and any items
     });
   });
 
+  app.get("/api/usage-stats", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const [platformUsers, employees, workflows, agents, transactions] = await Promise.all([
+      storage.getPlatformUsers(),
+      storage.getEmployees(),
+      storage.getAiWorkflows(),
+      storage.getAiAgents(),
+      storage.getAccountTransactions(companyId),
+    ]);
+    const companies = await storage.getCompanies();
+    const totalCompanies = companies.length || 1;
+    const companyUsers = platformUsers.filter((pu: any) => pu.companyId === companyId);
+    const companyEmployees = employees.filter((e: any) => e.companyId === companyId);
+    const activeWorkflows = workflows.filter((w: any) => w.isActive && w.companyId === companyId);
+    const activeAgents = agents.filter((a: any) => a.isActive);
+    const companyAgentCount = Math.ceil(activeAgents.length / totalCompanies);
+    const dailyDeductions = transactions.filter((t: any) => t.type === "debit" && t.referenceId?.startsWith("daily-usage-"));
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const monthlyDeductions = dailyDeductions.filter((t: any) => {
+      if (t.createdAt instanceof Date) return t.createdAt.toISOString().slice(0, 7) === thisMonth;
+      return new Date(t.createdAt).toISOString().slice(0, 7) === thisMonth;
+    });
+    const monthlyTotal = monthlyDeductions.reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
+
+    res.json({
+      activeUsers: companyUsers.length,
+      employees: companyEmployees.length,
+      activeWorkflows: activeWorkflows.length,
+      aiAgents: companyAgentCount,
+      dailyCosts: DAILY_USAGE_COSTS,
+      estimatedDailyCost:
+        DAILY_USAGE_COSTS.platformBaseFee +
+        companyUsers.length * DAILY_USAGE_COSTS.perActiveUser +
+        companyEmployees.length * DAILY_USAGE_COSTS.perEmployee +
+        activeWorkflows.length * DAILY_USAGE_COSTS.perActiveWorkflow +
+        companyAgentCount * DAILY_USAGE_COSTS.perAiAgent +
+        DAILY_USAGE_COSTS.storageBase,
+      monthlyUsageTotal: monthlyTotal,
+      dailyDeductions: dailyDeductions.map((t: any) => ({
+        date: t.referenceId?.replace("daily-usage-", ""),
+        amount: t.amount,
+        description: t.description,
+      })),
+    });
+  });
+
   // --- Customer Profile ---
   app.get("/api/customer-profile", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
@@ -2791,6 +2917,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const updated = await storage.updateCompany(companyId, body);
     res.json(updated);
   });
+
+  startDailyUsageScheduler();
 
   return httpServer;
 }

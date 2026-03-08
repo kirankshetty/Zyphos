@@ -30,6 +30,9 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Invoice management with templates (line items, auto-calc totals)
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
 - Account Statement page (invoices, transactions, usage/cost/credit details, credit notes)
+- Daily usage-based credit deductions (automated scheduler runs on startup + hourly; per-company charges for platform fee, active users, employees, workflows, AI agents, storage; idempotent via referenceId per day)
+- Usage Details page (/billing/usage-details) with real-time cost breakdown, daily deduction history, and monthly totals
+- Infra Credit Details page (/billing/infra-credits) with live balance, credit/debit history from account transactions
 - Customer Profile page (view/edit company profile with logo upload)
 - Stripe payment processing integration (products, prices, customers, subscriptions, payment intents, balance)
 - Helpdesk with AI-powered ticket management
