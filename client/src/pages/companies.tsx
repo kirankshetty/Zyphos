@@ -398,6 +398,11 @@ export default function CompaniesPage() {
                   <Label htmlFor="shipToAddress">Ship To Address</Label>
                   <Textarea name="shipToAddress" id="shipToAddress" className="resize-none" rows={2} defaultValue={editingCompany?.shipToAddress || ""} data-testid="input-ship-address" />
                 </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="creditLimit">Negative Credit Limit ($)</Label>
+                  <Input name="creditLimit" id="creditLimit" type="number" step="0.01" defaultValue={editingCompany?.creditLimit || "-100.00"} data-testid="input-credit-limit" />
+                  <p className="text-xs text-muted-foreground">Maximum negative credit balance allowed before access is restricted</p>
+                </div>
                 <div className="flex items-center gap-6">
                   <div className="flex items-center gap-2">
                     <input type="hidden" name="creditsBased" value="false" />

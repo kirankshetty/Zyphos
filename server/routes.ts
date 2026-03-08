@@ -143,6 +143,18 @@ async function deductCredits(companyId: string, amount: number, description: str
   }
 }
 
+async function checkCreditLimit(companyId: string): Promise<{ balance: number; limit: number; isOverLimit: boolean }> {
+  const [transactions, company] = await Promise.all([
+    storage.getAccountTransactions(companyId),
+    storage.getCompany(companyId),
+  ]);
+  const totalCredited = transactions.filter((t: any) => t.type === "credit").reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
+  const totalDebited = transactions.filter((t: any) => t.type === "debit").reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
+  const balance = totalCredited - totalDebited;
+  const limit = parseFloat(company?.creditLimit || "-100");
+  return { balance, limit, isOverLimit: balance < limit };
+}
+
 async function ensureSeedCredits(companyId: string) {
   const existing = await storage.getAccountTransactions(companyId);
   if (existing.length === 0) {
@@ -1748,6 +1760,10 @@ Respond ONLY with valid JSON. No markdown, no explanation.`;
 
       const companyId = await getSessionCompanyId(req);
       if (companyId) {
+        const creditCheck = await checkCreditLimit(companyId);
+        if (creditCheck.isOverLimit) {
+          return res.status(402).json({ message: `Credit limit exceeded. Your balance is $${creditCheck.balance.toFixed(2)} (limit: $${creditCheck.limit.toFixed(2)}). Please top up your credits.` });
+        }
         await deductCredits(companyId, 1.50, `AI Page Generation — "${pageDef.name || 'Custom Page'}"`, null as any);
       }
 
@@ -2080,9 +2096,16 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
         return res.status(400).json({ message: "Invalid workflow data generated", errors: parsed.error.flatten() });
       }
 
+      const companyId = await getSessionCompanyId(req);
+      if (companyId) {
+        const creditCheck = await checkCreditLimit(companyId);
+        if (creditCheck.isOverLimit) {
+          return res.status(402).json({ message: `Credit limit exceeded. Your balance is $${creditCheck.balance.toFixed(2)} (limit: $${creditCheck.limit.toFixed(2)}). Please top up your credits.` });
+        }
+      }
+
       const created = await storage.createAiWorkflow(parsed.data);
 
-      const companyId = await getSessionCompanyId(req);
       if (companyId) {
         await deductCredits(companyId, 2.50, `AI Workflow Generation — "${created.name}"`, created.id);
       }
@@ -2249,6 +2272,14 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
     const wf = await storage.getAiWorkflow(req.params.id);
     if (!wf) return res.status(404).json({ message: "Workflow not found" });
     if (!wf.isActive) return res.status(400).json({ message: "Workflow is inactive" });
+
+    const companyIdExec = await getSessionCompanyId(req);
+    if (companyIdExec) {
+      const creditCheck = await checkCreditLimit(companyIdExec);
+      if (creditCheck.isOverLimit) {
+        return res.status(402).json({ message: `Credit limit exceeded. Your balance is $${creditCheck.balance.toFixed(2)} (limit: $${creditCheck.limit.toFixed(2)}). Please top up your credits.` });
+      }
+    }
 
     const orchestrationType = (wf as any).orchestrationType || "sequential";
     const supervisorConfig = (wf as any).supervisorConfig || {};
@@ -2847,8 +2878,59 @@ Provide a consolidated summary with key findings, recommendations, and any items
       invoices: filteredInvoices,
       transactions,
       summary: { totalBilled, totalPaid, outstanding: totalBilled - totalPaid, totalCredits },
-      company: company ? { name: company.orgName, currency: company.currency, creditsBased: company.creditsBased } : null,
+      company: company ? { name: company.orgName, currency: company.currency, creditsBased: company.creditsBased, creditLimit: parseFloat(company.creditLimit || "-100") } : null,
     });
+  });
+
+  app.get("/api/credit-status", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    await ensureSeedCredits(companyId);
+    const [transactions, company] = await Promise.all([
+      storage.getAccountTransactions(companyId),
+      storage.getCompany(companyId),
+    ]);
+    const creditTxns = transactions.filter((t: any) => t.type === "credit");
+    const debitTxns = transactions.filter((t: any) => t.type === "debit");
+    const totalCredited = creditTxns.reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
+    const totalDebited = debitTxns.reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
+    const currentBalance = totalCredited - totalDebited;
+    const creditLimit = parseFloat(company?.creditLimit || "-100");
+    const isOverLimit = currentBalance < creditLimit;
+
+    const topUpTxns = transactions
+      .filter((t: any) => t.type === "credit" && t.referenceId?.startsWith("topup-"))
+      .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const lastTopUp = topUpTxns.length > 0 ? topUpTxns[0] : null;
+
+    res.json({
+      currentBalance,
+      creditLimit,
+      isOverLimit,
+      lastTopUp: lastTopUp ? { amount: lastTopUp.amount, date: lastTopUp.createdAt } : null,
+      recentTransactions: transactions.slice(-10).reverse(),
+    });
+  });
+
+  app.post("/api/credits/top-up", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const { amount, paymentMethodId } = req.body;
+    const topUpAmount = parseFloat(amount);
+    if (!topUpAmount || topUpAmount <= 0) {
+      return res.status(400).json({ message: "Invalid top-up amount" });
+    }
+    const referenceId = `topup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const tx = await storage.createAccountTransaction({
+      companyId,
+      type: "credit",
+      description: `Credit top-up — $${topUpAmount.toFixed(2)}${paymentMethodId ? ` via payment method` : ""}`,
+      amount: topUpAmount.toFixed(2),
+      currency: "USD",
+      referenceId,
+      status: "completed",
+    });
+    res.json({ success: true, transaction: tx, message: `$${topUpAmount.toFixed(2)} credits added successfully` });
   });
 
   app.get("/api/usage-stats", requireAdmin, async (req, res) => {

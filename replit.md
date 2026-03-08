@@ -30,6 +30,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Invoice management with templates (line items, auto-calc totals)
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
 - Account Statement page (invoices, transactions, usage/cost/credit details, credit notes)
+- Credit top-up via Pay Now page (/pay-now) — enter amount, select payment method, adds credit transaction; header shows warning when negative/over-limit
+- Credit limit per company (companies.credit_limit column, default -$100) — super admin sets via company edit form; enforced via 402 response on AI page generation, workflow generation, workflow execution
 - Daily usage-based credit deductions (automated scheduler runs on startup + hourly; per-company charges for platform fee, active users, employees, workflows, AI agents, storage; idempotent via referenceId per day)
 - Usage Details page (/billing/usage-details) with real-time cost breakdown, daily deduction history, and monthly totals
 - Infra Credit Details page (/billing/infra-credits) with live balance, credit/debit history from account transactions

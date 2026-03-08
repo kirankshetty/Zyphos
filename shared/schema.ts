@@ -38,6 +38,7 @@ export const companies = pgTable("companies", {
   currency: text("currency").notNull().default("INR"),
   creditsBased: boolean("credits_based").notNull().default(false),
   pauseBilling: boolean("pause_billing").notNull().default(false),
+  creditLimit: decimal("credit_limit", { precision: 10, scale: 2 }).notNull().default("-100.00"),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
   parentCompanyId: varchar("parent_company_id"),

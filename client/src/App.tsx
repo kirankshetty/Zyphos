@@ -8,7 +8,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Coins, Bell } from "lucide-react";
+import { Coins, Bell, AlertTriangle } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import LoginPage from "@/pages/login";
 import Dashboard from "@/pages/dashboard";
@@ -61,7 +61,7 @@ const RESERVED_PATHS = [
 ];
 
 function PlatformHeaderBar() {
-  const { data: statementData } = useQuery<{ summary: { totalCredits: number } }>({
+  const { data: statementData } = useQuery<{ summary: { totalCredits: number }; company: { creditLimit: number } | null }>({
     queryKey: ["/api/account-statement"],
   });
 
@@ -70,21 +70,37 @@ function PlatformHeaderBar() {
   });
 
   const availableCredits = statementData?.summary?.totalCredits ?? 0;
+  const creditLimit = statementData?.company?.creditLimit ?? -100;
+  const isNegative = availableCredits < 0;
+  const isOverLimit = availableCredits < creditLimit;
   const unreadCount = notifications.filter((n: any) => !n.read).length;
+
+  const bgClass = isOverLimit
+    ? "bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-950/60"
+    : isNegative
+    ? "bg-orange-50 dark:bg-orange-950/40 border-orange-300 dark:border-orange-800 hover:bg-orange-100 dark:hover:bg-orange-950/60"
+    : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/60";
+  const iconClass = isOverLimit ? "text-red-600 dark:text-red-400" : isNegative ? "text-orange-600 dark:text-orange-400" : "text-emerald-600 dark:text-emerald-400";
+  const textClass = isOverLimit ? "text-red-700 dark:text-red-300" : isNegative ? "text-orange-700 dark:text-orange-300" : "text-emerald-700 dark:text-emerald-300";
+  const subClass = isOverLimit ? "text-red-600/70 dark:text-red-400/70" : isNegative ? "text-orange-600/70 dark:text-orange-400/70" : "text-emerald-600/70 dark:text-emerald-400/70";
 
   return (
     <div className="flex items-center gap-2">
-      <Link href="/billing/infra-credits">
+      <Link href={isNegative ? "/pay-now" : "/billing/infra-credits"}>
         <div
-          className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-950/60 transition-colors"
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-md border cursor-pointer transition-colors ${bgClass}`}
           data-testid="header-available-credits"
         >
-          <Coins className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+          {isOverLimit ? (
+            <AlertTriangle className={`w-4 h-4 ${iconClass}`} />
+          ) : (
+            <Coins className={`w-4 h-4 ${iconClass}`} />
+          )}
+          <span className={`text-sm font-semibold ${textClass}`}>
             ${availableCredits.toFixed(2)}
           </span>
-          <span className="text-xs text-emerald-600/70 dark:text-emerald-400/70 hidden sm:inline">
-            Credits
+          <span className={`text-xs hidden sm:inline ${subClass}`}>
+            {isOverLimit ? "Over Limit!" : "Credits"}
           </span>
         </div>
       </Link>
