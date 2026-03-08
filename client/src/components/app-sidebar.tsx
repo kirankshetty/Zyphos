@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useLocation, Link } from "wouter";
 import {
   Sidebar,
@@ -8,14 +9,23 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarHeader,
   SidebarFooter,
 } from "@/components/ui/sidebar";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
-  Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid
+  Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -50,6 +60,20 @@ const billingNav = [
   { title: "Account Statement", url: "/account-statement", icon: Receipt },
 ];
 
+const platformBillingNav = [
+  { title: "Pay Now", url: "/pay-now", icon: Wallet },
+  { title: "Auto Pay", url: "/auto-pay", icon: RefreshCw },
+];
+
+const accountStatementSubNav = [
+  { title: "Invoices", url: "/billing/invoices", icon: FileText },
+  { title: "Recent Transactions", url: "/billing/recent-transactions", icon: ArrowUpDown },
+  { title: "Usage Details", url: "/billing/usage-details", icon: BarChart3 },
+  { title: "Cost Details", url: "/billing/cost-details", icon: Wallet },
+  { title: "Infra Credit Details", url: "/billing/infra-credits", icon: Gift },
+  { title: "Credit Notes", url: "/billing/credit-notes", icon: FileText },
+];
+
 const supportNav = [
   { title: "Helpdesk", url: "/helpdesk", icon: Headphones },
   { title: "Email Service", url: "/email-service", icon: Mail },
@@ -77,6 +101,8 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"]
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
+  "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
 const URL_TO_PERMISSION_MODULE: Record<string, string> = {
@@ -227,12 +253,69 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(billingNav).length > 0 && (
+        {(filterNav(billingNav).length > 0 || (isPlatformUser && filterNav(platformBillingNav).length > 0)) && (
         <SidebarGroup>
           <SidebarGroupLabel>Billing</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {filterNav(billingNav).map((item) => {
+              {isPlatformUser && filterNav(platformBillingNav).map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+              {isPlatformUser && (
+                <Collapsible
+                  defaultOpen={location.startsWith("/billing/")}
+                  className="group/collapsible"
+                >
+                  <SidebarMenuItem>
+                    <CollapsibleTrigger asChild>
+                      <SidebarMenuButton
+                        isActive={location.startsWith("/billing/")}
+                        data-testid="nav-account-statement"
+                      >
+                        <Receipt className="w-4 h-4" />
+                        <span>Account Statement</span>
+                        <ChevronRight className="ml-auto w-4 h-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                      </SidebarMenuButton>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <SidebarMenuSub>
+                        {accountStatementSubNav.map((sub) => {
+                          const isSubActive = location === sub.url;
+                          return (
+                            <SidebarMenuSubItem key={sub.title}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={isSubActive}
+                                data-testid={`nav-${sub.title.toLowerCase().replace(/\s+/g, '-')}`}
+                              >
+                                <Link href={sub.url}>
+                                  <sub.icon className="w-3.5 h-3.5" />
+                                  <span>{sub.title}</span>
+                                </Link>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          );
+                        })}
+                      </SidebarMenuSub>
+                    </CollapsibleContent>
+                  </SidebarMenuItem>
+                </Collapsible>
+              )}
+              {!isPlatformUser && filterNav(billingNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>

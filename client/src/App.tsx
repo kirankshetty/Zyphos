@@ -34,6 +34,14 @@ import PageRenderer from "@/pages/page-renderer";
 import SubCompaniesPage from "@/pages/sub-companies";
 import CustomerProfilePage from "@/pages/customer-profile";
 import AccountStatementPage from "@/pages/account-statement";
+import PayNowPage from "@/pages/pay-now";
+import AutoPayPage from "@/pages/auto-pay";
+import BillingInvoicesPage from "@/pages/billing-invoices";
+import BillingRecentTransactionsPage from "@/pages/billing-recent-transactions";
+import BillingUsageDetailsPage from "@/pages/billing-usage-details";
+import BillingCostDetailsPage from "@/pages/billing-cost-details";
+import BillingInfraCreditsPage from "@/pages/billing-infra-credits";
+import BillingCreditNotesPage from "@/pages/billing-credit-notes";
 import NotificationsPage from "@/pages/notifications";
 import CompanyLoginPage from "@/pages/company-login";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,7 +52,9 @@ const RESERVED_PATHS = [
   "/announcements", "/observability", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
   "/orchestrator", "/execution-logs", "/custom-pages", "/page-sections", "/pages", "/sub-companies", "/customer-profile",
-  "/account-statement", "/notifications", "/api",
+  "/account-statement", "/notifications", "/pay-now", "/auto-pay",
+  "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
+  "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/api",
 ];
 
 function AuthenticatedLayout() {
@@ -71,6 +81,8 @@ function AuthenticatedLayout() {
   const PLATFORM_USER_ONLY = [
     "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
     "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
+    "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+    "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
   ];
   const isSuperAdminOnlyRoute = SUPER_ADMIN_ONLY.some(p => location.startsWith(p));
   const isPlatformUserOnlyRoute = PLATFORM_USER_ONLY.some(p => location.startsWith(p));
@@ -128,6 +140,14 @@ function AuthenticatedLayout() {
               <Route path="/sub-companies" component={SubCompaniesPage} />
               <Route path="/customer-profile" component={CustomerProfilePage} />
               <Route path="/account-statement" component={AccountStatementPage} />
+              <Route path="/pay-now" component={PayNowPage} />
+              <Route path="/auto-pay" component={AutoPayPage} />
+              <Route path="/billing/invoices" component={BillingInvoicesPage} />
+              <Route path="/billing/recent-transactions" component={BillingRecentTransactionsPage} />
+              <Route path="/billing/usage-details" component={BillingUsageDetailsPage} />
+              <Route path="/billing/cost-details" component={BillingCostDetailsPage} />
+              <Route path="/billing/infra-credits" component={BillingInfraCreditsPage} />
+              <Route path="/billing/credit-notes" component={BillingCreditNotesPage} />
               <Route path="/notifications" component={NotificationsPage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
