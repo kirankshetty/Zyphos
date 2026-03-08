@@ -480,6 +480,123 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const { name, email, password, shortCode, designation } = req.body;
+
+      if (!name || typeof name !== "string" || name.trim().length < 2) {
+        return res.status(400).json({ message: "Name must be at least 2 characters" });
+      }
+      if (!email || typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        return res.status(400).json({ message: "A valid email address is required" });
+      }
+      if (!password || typeof password !== "string" || password.length < 6) {
+        return res.status(400).json({ message: "Password must be at least 6 characters" });
+      }
+      if (!shortCode || typeof shortCode !== "string") {
+        return res.status(400).json({ message: "Organisation code is required" });
+      }
+
+      const trimmedName = name.trim();
+      const trimmedEmail = email.trim().toLowerCase();
+      const trimmedDesignation = (designation && typeof designation === "string") ? designation.trim() : "Member";
+
+      const company = await storage.getCompanyByShortCode(shortCode.toLowerCase().trim());
+      if (!company || company.status !== "active") {
+        return res.status(404).json({ message: "Organisation not found. Please check your organisation code." });
+      }
+
+      const existingUser = await storage.getPlatformUserByEmail(trimmedEmail);
+      if (existingUser) {
+        return res.status(409).json({ message: "An account with this email already exists" });
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 10);
+      const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
+
+      const newUser = await storage.createPlatformUser({
+        code: userCode,
+        name: trimmedName,
+        designation: trimmedDesignation,
+        emailId: trimmedEmail,
+        password: hashedPassword,
+        status: "active",
+        companyId: company.id,
+      });
+
+      req.session.userId = newUser.id;
+      const perms = await getPlatformUserPermissions(newUser.id);
+      const normalized = normalizePlatformUser(newUser, perms);
+      const { password: _, ...safeUser } = normalized;
+      return res.json({ user: safeUser, isNewUser: true, companyName: company.orgName });
+    } catch (error: any) {
+      console.error("Registration error:", error);
+      return res.status(500).json({ message: "Registration failed. Please try again." });
+    }
+  });
+
+  app.post("/api/auth/onboard-chat", async (req, res) => {
+    try {
+      if (!req.session.userId) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
+      const { message, companyName, userName } = req.body;
+      if (!message || typeof message !== "string") return res.status(400).json({ message: "Message is required" });
+
+      const openai = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const systemPrompt = `You are the AgentHR Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
+
+The user "${userName || "there"}" just registered for "${companyName || "their organisation"}" on the AgentHR platform.
+
+Your role:
+1. Welcome them warmly and make them feel excited about the platform
+2. Help them understand key features: Employee Management, Payroll, Leave & Attendance, Recruitment, AI-Powered Workflows, Orchestrator Pipelines, Helpdesk, Announcements, and Custom Pages
+3. Guide them through initial setup steps — profile completion, exploring modules, setting up their first workflow
+4. Answer any questions about platform capabilities
+5. Be encouraging, concise, and action-oriented
+
+Keep responses focused, friendly, and under 200 words. Use clear formatting with bullet points when listing features or steps.`;
+
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+
+      let clientDisconnected = false;
+      req.on("close", () => { clientDisconnected = true; });
+
+      const stream = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: message },
+        ],
+        stream: true,
+        max_completion_tokens: 1024,
+      });
+
+      for await (const chunk of stream) {
+        if (clientDisconnected) break;
+        const content = chunk.choices[0]?.delta?.content || "";
+        if (content) {
+          res.write(`data: ${JSON.stringify({ content })}\n\n`);
+        }
+      }
+      res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      res.end();
+    } catch (error: any) {
+      console.error("Onboarding chat error:", error);
+      if (!res.headersSent) {
+        return res.status(500).json({ message: "AI onboarding temporarily unavailable" });
+      }
+      res.write(`data: ${JSON.stringify({ error: "Stream interrupted" })}\n\n`);
+      res.end();
+    }
+  });
+
   app.post("/api/auth/logout", (req, res) => {
     req.session.destroy(() => {
       res.json({ message: "Logged out" });

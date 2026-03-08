@@ -87,11 +87,14 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Data Handling Statement published at /api/data-handling-statement and /data-handling page
 - Session-based auth with PostgreSQL session store, secure cookies in production
 
-## Login Credentials
-- Super Admin URL: /super-admin
-- Email: superadmin@example.com
-- Password: password123
-- Company login URL: /{shortCode} (e.g., /hfactor) — looks up company by short_code column
+## Login & Registration
+- Super Admin URL: /super-admin (existing login page, unchanged)
+- Email: superadmin@example.com / Password: password123
+- Platform User URL: /{shortCode} (e.g., /hfactor) — redesigned with login/register tabs
+  - Login: existing platform users sign in with email/password
+  - Register: new users self-register (name, email, password, designation); creates platform_user tied to company via shortCode
+  - Registration triggers AI Onboarding Co-Pilot (SSE streaming chat via POST /api/auth/onboard-chat, session-authenticated)
+  - POST /api/auth/register — validates inputs, hashes password (bcrypt), creates platform_user, auto-logs-in
 
 ## File Structure
 - `shared/schema.ts` - All database schemas and types
