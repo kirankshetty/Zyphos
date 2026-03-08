@@ -448,6 +448,37 @@ export const pageSections = pgTable("page_sections", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+export const autopayCards = pgTable("autopay_cards", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  cardType: text("card_type").notNull().default("credit"),
+  cardBrand: text("card_brand").notNull().default("visa"),
+  cardHolderName: text("card_holder_name").notNull(),
+  cardLastFour: text("card_last_four").notNull(),
+  cardExpiryMonth: integer("card_expiry_month").notNull(),
+  cardExpiryYear: integer("card_expiry_year").notNull(),
+  paymentGateway: text("payment_gateway").notNull().default("stripe"),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const autopaySettings = pgTable("autopay_settings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().unique(),
+  autopayEnabled: boolean("autopay_enabled").notNull().default(false),
+  smartTopupEnabled: boolean("smart_topup_enabled").notNull().default(false),
+  topupThreshold: decimal("topup_threshold", { precision: 12, scale: 2 }).notNull().default("100.00"),
+  lowCreditNotification: boolean("low_credit_notification").notNull().default(false),
+  primaryCardId: varchar("primary_card_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertAutopayCardSchema = createInsertSchema(autopayCards).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertAutopaySettingsSchema = createInsertSchema(autopaySettings).omit({ id: true, createdAt: true, updatedAt: true });
+
 export const insertPageSectionSchema = createInsertSchema(pageSections).omit({ id: true, createdAt: true, updatedAt: true });
 export type PageSection = typeof pageSections.$inferSelect;
 export type InsertPageSection = z.infer<typeof insertPageSectionSchema>;
@@ -533,6 +564,10 @@ export type InsertAccountTransaction = z.infer<typeof insertAccountTransactionSc
 export type AccountTransaction = typeof accountTransactions.$inferSelect;
 export type InsertCustomPage = z.infer<typeof insertCustomPageSchema>;
 export type CustomPage = typeof customPages.$inferSelect;
+export type InsertAutopayCard = z.infer<typeof insertAutopayCardSchema>;
+export type AutopayCard = typeof autopayCards.$inferSelect;
+export type InsertAutopaySettings = z.infer<typeof insertAutopaySettingsSchema>;
+export type AutopaySettings = typeof autopaySettings.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

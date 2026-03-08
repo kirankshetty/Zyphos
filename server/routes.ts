@@ -2933,6 +2933,110 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json({ success: true, transaction: tx, message: `$${topUpAmount.toFixed(2)} credits added successfully` });
   });
 
+  app.get("/api/autopay/settings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const settings = await storage.getAutopaySettings(companyId);
+    res.json(settings || { autopayEnabled: false, smartTopupEnabled: false, topupThreshold: "100.00", lowCreditNotification: false, primaryCardId: null });
+  });
+
+  app.put("/api/autopay/settings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const { autopayEnabled, smartTopupEnabled, topupThreshold, lowCreditNotification, primaryCardId } = req.body;
+    const settings = await storage.upsertAutopaySettings({
+      companyId,
+      autopayEnabled: !!autopayEnabled,
+      smartTopupEnabled: !!smartTopupEnabled,
+      topupThreshold: topupThreshold?.toString() || "100.00",
+      lowCreditNotification: !!lowCreditNotification,
+      primaryCardId: primaryCardId || null,
+    });
+    res.json(settings);
+  });
+
+  app.get("/api/autopay/cards", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const cards = await storage.getAutopayCards(companyId);
+    res.json(cards);
+  });
+
+  app.post("/api/autopay/cards", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const { cardType, cardBrand, cardHolderName, cardLastFour, cardExpiryMonth, cardExpiryYear, paymentGateway, isPrimary } = req.body;
+    if (!cardHolderName || !cardLastFour || !cardExpiryMonth || !cardExpiryYear) {
+      return res.status(400).json({ message: "Missing required card details" });
+    }
+    if (isPrimary) {
+      const existing = await storage.getAutopayCards(companyId);
+      for (const card of existing) {
+        if (card.isPrimary) await storage.updateAutopayCard(card.id, { isPrimary: false } as any);
+      }
+    }
+    const card = await storage.createAutopayCard({
+      companyId,
+      cardType: cardType || "credit",
+      cardBrand: cardBrand || "visa",
+      cardHolderName,
+      cardLastFour,
+      cardExpiryMonth: parseInt(cardExpiryMonth),
+      cardExpiryYear: parseInt(cardExpiryYear),
+      paymentGateway: paymentGateway || "stripe",
+      isPrimary: !!isPrimary,
+    });
+    res.json(card);
+  });
+
+  app.patch("/api/autopay/cards/:id", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const card = await storage.getAutopayCard(req.params.id);
+    if (!card || card.companyId !== companyId) return res.status(404).json({ message: "Card not found" });
+    if (req.body.isPrimary) {
+      const existing = await storage.getAutopayCards(companyId);
+      for (const c of existing) {
+        if (c.isPrimary && c.id !== req.params.id) await storage.updateAutopayCard(c.id, { isPrimary: false } as any);
+      }
+      const currentSettings = await storage.getAutopaySettings(companyId);
+      await storage.upsertAutopaySettings({
+        companyId,
+        autopayEnabled: currentSettings?.autopayEnabled ?? false,
+        smartTopupEnabled: currentSettings?.smartTopupEnabled ?? false,
+        topupThreshold: currentSettings?.topupThreshold ?? "100.00",
+        lowCreditNotification: currentSettings?.lowCreditNotification ?? false,
+        primaryCardId: req.params.id,
+      });
+    }
+    const updated = await storage.updateAutopayCard(req.params.id, req.body);
+    res.json(updated);
+  });
+
+  app.delete("/api/autopay/cards/:id", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const card = await storage.getAutopayCard(req.params.id);
+    if (!card || card.companyId !== companyId) return res.status(404).json({ message: "Card not found" });
+    await storage.deleteAutopayCard(req.params.id);
+    if (card.isPrimary) {
+      const remaining = await storage.getAutopayCards(companyId);
+      if (remaining.length > 0) {
+        await storage.updateAutopayCard(remaining[0].id, { isPrimary: true } as any);
+        const currentSettings = await storage.getAutopaySettings(companyId);
+        if (currentSettings) {
+          await storage.upsertAutopaySettings({ ...currentSettings, primaryCardId: remaining[0].id } as any);
+        }
+      } else {
+        const currentSettings = await storage.getAutopaySettings(companyId);
+        if (currentSettings) {
+          await storage.upsertAutopaySettings({ ...currentSettings, primaryCardId: null } as any);
+        }
+      }
+    }
+    res.json({ success: true });
+  });
+
   app.get("/api/usage-stats", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });

@@ -31,6 +31,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Payment methods management (bank transfer, credit card, UPI, PayPal, wire, cheque)
 - Account Statement page (invoices, transactions, usage/cost/credit details, credit notes)
 - Credit top-up via Pay Now page (/pay-now) — enter amount, select payment method, adds credit transaction; header shows warning when negative/over-limit
+- Auto Pay management (/auto-pay) — enable/disable autopay, SmartTopup with configurable threshold, low credit notifications, add/manage credit/debit cards with brand selection, set primary card, actions dropdown (set primary, remove)
 - Credit limit per company (companies.credit_limit column, default -$100) — super admin sets via company edit form; enforced via 402 response on AI page generation, workflow generation, workflow execution
 - Daily usage-based credit deductions (automated scheduler runs on startup + hourly; per-company charges for platform fee, active users, employees, workflows, AI agents, storage; idempotent via referenceId per day)
 - Usage Details page (/billing/usage-details) with real-time cost breakdown, daily deduction history, and monthly totals
@@ -114,6 +115,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - helpdesk_tickets, helpdesk_messages, conversations, messages, email_configs
 - ai_agents, ai_orchestrator_workflows, ai_execution_logs, workflow_subscriptions
 - orchestrator_role_mappings, notifications, account_transactions
+- autopay_cards, autopay_settings
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes

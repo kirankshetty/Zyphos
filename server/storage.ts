@@ -6,7 +6,7 @@ import {
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
-  orchestratorRoleMappings, notifications, accountTransactions,
+  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -38,6 +38,8 @@ import {
   type OrchestratorRoleMapping, type InsertOrchestratorRoleMapping,
   type Notification, type InsertNotification,
   type AccountTransaction, type InsertAccountTransaction,
+  type AutopayCard, type InsertAutopayCard,
+  type AutopaySettings, type InsertAutopaySettings,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -212,6 +214,14 @@ export interface IStorage {
 
   getAccountTransactions(companyId: string): Promise<AccountTransaction[]>;
   createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction>;
+
+  getAutopayCards(companyId: string): Promise<AutopayCard[]>;
+  getAutopayCard(id: string): Promise<AutopayCard | undefined>;
+  createAutopayCard(card: InsertAutopayCard): Promise<AutopayCard>;
+  updateAutopayCard(id: string, card: Partial<InsertAutopayCard>): Promise<AutopayCard | undefined>;
+  deleteAutopayCard(id: string): Promise<void>;
+  getAutopaySettings(companyId: string): Promise<AutopaySettings | undefined>;
+  upsertAutopaySettings(settings: InsertAutopaySettings): Promise<AutopaySettings>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -876,6 +886,44 @@ export class DatabaseStorage implements IStorage {
 
   async createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction> {
     const [created] = await db.insert(accountTransactions).values(tx).returning();
+    return created;
+  }
+
+  async getAutopayCards(companyId: string): Promise<AutopayCard[]> {
+    return db.select().from(autopayCards).where(eq(autopayCards.companyId, companyId)).orderBy(desc(autopayCards.createdAt));
+  }
+
+  async getAutopayCard(id: string): Promise<AutopayCard | undefined> {
+    const [card] = await db.select().from(autopayCards).where(eq(autopayCards.id, id));
+    return card;
+  }
+
+  async createAutopayCard(card: InsertAutopayCard): Promise<AutopayCard> {
+    const [created] = await db.insert(autopayCards).values(card).returning();
+    return created;
+  }
+
+  async updateAutopayCard(id: string, card: Partial<InsertAutopayCard>): Promise<AutopayCard | undefined> {
+    const [updated] = await db.update(autopayCards).set({ ...card, updatedAt: new Date() }).where(eq(autopayCards.id, id)).returning();
+    return updated;
+  }
+
+  async deleteAutopayCard(id: string): Promise<void> {
+    await db.delete(autopayCards).where(eq(autopayCards.id, id));
+  }
+
+  async getAutopaySettings(companyId: string): Promise<AutopaySettings | undefined> {
+    const [settings] = await db.select().from(autopaySettings).where(eq(autopaySettings.companyId, companyId));
+    return settings;
+  }
+
+  async upsertAutopaySettings(settings: InsertAutopaySettings): Promise<AutopaySettings> {
+    const existing = await this.getAutopaySettings(settings.companyId);
+    if (existing) {
+      const [updated] = await db.update(autopaySettings).set({ ...settings, updatedAt: new Date() }).where(eq(autopaySettings.id, existing.id)).returning();
+      return updated;
+    }
+    const [created] = await db.insert(autopaySettings).values(settings).returning();
     return created;
   }
 }
