@@ -24,6 +24,16 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 
+interface TransactionRecord {
+  id: string;
+  type: string;
+  description: string;
+  amount: string;
+  currency: string;
+  status: string;
+  createdAt: string;
+}
+
 interface AccountStatementData {
   invoices: Array<{
     id: string;
@@ -34,15 +44,8 @@ interface AccountStatementData {
     dueDate: string;
     createdAt: string;
   }>;
-  transactions: Array<{
-    id: string;
-    type: string;
-    description: string;
-    amount: string;
-    currency: string;
-    status: string;
-    createdAt: string;
-  }>;
+  transactions: TransactionRecord[];
+  recentTransactions: TransactionRecord[];
   summary: {
     totalBilled: number;
     totalPaid: number;
@@ -172,7 +175,80 @@ function InvoicesTab({ invoices }: { invoices: AccountStatementData["invoices"] 
   );
 }
 
-function TransactionsTab({ transactions, title }: { transactions: AccountStatementData["transactions"]; title: string }) {
+function RecentTransactionsTab({ transactions }: { transactions: TransactionRecord[] }) {
+  if (!transactions || transactions.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-6">
+          <div className="text-center py-8">
+            <ArrowUpDown className="w-10 h-10 mx-auto text-muted-foreground/40 mb-3" />
+            <p className="text-sm text-muted-foreground" data-testid="text-no-recent-transactions">
+              No recent invoice or payment transactions found.
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm font-medium text-muted-foreground">
+          Showing latest {transactions.length} invoice & payment transaction{transactions.length !== 1 ? "s" : ""}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Type</TableHead>
+              <TableHead>Description</TableHead>
+              <TableHead className="text-right">Amount</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Date</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {transactions.map((tx) => {
+              const isCredit = tx.type === "credit";
+              const amount = parseFloat(tx.amount || "0");
+              return (
+                <TableRow key={tx.id} data-testid={`row-recent-tx-${tx.id}`}>
+                  <TableCell>
+                    <Badge
+                      className={isCredit
+                        ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
+                        : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"}
+                      variant="outline"
+                      data-testid={`badge-recent-tx-type-${tx.id}`}
+                    >
+                      {isCredit ? "Payment" : "Invoice"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="max-w-[300px] truncate" data-testid={`text-recent-tx-desc-${tx.id}`}>
+                    {tx.description}
+                  </TableCell>
+                  <TableCell className={`text-right font-medium ${isCredit ? "text-green-600" : "text-red-600"}`} data-testid={`text-recent-tx-amount-${tx.id}`}>
+                    {isCredit ? "+" : "-"}{formatCurrency(Math.abs(amount), tx.currency || "USD")}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={getStatusVariant(tx.status)} data-testid={`badge-recent-tx-status-${tx.id}`}>
+                      {tx.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{formatDate(tx.createdAt)}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+function TransactionsTab({ transactions, title }: { transactions: TransactionRecord[]; title: string }) {
   if (!transactions || transactions.length === 0) {
     return (
       <Card>
@@ -269,7 +345,7 @@ export default function AccountStatementPage() {
   const summary = data?.summary ?? { totalBilled: 0, totalPaid: 0, outstanding: 0, totalCredits: 0 };
   const currency = data?.company?.currency ?? "INR";
 
-  const recentTransactions = transactions;
+  const recentTransactions = data?.recentTransactions ?? [];
   const usageTransactions = transactions.filter((t) => t.type === "usage");
   const costTransactions = transactions.filter((t) => t.type === "cost");
   const creditTransactions = transactions.filter((t) => t.type === "credit");
@@ -320,7 +396,7 @@ export default function AccountStatementPage() {
         </TabsContent>
 
         <TabsContent value="recent">
-          <TransactionsTab transactions={recentTransactions} title="Recent Transactions" />
+          <RecentTransactionsTab transactions={recentTransactions} />
         </TabsContent>
 
         <TabsContent value="usage">

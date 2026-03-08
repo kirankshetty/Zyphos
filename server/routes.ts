@@ -2998,9 +2998,22 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const totalCredited = creditTransactions.reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
     const totalDebited = debitTransactions.reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
     const totalCredits = totalCredited - totalDebited;
+    const recentTransactions = transactions
+      .filter((t: any) => {
+        const desc = (t.description || "").toLowerCase();
+        const ref = (t.referenceId || "").toLowerCase();
+        return ref.startsWith("topup-") || ref.startsWith("invoice-") ||
+          desc.includes("invoice") || desc.includes("payment") ||
+          desc.includes("top-up") || desc.includes("top up") ||
+          desc.includes("welcome bonus") || desc.includes("seed credit") ||
+          t.type === "credit";
+      })
+      .slice(0, 10);
+
     res.json({
       invoices: filteredInvoices,
       transactions,
+      recentTransactions,
       summary: { totalBilled, totalPaid, outstanding: totalBilled - totalPaid, totalCredits },
       company: company ? { name: company.orgName, currency: company.currency, creditsBased: company.creditsBased, creditLimit: parseFloat(company.creditLimit || "-100") } : null,
     });
