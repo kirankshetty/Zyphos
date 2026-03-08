@@ -14,6 +14,31 @@ import {
   Globe, Wand2, Blocks, Zap, ChevronRight, Phone
 } from "lucide-react";
 
+const ERROR_MESSAGE_MAP: Record<string, string> = {
+  "Invalid email or password": "The email or password you entered is incorrect. Please try again.",
+  "Account is inactive": "Your account has been deactivated. Please contact your organisation administrator.",
+  "Invalid credentials format": "Please enter a valid email address and password.",
+  "This short code is already taken. Please choose another.": "This short code is already in use. Please pick a different one.",
+  "An account with this email already exists": "An account with this email already exists. Try signing in instead.",
+  "Registration failed. Please try again.": "Something went wrong during registration. Please try again.",
+};
+
+function extractErrorMessage(err: Error, fallback: string): string {
+  const raw = err.message || "";
+  try {
+    const jsonMatch = raw.match(/\{.*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const serverMsg = parsed.message || parsed.error || "";
+      return ERROR_MESSAGE_MAP[serverMsg] || serverMsg || fallback;
+    }
+  } catch {}
+  for (const key of Object.keys(ERROR_MESSAGE_MAP)) {
+    if (raw.includes(key)) return ERROR_MESSAGE_MAP[key];
+  }
+  return fallback;
+}
+
 interface OnboardMessage {
   role: "user" | "assistant";
   content: string;
@@ -252,7 +277,7 @@ export default function CompanyLoginPage() {
       setLocation("/");
     },
     onError: (err: Error) => {
-      setError(err.message || "Invalid email or password");
+      setError(extractErrorMessage(err, "Unable to sign in. Please check your credentials and try again."));
     },
   });
 
@@ -267,7 +292,7 @@ export default function CompanyLoginPage() {
       setShowOnboarding(true);
     },
     onError: (err: Error) => {
-      setError(err.message || "Registration failed");
+      setError(extractErrorMessage(err, "Registration failed. Please try again."));
     },
   });
 
