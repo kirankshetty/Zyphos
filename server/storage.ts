@@ -6,7 +6,7 @@ import {
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
-  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes,
+  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -41,6 +41,7 @@ import {
   type AutopayCard, type InsertAutopayCard,
   type AutopaySettings, type InsertAutopaySettings,
   type CreditNote, type InsertCreditNote,
+  type CommandCentreAlert, type InsertCommandCentreAlert,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -227,6 +228,10 @@ export interface IStorage {
   getCreditNote(id: string): Promise<CreditNote | undefined>;
   createCreditNote(note: InsertCreditNote): Promise<CreditNote>;
   updateCreditNote(id: string, data: Partial<InsertCreditNote>): Promise<CreditNote | undefined>;
+  getCommandCentreAlerts(companyId: string): Promise<CommandCentreAlert[]>;
+  getCommandCentreAlert(id: string): Promise<CommandCentreAlert | undefined>;
+  createCommandCentreAlert(alert: InsertCommandCentreAlert): Promise<CommandCentreAlert>;
+  updateCommandCentreAlert(id: string, data: Partial<InsertCommandCentreAlert>): Promise<CommandCentreAlert | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -947,6 +952,25 @@ export class DatabaseStorage implements IStorage {
 
   async updateCreditNote(id: string, data: Partial<InsertCreditNote>): Promise<CreditNote | undefined> {
     const [updated] = await db.update(creditNotes).set(data).where(eq(creditNotes.id, id)).returning();
+    return updated;
+  }
+
+  async getCommandCentreAlerts(companyId: string): Promise<CommandCentreAlert[]> {
+    return db.select().from(commandCentreAlerts).where(eq(commandCentreAlerts.companyId, companyId)).orderBy(desc(commandCentreAlerts.createdAt));
+  }
+
+  async getCommandCentreAlert(id: string): Promise<CommandCentreAlert | undefined> {
+    const [alert] = await db.select().from(commandCentreAlerts).where(eq(commandCentreAlerts.id, id));
+    return alert;
+  }
+
+  async createCommandCentreAlert(alert: InsertCommandCentreAlert): Promise<CommandCentreAlert> {
+    const [created] = await db.insert(commandCentreAlerts).values(alert).returning();
+    return created;
+  }
+
+  async updateCommandCentreAlert(id: string, data: Partial<InsertCommandCentreAlert>): Promise<CommandCentreAlert | undefined> {
+    const [updated] = await db.update(commandCentreAlerts).set(data).where(eq(commandCentreAlerts.id, id)).returning();
     return updated;
   }
 }

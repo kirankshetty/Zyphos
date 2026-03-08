@@ -116,7 +116,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - helpdesk_tickets, helpdesk_messages, conversations, messages, email_configs
 - ai_agents, ai_orchestrator_workflows, ai_execution_logs, workflow_subscriptions
 - orchestrator_role_mappings, notifications, account_transactions
-- autopay_cards, autopay_settings, credit_notes
+- autopay_cards, autopay_settings, credit_notes, command_centre_alerts
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes

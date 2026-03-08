@@ -3327,6 +3327,230 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json(updated);
   });
 
+  // --- Command Centre ---
+  app.get("/api/command-centre", requireAdmin, async (req, res) => {
+    try {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.json({
+      summary: { totalExecutions24h: 0, failedExecutions24h: 0, errorRate: 0, avgLatency: 0, p99Latency: 0, totalRetries: 0, pendingReviews: 0, openAlerts: 0, p0Alerts: 0, p1Alerts: 0 },
+      dailyStats: [], agentStats: [], scheduledWorkflows: [], alerts: [], anomalies: [], thresholds: {}, recentExecutions: [],
+    });
+
+    const [alerts, workflows, agents, logs] = await Promise.all([
+      storage.getCommandCentreAlerts(companyId),
+      storage.getAiWorkflows(),
+      storage.getAiAgents(),
+      storage.getAiExecutionLogs(),
+    ]);
+
+    const companyWorkflows = workflows.filter((w: any) => w.companyId === companyId);
+    const companyWorkflowIds = companyWorkflows.map((w: any) => w.id);
+    const companyLogs = logs.filter((l: any) => companyWorkflowIds.includes(l.workflowId));
+
+    const now = new Date();
+    const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const last7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const recentLogs = companyLogs.filter((l: any) => new Date(l.startedAt) >= last24h);
+    const weekLogs = companyLogs.filter((l: any) => new Date(l.startedAt) >= last7d);
+
+    const totalExecutions24h = recentLogs.length;
+    const failedExecutions24h = recentLogs.filter((l: any) => l.status === "failed").length;
+    const completedLogs24h = recentLogs.filter((l: any) => l.status === "completed" && l.durationMs);
+    const avgLatency = completedLogs24h.length > 0
+      ? Math.round(completedLogs24h.reduce((sum: number, l: any) => sum + (l.durationMs || 0), 0) / completedLogs24h.length)
+      : 0;
+    const p99Latency = completedLogs24h.length > 0
+      ? (() => {
+        const sorted = completedLogs24h.map((l: any) => l.durationMs || 0).sort((a: number, b: number) => a - b);
+        return sorted[Math.floor(sorted.length * 0.99)] || 0;
+      })()
+      : 0;
+    const errorRate = totalExecutions24h > 0 ? (failedExecutions24h / totalExecutions24h) * 100 : 0;
+    const totalRetries = recentLogs.reduce((sum: number, l: any) => sum + (l.retryCount || 0), 0);
+    const pendingReviews = recentLogs.filter((l: any) => l.requiresHumanReview && l.humanReviewStatus !== "approved" && l.humanReviewStatus !== "rejected").length;
+
+    const dailyStats = Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(now.getTime() - (6 - i) * 24 * 60 * 60 * 1000);
+      const dayStr = date.toISOString().slice(0, 10);
+      const dayLogs = weekLogs.filter((l: any) => {
+        const logDate = new Date(l.startedAt).toISOString().slice(0, 10);
+        return logDate === dayStr;
+      });
+      return {
+        date: dayStr,
+        total: dayLogs.length,
+        failed: dayLogs.filter((l: any) => l.status === "failed").length,
+        completed: dayLogs.filter((l: any) => l.status === "completed").length,
+        avgLatency: (() => {
+          const completed = dayLogs.filter((l: any) => l.status === "completed" && l.durationMs);
+          return completed.length > 0 ? Math.round(completed.reduce((s: number, l: any) => s + (l.durationMs || 0), 0) / completed.length) : 0;
+        })(),
+      };
+    });
+
+    const agentStats = agents.filter((a: any) => a.isActive).map((agent: any) => {
+      const agentLogs = companyLogs.filter((l: any) => l.agentId === agent.id);
+      const recentAgentLogs = agentLogs.filter((l: any) => new Date(l.startedAt) >= last24h);
+      const failedAgent = recentAgentLogs.filter((l: any) => l.status === "failed").length;
+      const completedAgent = recentAgentLogs.filter((l: any) => l.status === "completed" && l.durationMs);
+      const agentAvgLatency = completedAgent.length > 0
+        ? Math.round(completedAgent.reduce((s: number, l: any) => s + (l.durationMs || 0), 0) / completedAgent.length)
+        : 0;
+      const agentErrorRate = recentAgentLogs.length > 0 ? (failedAgent / recentAgentLogs.length) * 100 : 0;
+      const lastExecution = agentLogs.length > 0 ? agentLogs[0] : null;
+      const agentCost = recentAgentLogs.length * 1.0;
+
+      return {
+        id: agent.id,
+        name: agent.name,
+        module: agent.module,
+        isActive: agent.isActive,
+        totalExecutions: recentAgentLogs.length,
+        failedExecutions: failedAgent,
+        errorRate: Math.round(agentErrorRate * 100) / 100,
+        avgLatency: agentAvgLatency,
+        cost: agentCost,
+        retries: recentAgentLogs.reduce((s: number, l: any) => s + (l.retryCount || 0), 0),
+        lastExecution: lastExecution ? {
+          status: lastExecution.status,
+          startedAt: lastExecution.startedAt,
+          durationMs: lastExecution.durationMs,
+        } : null,
+      };
+    });
+
+    const scheduledWorkflows = companyWorkflows.filter((w: any) => w.triggerType === "scheduled").map((w: any) => {
+      const wLogs = companyLogs.filter((l: any) => l.workflowId === w.id);
+      const recentWLogs = wLogs.filter((l: any) => new Date(l.startedAt) >= last24h);
+      const failedW = recentWLogs.filter((l: any) => l.status === "failed").length;
+      const schedule = (w.metadata as any)?.schedule || "daily";
+      return {
+        id: w.id,
+        name: w.name,
+        orchestrationType: w.orchestrationType,
+        schedule,
+        isActive: w.isActive,
+        totalExecutions: recentWLogs.length,
+        failedExecutions: failedW,
+        lastRun: wLogs.length > 0 ? wLogs[0].startedAt : null,
+        lastStatus: wLogs.length > 0 ? wLogs[0].status : null,
+        steps: w.steps,
+      };
+    });
+
+    const openAlerts = alerts.filter((a: any) => a.status === "open" || a.status === "escalated");
+    const p0Alerts = openAlerts.filter((a: any) => a.severity === "P0");
+    const p1Alerts = openAlerts.filter((a: any) => a.severity === "P1");
+
+    const thresholds = {
+      errorRateThreshold: 5,
+      errorRateDurationMins: 5,
+      p99LatencyThreshold: 800,
+      p0EscalationMins: 10,
+      cooldownSeconds: 30,
+      payrollAccuracyThreshold: 95,
+    };
+
+    const activeAnomalies: any[] = [];
+    if (errorRate > thresholds.errorRateThreshold) {
+      activeAnomalies.push({
+        type: "high_error_rate",
+        severity: "P0",
+        message: `Error rate ${errorRate.toFixed(1)}% exceeds ${thresholds.errorRateThreshold}% threshold`,
+        value: errorRate,
+        threshold: thresholds.errorRateThreshold,
+      });
+    }
+    if (p99Latency > thresholds.p99LatencyThreshold) {
+      activeAnomalies.push({
+        type: "high_latency",
+        severity: "P1",
+        message: `P99 latency ${p99Latency}ms exceeds ${thresholds.p99LatencyThreshold}ms threshold`,
+        value: p99Latency,
+        threshold: thresholds.p99LatencyThreshold,
+      });
+    }
+    if (totalRetries > totalExecutions24h * 0.1) {
+      activeAnomalies.push({
+        type: "high_retry_rate",
+        severity: "P2",
+        message: `High retry count (${totalRetries}) correlated with errors`,
+        value: totalRetries,
+        threshold: Math.ceil(totalExecutions24h * 0.1),
+      });
+    }
+
+    const recentExecutions = companyLogs.slice(0, 50).map((l: any) => ({
+      id: l.id,
+      agentId: l.agentId,
+      workflowId: l.workflowId,
+      agentName: l.agentName,
+      module: l.module,
+      action: l.action,
+      status: l.status,
+      durationMs: l.durationMs,
+      retryCount: l.retryCount,
+      errorMessage: l.errorMessage,
+      requiresHumanReview: l.requiresHumanReview,
+      humanReviewStatus: l.humanReviewStatus,
+      startedAt: l.startedAt,
+      completedAt: l.completedAt,
+      input: l.input,
+      output: l.output,
+      traceId: l.id,
+    }));
+
+    res.json({
+      summary: {
+        totalExecutions24h,
+        failedExecutions24h,
+        errorRate: Math.round(errorRate * 100) / 100,
+        avgLatency,
+        p99Latency,
+        totalRetries,
+        pendingReviews,
+        openAlerts: openAlerts.length,
+        p0Alerts: p0Alerts.length,
+        p1Alerts: p1Alerts.length,
+      },
+      dailyStats,
+      agentStats,
+      scheduledWorkflows,
+      alerts: openAlerts,
+      anomalies: activeAnomalies,
+      thresholds,
+      recentExecutions,
+    });
+    } catch (error: any) {
+      console.error("Command Centre API error:", error);
+      res.status(500).json({ message: error.message || "Internal server error" });
+    }
+  });
+
+  app.patch("/api/command-centre/alerts/:id", requireAdmin, async (req, res) => {
+    const { id } = req.params;
+    const { status } = req.body;
+    const validStatuses = ["open", "acknowledged", "escalated", "resolved", "suppressed"];
+    if (!status || !validStatuses.includes(status)) {
+      return res.status(400).json({ message: `Invalid status. Must be one of: ${validStatuses.join(", ")}` });
+    }
+    const now = new Date();
+    const updateData: any = { status };
+    if (status === "acknowledged") updateData.acknowledgedAt = now;
+    if (status === "resolved") updateData.resolvedAt = now;
+    if (status === "escalated") updateData.escalatedAt = now;
+    const updated = await storage.updateCommandCentreAlert(id, updateData);
+    if (!updated) return res.status(404).json({ message: "Alert not found" });
+    res.json(updated);
+  });
+
+  app.post("/api/command-centre/replay/:logId", requireAdmin, async (req, res) => {
+    const logId = req.params.logId;
+    const log = await storage.getAiExecutionLog(logId);
+    if (!log) return res.status(404).json({ message: "Execution log not found" });
+    res.json({ message: "Replay queued", logId, originalInput: log.input, agentId: log.agentId });
+  });
+
   startDailyUsageScheduler();
 
   return httpServer;

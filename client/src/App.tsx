@@ -46,6 +46,7 @@ import BillingCostDetailsPage from "@/pages/billing-cost-details";
 import BillingInfraCreditsPage from "@/pages/billing-infra-credits";
 import BillingCreditNotesPage from "@/pages/billing-credit-notes";
 import NotificationsPage from "@/pages/notifications";
+import CommandCentrePage from "@/pages/command-centre";
 import CompanyLoginPage from "@/pages/company-login";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -57,7 +58,7 @@ const RESERVED_PATHS = [
   "/orchestrator", "/execution-logs", "/custom-pages", "/page-sections", "/pages", "/sub-companies", "/customer-profile",
   "/account-statement", "/notifications", "/pay-now", "/auto-pay",
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
-  "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/api",
+  "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/api",
 ];
 
 function PlatformHeaderBar() {
@@ -214,6 +215,7 @@ function AuthenticatedLayout() {
               <Route path="/billing/infra-credits" component={BillingInfraCreditsPage} />
               <Route path="/billing/credit-notes" component={BillingCreditNotesPage} />
               <Route path="/notifications" component={NotificationsPage} />
+              <Route path="/command-centre" component={CommandCentrePage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
               </Route>

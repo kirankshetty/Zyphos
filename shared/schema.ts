@@ -495,6 +495,33 @@ export const insertCreditNoteSchema = createInsertSchema(creditNotes).omit({ id:
 export type CreditNote = typeof creditNotes.$inferSelect;
 export type InsertCreditNote = z.infer<typeof insertCreditNoteSchema>;
 
+export const commandCentreAlerts = pgTable("command_centre_alerts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  agentId: varchar("agent_id"),
+  workflowId: varchar("workflow_id"),
+  executionLogId: varchar("execution_log_id"),
+  severity: text("severity").notNull().default("P3"),
+  title: text("title").notNull(),
+  description: text("description"),
+  category: text("category").notNull().default("error"),
+  status: text("status").notNull().default("open"),
+  channel: text("channel").notNull().default("dashboard"),
+  traceId: varchar("trace_id"),
+  inputSample: jsonb("input_sample"),
+  outputSample: jsonb("output_sample"),
+  metadata: jsonb("metadata").default({}),
+  suppressedUntil: timestamp("suppressed_until"),
+  escalatedAt: timestamp("escalated_at"),
+  acknowledgedAt: timestamp("acknowledged_at"),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertCommandCentreAlertSchema = createInsertSchema(commandCentreAlerts).omit({ id: true, createdAt: true, escalatedAt: true, acknowledgedAt: true, resolvedAt: true });
+export type CommandCentreAlert = typeof commandCentreAlerts.$inferSelect;
+export type InsertCommandCentreAlert = z.infer<typeof insertCommandCentreAlertSchema>;
+
 export const insertAutopaySettingsSchema = createInsertSchema(autopaySettings).omit({ id: true, createdAt: true, updatedAt: true });
 
 export const insertPageSectionSchema = createInsertSchema(pageSections).omit({ id: true, createdAt: true, updatedAt: true });

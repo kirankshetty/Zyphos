@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -40,6 +40,10 @@ const mainNav = [
   { title: "Leave", url: "/leave", icon: CalendarDays },
   { title: "Attendance", url: "/attendance", icon: Clock },
   { title: "Payroll", url: "/payroll", icon: DollarSign },
+];
+
+const commandCentreNav = [
+  { title: "Command Centre", url: "/command-centre", icon: Radar },
 ];
 
 const adminNav = [
@@ -102,7 +106,7 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"]
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
-  "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/command-centre", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
@@ -189,6 +193,32 @@ export function AppSidebar() {
                       asChild
                       isActive={isActive}
                       data-testid={`nav-${item.title.toLowerCase()}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        )}
+        {filterNav(commandCentreNav).length > 0 && (
+        <SidebarGroup>
+          <SidebarGroupLabel>Command Centre</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {filterNav(commandCentreNav).map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
                     >
                       <Link href={item.url}>
                         <item.icon className="w-4 h-4" />
