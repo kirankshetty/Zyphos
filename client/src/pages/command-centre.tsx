@@ -309,8 +309,8 @@ function AiResolutionAgent({ commandCentreData, isOpen, onClose }: { commandCent
       });
 
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({ message: "Failed to connect to AI agent" }));
-        throw new Error(errorBody.message || "Failed to connect to AI agent");
+        const errorBody = await response.json().catch(() => ({ message: "Failed to connect to Co-Pilot" }));
+        throw new Error(errorBody.message || "Failed to connect to Co-Pilot");
       }
 
       const reader = response.body?.getReader();
@@ -364,7 +364,7 @@ function AiResolutionAgent({ commandCentreData, isOpen, onClose }: { commandCent
         }
         return updated;
       });
-      toast({ title: "AI Agent Error", description: error.message, variant: "destructive" });
+      toast({ title: "Co-Pilot Error", description: error.message, variant: "destructive" });
     } finally {
       setIsStreaming(false);
       abortControllerRef.current = null;
@@ -413,7 +413,7 @@ function AiResolutionAgent({ commandCentreData, isOpen, onClose }: { commandCent
             </div>
             <div>
               <p className="text-sm font-medium">How can I help resolve issues?</p>
-              <p className="text-xs text-muted-foreground mt-1">I can analyze anomalies, diagnose root causes, and help fix problems in your AI agent orchestration.</p>
+              <p className="text-xs text-muted-foreground mt-1">I can analyze anomalies, diagnose root causes, and help fix problems in your AI agent orchestration as your Co-Pilot.</p>
             </div>
             <div className="space-y-2">
               <p className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Quick Actions</p>
@@ -444,7 +444,7 @@ function AiResolutionAgent({ commandCentreData, isOpen, onClose }: { commandCent
               {msg.role === "assistant" && (
                 <div className="flex items-center gap-1 mb-1">
                   <Bot className="w-3 h-3 text-primary" />
-                  <span className="text-[10px] font-medium text-primary">AI Agent</span>
+                  <span className="text-[10px] font-medium text-primary">Co-Pilot</span>
                 </div>
               )}
               <div className="text-sm whitespace-pre-wrap">{msg.content || (
@@ -567,17 +567,17 @@ export default function CommandCentrePage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold" data-testid="text-page-title">Command Centre</h1>
-            <p className="text-sm text-muted-foreground">AI Agent orchestration monitoring, observability, and alerting</p>
+            <p className="text-sm text-muted-foreground">AI orchestration monitoring, observability, and alerting</p>
           </div>
           <div className="flex items-center gap-2">
             <Button
               variant={aiPanelOpen ? "default" : "outline"}
               size="sm"
               onClick={() => setAiPanelOpen(!aiPanelOpen)}
-              data-testid="button-ai-agent"
+              data-testid="button-co-pilot"
             >
               <Sparkles className="w-4 h-4 mr-1" />
-              AI Agent
+              Co-Pilot
               {(summary.openAlerts > 0 || anomalies.length > 0) && (
                 <Badge variant="destructive" className="ml-1 text-[10px] px-1">{(summary.openAlerts || 0) + anomalies.length}</Badge>
               )}
