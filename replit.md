@@ -105,7 +105,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - `client/src/App.tsx` - Main app with routing and auth
 - `client/src/lib/auth.tsx` - Auth context provider
 - `client/src/components/app-sidebar.tsx` - Navigation sidebar with Main, Administration, Support, Notifications, Finance, Operations, Configuration, and Compliance sections
-- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, sub-companies, roles, platform-users, announcements, notifications, observability, country-payroll, invoicing, payment-methods, account-statement, customer-profile, helpdesk, email-service, ai-agents, orchestrator, execution-logs)
+- `client/src/pages/` - All page components (dashboard, employees, leave, attendance, recruitment, payroll, login, data-handling, companies, sub-companies, roles, platform-users, announcements, notifications, observability, country-payroll, invoicing, payment-methods, account-statement, customer-profile, helpdesk, email-service, ai-agents, orchestrator, execution-logs, billing-invoices, billing-infra-credits, billing-usage-details, pay-now, auto-pay)
+- Auto-invoice generation: `generatePeriodicInvoices()` runs on startup + hourly; generates invoices every 30 days from company registration date; aggregates debit transactions for each billing period; 18% tax applied; invoice numbers: AHR/{FY}/{YYYY-MM}/{seq}; idempotent via billingKey deduplication
 
 ## Database Tables
 - users, employees, leave_requests, attendance, job_postings, payroll_records

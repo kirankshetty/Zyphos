@@ -251,10 +251,130 @@ async function runDailyUsageDeductions() {
   }
 }
 
+function advanceMonth(date: Date, originalDay: number): Date {
+  const next = new Date(date);
+  next.setMonth(next.getMonth() + 1);
+  const maxDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+  next.setDate(Math.min(originalDay, maxDay));
+  return next;
+}
+
+async function generatePeriodicInvoices() {
+  try {
+    const companies = await storage.getCompanies();
+    const allInvoices = await storage.getInvoices();
+    const today = new Date();
+
+    for (const company of companies) {
+      if (!company.createdAt) continue;
+
+      const registrationDate = new Date(company.createdAt);
+      const billingDay = registrationDate.getDate();
+
+      const companyInvoices = allInvoices.filter((inv: any) => inv.companyId === company.id);
+      const existingKeys = new Set(
+        companyInvoices
+          .filter((inv: any) => inv.invoiceNumber?.startsWith("AHR/"))
+          .map((inv: any) => inv.invoiceNumber)
+      );
+
+      let lastBillingDate = new Date(registrationDate);
+      let nextBillingDate = advanceMonth(registrationDate, billingDay);
+      let generatedCount = existingKeys.size;
+
+      while (nextBillingDate <= today) {
+        const periodStart = new Date(lastBillingDate);
+        const periodEnd = new Date(nextBillingDate);
+        periodEnd.setDate(periodEnd.getDate() - 1);
+
+        const billingKey = `${nextBillingDate.getFullYear()}-${String(nextBillingDate.getMonth() + 1).padStart(2, "0")}`;
+        const fiscalYearStart = nextBillingDate.getMonth() >= 3 ? nextBillingDate.getFullYear() : nextBillingDate.getFullYear() - 1;
+        const fiscalYearEnd = fiscalYearStart + 1;
+
+        const hasExisting = Array.from(existingKeys).some(k => k.includes(billingKey));
+
+        if (!hasExisting) {
+          const transactions = await storage.getAccountTransactions(company.id);
+          const periodDebits = transactions.filter((t: any) => {
+            if (t.type !== "debit") return false;
+            const txDate = new Date(t.createdAt);
+            return txDate >= periodStart && txDate <= periodEnd;
+          });
+
+          const totalUsage = periodDebits.reduce(
+            (sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0
+          );
+
+          if (totalUsage <= 0) {
+            lastBillingDate = new Date(nextBillingDate);
+            nextBillingDate = advanceMonth(nextBillingDate, billingDay);
+            continue;
+          }
+
+          const taxRate = 18;
+          const taxAmount = totalUsage * (taxRate / 100);
+          const totalAmount = totalUsage + taxAmount;
+
+          generatedCount++;
+          const invoiceNumber = `AHR/${String(fiscalYearEnd).slice(-2)}/${billingKey}/${String(generatedCount).padStart(4, "0")}`;
+
+          const dailyBreakdown = periodDebits.filter((t: any) => t.referenceId?.startsWith("daily-usage-"));
+          const aiCharges = periodDebits.filter((t: any) => !t.referenceId?.startsWith("daily-usage-"));
+
+          const items: any[] = [];
+
+          if (dailyBreakdown.length > 0) {
+            const dailyTotal = dailyBreakdown.reduce((s: number, t: any) => s + Math.abs(parseFloat(t.amount || "0")), 0);
+            items.push({
+              description: `Platform Usage — ${dailyBreakdown.length} day(s) (${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()})`,
+              quantity: dailyBreakdown.length,
+              rate: (dailyTotal / dailyBreakdown.length).toFixed(2),
+              amount: dailyTotal.toFixed(2),
+            });
+          }
+
+          if (aiCharges.length > 0) {
+            const aiTotal = aiCharges.reduce((s: number, t: any) => s + Math.abs(parseFloat(t.amount || "0")), 0);
+            items.push({
+              description: `AI Services & Workflow Executions (${aiCharges.length} transaction(s))`,
+              quantity: aiCharges.length,
+              rate: (aiTotal / aiCharges.length).toFixed(2),
+              amount: aiTotal.toFixed(2),
+            });
+          }
+
+          await storage.createInvoice({
+            invoiceNumber,
+            companyId: company.id,
+            items,
+            subtotal: totalUsage.toFixed(2),
+            taxRate: taxRate.toFixed(2),
+            taxAmount: taxAmount.toFixed(2),
+            discount: "0.00",
+            totalAmount: totalAmount.toFixed(2),
+            currency: company.currency || "USD",
+            dueDate: nextBillingDate.toISOString().split("T")[0],
+            notes: `Billing period: ${periodStart.toLocaleDateString()} to ${periodEnd.toLocaleDateString()}. Terms: Due on Receipt.`,
+            status: "sent",
+          });
+
+          existingKeys.add(invoiceNumber);
+          console.log(`[billing] Invoice ${invoiceNumber} generated for ${company.orgName}: $${totalAmount.toFixed(2)}`);
+        }
+
+        lastBillingDate = new Date(nextBillingDate);
+        nextBillingDate = advanceMonth(nextBillingDate, billingDay);
+      }
+    }
+  } catch (e) {
+    console.error("[billing] Invoice generation failed:", e);
+  }
+}
+
 function startDailyUsageScheduler() {
-  runDailyUsageDeductions();
+  runDailyUsageDeductions().then(() => generatePeriodicInvoices());
   setInterval(() => {
-    runDailyUsageDeductions();
+    runDailyUsageDeductions().then(() => generatePeriodicInvoices());
   }, 60 * 60 * 1000);
 }
 
@@ -1021,8 +1141,12 @@ Return ONLY the JSON object, no markdown, no code blocks.`;
   });
 
   // --- Invoices ---
-  app.get("/api/invoices", requireAdmin, async (_req, res) => {
+  app.get("/api/invoices", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
     const list = await storage.getInvoices();
+    if (companyId) {
+      return res.json(list.filter((inv: any) => inv.companyId === companyId));
+    }
     res.json(list);
   });
 
