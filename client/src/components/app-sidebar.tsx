@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -51,6 +51,7 @@ const adminNav = [
   { title: "Sub-Companies", url: "/sub-companies", icon: Building },
   { title: "Platform Users", url: "/platform-users", icon: UserCog },
   { title: "Roles", url: "/roles", icon: ShieldCheck },
+  { title: "Access Control", url: "/access-control", icon: KeyRound },
 ];
 
 const notificationsNav = [
@@ -106,7 +107,7 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"]
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
-  "/command-centre", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/command-centre", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
@@ -136,6 +137,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/execution-logs": "execution-logs",
   "/customer-profile": "customer-profile",
   "/data-handling": "data-handling",
+  "/access-control": "roles",
 };
 
 export function AppSidebar() {

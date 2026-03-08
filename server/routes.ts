@@ -3117,6 +3117,81 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json({ message: "Deleted" });
   });
 
+  // --- Resource Access Mappings ---
+  app.get("/api/resource-access-mappings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const resourceType = req.query.resourceType as string | undefined;
+    if (resourceType) {
+      const mappings = await storage.getResourceAccessMappingsByType(companyId, resourceType);
+      return res.json(mappings);
+    }
+    const mappings = await storage.getResourceAccessMappings(companyId);
+    res.json(mappings);
+  });
+
+  app.post("/api/resource-access-mappings", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const { resourceType, resourceId, targetType, targetId } = req.body;
+    if (!resourceType || !resourceId || !targetType || !targetId) {
+      return res.status(400).json({ message: "resourceType, resourceId, targetType and targetId are required" });
+    }
+    const validResourceTypes = ["orchestrator", "agent", "page", "section"];
+    const validTargetTypes = ["role", "user"];
+    if (!validResourceTypes.includes(resourceType)) {
+      return res.status(400).json({ message: "Invalid resource type" });
+    }
+    if (!validTargetTypes.includes(targetType)) {
+      return res.status(400).json({ message: "Invalid target type" });
+    }
+    if (targetType === "user") {
+      const targetUser = await storage.getPlatformUser(targetId);
+      if (!targetUser || targetUser.companyId !== companyId) {
+        return res.status(400).json({ message: "User does not belong to your organisation" });
+      }
+    }
+    const mapping = await storage.createResourceAccessMapping({
+      resourceType, resourceId, targetType, targetId, companyId,
+    });
+    res.status(201).json(mapping);
+  });
+
+  app.post("/api/resource-access-mappings/bulk", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const { resourceType, resourceId, targets } = req.body;
+    if (!resourceType || !resourceId || !Array.isArray(targets)) {
+      return res.status(400).json({ message: "resourceType, resourceId and targets[] are required" });
+    }
+    for (const t of targets) {
+      if (t.targetType === "user" && t.targetId) {
+        const targetUser = await storage.getPlatformUser(t.targetId);
+        if (!targetUser || targetUser.companyId !== companyId) {
+          return res.status(400).json({ message: "One or more users do not belong to your organisation" });
+        }
+      }
+    }
+    await storage.deleteResourceAccessMappingsByResource(companyId, resourceType, resourceId);
+    const created: any[] = [];
+    for (const t of targets) {
+      if (t.targetType && t.targetId) {
+        const m = await storage.createResourceAccessMapping({
+          resourceType, resourceId, targetType: t.targetType, targetId: t.targetId, companyId,
+        });
+        created.push(m);
+      }
+    }
+    res.json(created);
+  });
+
+  app.delete("/api/resource-access-mappings/:id", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    await storage.deleteResourceAccessMappingScoped(req.params.id, companyId);
+    res.json({ message: "Deleted" });
+  });
+
   // --- Copy Orchestrator Workflow ---
   app.post("/api/ai-workflows/:id/copy", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);

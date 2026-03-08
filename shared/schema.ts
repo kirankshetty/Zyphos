@@ -397,6 +397,16 @@ export const orchestratorRoleMappings = pgTable("orchestrator_role_mappings", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+export const resourceAccessMappings = pgTable("resource_access_mappings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  resourceType: text("resource_type").notNull(),
+  resourceId: varchar("resource_id").notNull(),
+  targetType: text("target_type").notNull(),
+  targetId: varchar("target_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const notifications = pgTable("notifications", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   title: text("title").notNull(),
@@ -531,6 +541,7 @@ export type InsertPageSection = z.infer<typeof insertPageSectionSchema>;
 export const insertCustomPageSchema = createInsertSchema(customPages).omit({ id: true, createdAt: true, updatedAt: true });
 
 export const insertOrchestratorRoleMappingSchema = createInsertSchema(orchestratorRoleMappings).omit({ id: true, createdAt: true });
+export const insertResourceAccessMappingSchema = createInsertSchema(resourceAccessMappings).omit({ id: true, createdAt: true });
 export const insertNotificationSchema = createInsertSchema(notifications).omit({ id: true, createdAt: true });
 export const insertAccountTransactionSchema = createInsertSchema(accountTransactions).omit({ id: true, createdAt: true });
 
@@ -614,6 +625,8 @@ export type InsertAutopayCard = z.infer<typeof insertAutopayCardSchema>;
 export type AutopayCard = typeof autopayCards.$inferSelect;
 export type InsertAutopaySettings = z.infer<typeof insertAutopaySettingsSchema>;
 export type AutopaySettings = typeof autopaySettings.$inferSelect;
+export type InsertResourceAccessMapping = z.infer<typeof insertResourceAccessMappingSchema>;
+export type ResourceAccessMapping = typeof resourceAccessMappings.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

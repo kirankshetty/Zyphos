@@ -18,6 +18,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Attendance tracking with location
 - Payroll management
 - Company management (CRUD with logo upload via multer, short code for unique login URLs)
+- Access Control page: map Orchestrators, AI Agents, Pages, and Sections to roles/users (resource_access_mappings table, company-scoped)
 - Sub-Companies management (platform users can create/edit/delete subsidiary companies under their organization)
 - Platform Users management (CRUD, password hashing, role assignment, hashcode generation, sub-company mapping)
 - Roles management (CRUD with granular permissions)

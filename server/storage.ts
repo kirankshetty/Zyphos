@@ -6,7 +6,7 @@ import {
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
-  orchestratorRoleMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts,
+  orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -42,6 +42,7 @@ import {
   type AutopaySettings, type InsertAutopaySettings,
   type CreditNote, type InsertCreditNote,
   type CommandCentreAlert, type InsertCommandCentreAlert,
+  type ResourceAccessMapping, type InsertResourceAccessMapping,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -208,6 +209,13 @@ export interface IStorage {
   getOrchestratorRoleMappingsByWorkflow(workflowId: string, companyId: string): Promise<OrchestratorRoleMapping[]>;
   createOrchestratorRoleMapping(mapping: InsertOrchestratorRoleMapping): Promise<OrchestratorRoleMapping>;
   deleteOrchestratorRoleMapping(id: string): Promise<void>;
+
+  getResourceAccessMappings(companyId: string): Promise<ResourceAccessMapping[]>;
+  getResourceAccessMappingsByType(companyId: string, resourceType: string): Promise<ResourceAccessMapping[]>;
+  createResourceAccessMapping(mapping: InsertResourceAccessMapping): Promise<ResourceAccessMapping>;
+  deleteResourceAccessMapping(id: string): Promise<void>;
+  deleteResourceAccessMappingScoped(id: string, companyId: string): Promise<void>;
+  deleteResourceAccessMappingsByResource(companyId: string, resourceType: string, resourceId: string): Promise<void>;
 
   getNotifications(companyId?: string): Promise<Notification[]>;
   createNotification(notification: InsertNotification): Promise<Notification>;
@@ -868,6 +876,41 @@ export class DatabaseStorage implements IStorage {
 
   async deleteOrchestratorRoleMapping(id: string): Promise<void> {
     await db.delete(orchestratorRoleMappings).where(eq(orchestratorRoleMappings.id, id));
+  }
+
+  async getResourceAccessMappings(companyId: string): Promise<ResourceAccessMapping[]> {
+    return db.select().from(resourceAccessMappings).where(eq(resourceAccessMappings.companyId, companyId));
+  }
+
+  async getResourceAccessMappingsByType(companyId: string, resourceType: string): Promise<ResourceAccessMapping[]> {
+    return db.select().from(resourceAccessMappings).where(
+      and(eq(resourceAccessMappings.companyId, companyId), eq(resourceAccessMappings.resourceType, resourceType))
+    );
+  }
+
+  async createResourceAccessMapping(mapping: InsertResourceAccessMapping): Promise<ResourceAccessMapping> {
+    const [created] = await db.insert(resourceAccessMappings).values(mapping).returning();
+    return created;
+  }
+
+  async deleteResourceAccessMapping(id: string): Promise<void> {
+    await db.delete(resourceAccessMappings).where(eq(resourceAccessMappings.id, id));
+  }
+
+  async deleteResourceAccessMappingScoped(id: string, companyId: string): Promise<void> {
+    await db.delete(resourceAccessMappings).where(
+      and(eq(resourceAccessMappings.id, id), eq(resourceAccessMappings.companyId, companyId))
+    );
+  }
+
+  async deleteResourceAccessMappingsByResource(companyId: string, resourceType: string, resourceId: string): Promise<void> {
+    await db.delete(resourceAccessMappings).where(
+      and(
+        eq(resourceAccessMappings.companyId, companyId),
+        eq(resourceAccessMappings.resourceType, resourceType),
+        eq(resourceAccessMappings.resourceId, resourceId)
+      )
+    );
   }
 
   async getNotifications(companyId?: string): Promise<Notification[]> {
