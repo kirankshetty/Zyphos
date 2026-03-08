@@ -430,9 +430,26 @@ export const customPages = pgTable("custom_pages", {
   eventBindings: jsonb("event_bindings").notNull().default([]),
   publishStatus: text("publish_status").notNull().default("draft"),
   sourceType: text("source_type").default("prompt"),
+  sectionId: varchar("section_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+export const pageSections = pgTable("page_sections", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  description: text("description"),
+  icon: text("icon").default("Folder"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertPageSectionSchema = createInsertSchema(pageSections).omit({ id: true, createdAt: true, updatedAt: true });
+export type PageSection = typeof pageSections.$inferSelect;
+export type InsertPageSection = z.infer<typeof insertPageSectionSchema>;
 
 export const insertCustomPageSchema = createInsertSchema(customPages).omit({ id: true, createdAt: true, updatedAt: true });
 

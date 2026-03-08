@@ -5,7 +5,7 @@ import {
   companies, roles, platformUsers, userRoles, userHashcodes,
   announcements, countryPayrollConfigs, invoiceTemplates, invoices,
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
-  customPages, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
+  customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, notifications, accountTransactions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
@@ -28,6 +28,7 @@ import {
   type HelpdeskMessage, type InsertHelpdeskMessage,
   type EmailConfig, type InsertEmailConfig,
   type CustomPage, type InsertCustomPage,
+  type PageSection, type InsertPageSection,
   type AiAgentModule, type InsertAiAgentModule,
   type AiAgent, type InsertAiAgent,
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
@@ -147,6 +148,12 @@ export interface IStorage {
   createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
   updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
   deleteEmailConfig(id: string): Promise<void>;
+
+  getPageSections(): Promise<PageSection[]>;
+  getPageSection(id: string): Promise<PageSection | undefined>;
+  createPageSection(section: InsertPageSection): Promise<PageSection>;
+  updatePageSection(id: string, section: Partial<InsertPageSection>): Promise<PageSection | undefined>;
+  deletePageSection(id: string): Promise<void>;
 
   getCustomPages(): Promise<CustomPage[]>;
   getCustomPage(id: string): Promise<CustomPage | undefined>;
@@ -632,6 +639,29 @@ export class DatabaseStorage implements IStorage {
 
   async deleteEmailConfig(id: string): Promise<void> {
     await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
+  }
+
+  async getPageSections(): Promise<PageSection[]> {
+    return db.select().from(pageSections).orderBy(pageSections.sortOrder, pageSections.name);
+  }
+
+  async getPageSection(id: string): Promise<PageSection | undefined> {
+    const [section] = await db.select().from(pageSections).where(eq(pageSections.id, id));
+    return section;
+  }
+
+  async createPageSection(section: InsertPageSection): Promise<PageSection> {
+    const [created] = await db.insert(pageSections).values(section).returning();
+    return created;
+  }
+
+  async updatePageSection(id: string, section: Partial<InsertPageSection>): Promise<PageSection | undefined> {
+    const [updated] = await db.update(pageSections).set({ ...section, updatedAt: new Date() }).where(eq(pageSections.id, id)).returning();
+    return updated;
+  }
+
+  async deletePageSection(id: string): Promise<void> {
+    await db.delete(pageSections).where(eq(pageSections.id, id));
   }
 
   async getCustomPages(): Promise<CustomPage[]> {

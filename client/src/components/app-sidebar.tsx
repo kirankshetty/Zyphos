@@ -15,11 +15,11 @@ import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
-  Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building
+  Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
-import type { CustomPage } from "@shared/schema";
+import type { CustomPage, PageSection } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
@@ -64,6 +64,7 @@ const configurationNav = [
   { title: "AI Agents", url: "/ai-agents", icon: Bot },
   { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
   { title: "Pages", url: "/custom-pages", icon: FileText },
+  { title: "Sections", url: "/page-sections", icon: LayoutGrid },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
 ];
 
@@ -100,6 +101,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/ai-agents": "ai-agents",
   "/orchestrator": "orchestrator",
   "/custom-pages": "pages",
+  "/page-sections": "sections",
   "/execution-logs": "execution-logs",
   "/customer-profile": "customer-profile",
   "/data-handling": "data-handling",
@@ -113,6 +115,10 @@ export function AppSidebar() {
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
+  });
+
+  const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
+    queryKey: ["/api/page-sections"],
   });
 
   const hasModuleAccess = (url: string): boolean => {
@@ -351,33 +357,66 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {publishedPages.length > 0 && (
-        <SidebarGroup>
-          <SidebarGroupLabel>Custom Pages</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {publishedPages.map((page) => {
-                const pageUrl = `/pages/${page.slug}`;
-                const isActive = location === pageUrl;
+        {(() => {
+          const activeSections = pageSectionsData.filter(s => s.status === "active");
+          const sectionedPages = publishedPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
+          const unsectionedPages = publishedPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
+
+          return (
+            <>
+              {activeSections.map(section => {
+                const sectionPages = sectionedPages.filter(p => p.sectionId === section.id);
+                if (sectionPages.length === 0) return null;
                 return (
-                  <SidebarMenuItem key={page.id}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive}
-                      data-testid={`nav-page-${page.slug}`}
-                    >
-                      <Link href={pageUrl}>
-                        <FileText className="w-4 h-4" />
-                        <span>{page.name}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  <SidebarGroup key={section.id}>
+                    <SidebarGroupLabel>{section.name}</SidebarGroupLabel>
+                    <SidebarGroupContent>
+                      <SidebarMenu>
+                        {sectionPages.map(page => {
+                          const pageUrl = `/pages/${page.slug}`;
+                          const isActive = location === pageUrl;
+                          return (
+                            <SidebarMenuItem key={page.id}>
+                              <SidebarMenuButton asChild isActive={isActive} data-testid={`nav-page-${page.slug}`}>
+                                <Link href={pageUrl}>
+                                  <FileText className="w-4 h-4" />
+                                  <span>{page.name}</span>
+                                </Link>
+                              </SidebarMenuButton>
+                            </SidebarMenuItem>
+                          );
+                        })}
+                      </SidebarMenu>
+                    </SidebarGroupContent>
+                  </SidebarGroup>
                 );
               })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        )}
+              {unsectionedPages.length > 0 && (
+              <SidebarGroup>
+                <SidebarGroupLabel>Custom Pages</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {unsectionedPages.map(page => {
+                      const pageUrl = `/pages/${page.slug}`;
+                      const isActive = location === pageUrl;
+                      return (
+                        <SidebarMenuItem key={page.id}>
+                          <SidebarMenuButton asChild isActive={isActive} data-testid={`nav-page-${page.slug}`}>
+                            <Link href={pageUrl}>
+                              <FileText className="w-4 h-4" />
+                              <span>{page.name}</span>
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+              )}
+            </>
+          );
+        })()}
       </SidebarContent>
       <SidebarFooter className="p-3">
         <div className="flex items-center gap-3 p-2 rounded-md">

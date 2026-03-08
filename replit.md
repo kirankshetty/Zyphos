@@ -57,9 +57,15 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
   - Publish/unpublish workflow for page deployment
   - Menu section assignment (Main, Administration, Finance, Support, Operations, Configuration)
   - JSON content editor for advanced customization
-  - DB table: custom_pages (id, name, slug, description, page_type, menu_section, menu_icon, content JSONB, event_bindings JSONB, publish_status, source_type, created_at, updated_at)
+  - DB table: custom_pages (id, name, slug, description, page_type, menu_section, menu_icon, content JSONB, event_bindings JSONB, publish_status, source_type, section_id, created_at, updated_at)
   - Architecture info panel showing design principles (Modularity, State Management, Error Handling, Scalability, Deployment)
   - Resume workflow after human review completion
+- Page Sections (/page-sections):
+  - CRUD management for organizing custom pages into sidebar sections
+  - DB table: page_sections (id, name, slug, description, icon, sort_order, status, created_at, updated_at)
+  - Pages can be assigned to sections via Section dropdown in the page editor
+  - Published pages grouped by their assigned section in sidebar; unsectioned pages fall under "Custom Pages"
+  - Only active sections with assigned published pages appear in sidebar
 - Orchestrator publish/pause system (super admin publishes/pauses workflows; platform users see only published workflows and can subscribe/unsubscribe/copy)
 - Orchestrator-to-Role mapping (platform users can map subscribed/local orchestrators to roles)
 

@@ -29,6 +29,7 @@ import AiAgentsPage from "@/pages/ai-agents";
 import OrchestratorPage from "@/pages/orchestrator";
 import ExecutionLogsPage from "@/pages/execution-logs";
 import CustomPagesPage from "@/pages/custom-pages";
+import PageSectionsPage from "@/pages/page-sections";
 import PageRenderer from "@/pages/page-renderer";
 import SubCompaniesPage from "@/pages/sub-companies";
 import CustomerProfilePage from "@/pages/customer-profile";
@@ -42,7 +43,7 @@ const RESERVED_PATHS = [
   "/payroll", "/data-handling", "/companies", "/roles", "/platform-users",
   "/announcements", "/observability", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
-  "/orchestrator", "/execution-logs", "/custom-pages", "/pages", "/sub-companies", "/customer-profile",
+  "/orchestrator", "/execution-logs", "/custom-pages", "/page-sections", "/pages", "/sub-companies", "/customer-profile",
   "/account-statement", "/notifications", "/api",
 ];
 
@@ -123,6 +124,7 @@ function AuthenticatedLayout() {
               <Route path="/orchestrator" component={OrchestratorPage} />
               <Route path="/execution-logs" component={ExecutionLogsPage} />
               <Route path="/custom-pages" component={CustomPagesPage} />
+              <Route path="/page-sections" component={PageSectionsPage} />
               <Route path="/sub-companies" component={SubCompaniesPage} />
               <Route path="/customer-profile" component={CustomerProfilePage} />
               <Route path="/account-statement" component={AccountStatementPage} />

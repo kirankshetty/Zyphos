@@ -16,7 +16,7 @@ import {
   insertAnnouncementSchema, insertCountryPayrollConfigSchema,
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
-  insertCustomPageSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
+  insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles,
 } from "@shared/schema";
 import { pool, db } from "./db";
@@ -1425,6 +1425,30 @@ Ticket Details:
     } catch (error: any) {
       res.status(500).json({ message: "AI response failed" });
     }
+  });
+
+  // --- Page Sections ---
+  app.get("/api/page-sections", requireAdmin, async (_req, res) => {
+    const sections = await storage.getPageSections();
+    res.json(sections);
+  });
+
+  app.post("/api/page-sections", requireAdmin, async (req, res) => {
+    const parsed = insertPageSectionSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+    const section = await storage.createPageSection(parsed.data);
+    res.status(201).json(section);
+  });
+
+  app.patch("/api/page-sections/:id", requireAdmin, async (req, res) => {
+    const section = await storage.updatePageSection(req.params.id, req.body);
+    if (!section) return res.status(404).json({ message: "Section not found" });
+    res.json(section);
+  });
+
+  app.delete("/api/page-sections/:id", requireAdmin, async (req, res) => {
+    await storage.deletePageSection(req.params.id);
+    res.json({ message: "Deleted" });
   });
 
   // --- Custom Pages ---

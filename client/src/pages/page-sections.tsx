@@ -1,0 +1,386 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { PageSection } from "@shared/schema";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Folder,
+  Plus,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  GripVertical,
+  LayoutGrid,
+  FileText,
+} from "lucide-react";
+
+const ICON_OPTIONS = [
+  "Folder", "LayoutGrid", "FileText", "Users", "BarChart3", "ClipboardList",
+  "Settings", "Activity", "Calendar", "DollarSign", "Shield", "Briefcase",
+  "Heart", "Star", "Layers", "Package", "Globe", "Zap", "BookOpen", "Target",
+];
+
+export default function PageSectionsPage() {
+  const { toast } = useToast();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingSection, setEditingSection] = useState<PageSection | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  const [formName, setFormName] = useState("");
+  const [formSlug, setFormSlug] = useState("");
+  const [formDescription, setFormDescription] = useState("");
+  const [formIcon, setFormIcon] = useState("Folder");
+  const [formSortOrder, setFormSortOrder] = useState("0");
+  const [formStatus, setFormStatus] = useState("active");
+
+  const { data: sections = [], isLoading } = useQuery<PageSection[]>({
+    queryKey: ["/api/page-sections"],
+  });
+
+  const { data: pages = [] } = useQuery<any[]>({
+    queryKey: ["/api/custom-pages"],
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", "/api/page-sections", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/page-sections"] });
+      toast({ title: "Section created" });
+      closeDialog();
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+      const res = await apiRequest("PATCH", `/api/page-sections/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/page-sections"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      toast({ title: "Section updated" });
+      closeDialog();
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/page-sections/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/page-sections"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      toast({ title: "Section deleted" });
+      setDeleteConfirmId(null);
+    },
+    onError: (err: any) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  function openCreate() {
+    setEditingSection(null);
+    setFormName("");
+    setFormSlug("");
+    setFormDescription("");
+    setFormIcon("Folder");
+    setFormSortOrder("0");
+    setFormStatus("active");
+    setDialogOpen(true);
+  }
+
+  function openEdit(section: PageSection) {
+    setEditingSection(section);
+    setFormName(section.name);
+    setFormSlug(section.slug);
+    setFormDescription(section.description || "");
+    setFormIcon(section.icon || "Folder");
+    setFormSortOrder(String(section.sortOrder));
+    setFormStatus(section.status);
+    setDialogOpen(true);
+  }
+
+  function closeDialog() {
+    setDialogOpen(false);
+    setEditingSection(null);
+  }
+
+  function generateSlug(name: string) {
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  }
+
+  function handleNameChange(name: string) {
+    setFormName(name);
+    if (!editingSection) {
+      setFormSlug(generateSlug(name));
+    }
+  }
+
+  function handleSubmit() {
+    if (!formName.trim() || !formSlug.trim()) {
+      toast({ title: "Name and slug are required", variant: "destructive" });
+      return;
+    }
+    const data = {
+      name: formName.trim(),
+      slug: formSlug.trim(),
+      description: formDescription.trim() || null,
+      icon: formIcon,
+      sortOrder: parseInt(formSortOrder) || 0,
+      status: formStatus,
+    };
+    if (editingSection) {
+      updateMutation.mutate({ id: editingSection.id, data });
+    } else {
+      createMutation.mutate(data);
+    }
+  }
+
+  function getPageCount(sectionId: string) {
+    return pages.filter((p: any) => p.sectionId === sectionId).length;
+  }
+
+  const isPending = createMutation.isPending || updateMutation.isPending;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">
+            <LayoutGrid className="w-6 h-6" />
+            Sections
+          </h1>
+          <p className="text-muted-foreground mt-1">Organise your published pages into sidebar sections</p>
+        </div>
+        <Button onClick={openCreate} data-testid="button-create-section">
+          <Plus className="w-4 h-4 mr-2" />
+          Create Section
+        </Button>
+      </div>
+
+      {isLoading ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map(i => (
+            <Card key={i}><CardContent className="p-5"><Skeleton className="h-20" /></CardContent></Card>
+          ))}
+        </div>
+      ) : sections.length === 0 ? (
+        <Card>
+          <CardContent className="p-12 text-center">
+            <Folder className="w-12 h-12 mx-auto text-muted-foreground/40 mb-3" />
+            <h3 className="font-semibold text-lg mb-1">No sections yet</h3>
+            <p className="text-muted-foreground text-sm mb-4">
+              Create sections to organise your custom pages in the sidebar
+            </p>
+            <Button onClick={openCreate} data-testid="button-create-section-empty">
+              <Plus className="w-4 h-4 mr-2" />
+              Create First Section
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {sections.map((section) => {
+            const pageCount = getPageCount(section.id);
+            return (
+              <Card key={section.id} data-testid={`card-section-${section.id}`}>
+                <CardContent className="p-5">
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
+                        <Folder className="w-5 h-5 text-primary" />
+                      </div>
+                      <div>
+                        <h3 className="font-semibold" data-testid={`text-section-name-${section.id}`}>{section.name}</h3>
+                        <p className="text-xs text-muted-foreground">/{section.slug}</p>
+                      </div>
+                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon" className="h-8 w-8" data-testid={`button-section-menu-${section.id}`}>
+                          <MoreVertical className="w-4 h-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => openEdit(section)} data-testid={`button-edit-section-${section.id}`}>
+                          <Pencil className="w-4 h-4 mr-2" />
+                          Edit
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setDeleteConfirmId(section.id)}
+                          className="text-destructive"
+                          data-testid={`button-delete-section-${section.id}`}
+                        >
+                          <Trash2 className="w-4 h-4 mr-2" />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                  {section.description && (
+                    <p className="text-sm text-muted-foreground mt-3 line-clamp-2">{section.description}</p>
+                  )}
+                  <div className="flex items-center gap-2 mt-3">
+                    <Badge variant={section.status === "active" ? "default" : "secondary"}>
+                      {section.status}
+                    </Badge>
+                    <Badge variant="outline" className="gap-1">
+                      <FileText className="w-3 h-3" />
+                      {pageCount} {pageCount === 1 ? "page" : "pages"}
+                    </Badge>
+                    <Badge variant="outline" className="gap-1">
+                      <GripVertical className="w-3 h-3" />
+                      Order: {section.sortOrder}
+                    </Badge>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editingSection ? "Edit Section" : "Create Section"}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-2">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input
+                value={formName}
+                onChange={(e) => handleNameChange(e.target.value)}
+                placeholder="e.g. HR Reports"
+                data-testid="input-section-name"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Slug</Label>
+              <Input
+                value={formSlug}
+                onChange={(e) => setFormSlug(e.target.value)}
+                placeholder="e.g. hr-reports"
+                data-testid="input-section-slug"
+              />
+              <p className="text-xs text-muted-foreground">Used as a unique identifier</p>
+            </div>
+            <div className="space-y-2">
+              <Label>Description</Label>
+              <Textarea
+                value={formDescription}
+                onChange={(e) => setFormDescription(e.target.value)}
+                placeholder="Describe this section..."
+                rows={2}
+                data-testid="input-section-description"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Icon</Label>
+                <Select value={formIcon} onValueChange={setFormIcon}>
+                  <SelectTrigger data-testid="select-section-icon">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ICON_OPTIONS.map(icon => (
+                      <SelectItem key={icon} value={icon}>{icon}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Sort Order</Label>
+                <Input
+                  type="number"
+                  value={formSortOrder}
+                  onChange={(e) => setFormSortOrder(e.target.value)}
+                  data-testid="input-section-sort-order"
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select value={formStatus} onValueChange={setFormStatus}>
+                <SelectTrigger data-testid="select-section-status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="inactive">Inactive</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={closeDialog} data-testid="button-cancel-section">
+                Cancel
+              </Button>
+              <Button onClick={handleSubmit} disabled={isPending} data-testid="button-save-section">
+                {isPending ? "Saving..." : editingSection ? "Update" : "Create"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteConfirmId} onOpenChange={() => setDeleteConfirmId(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Section</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Are you sure you want to delete this section? Pages assigned to this section will become unassigned.
+          </p>
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="outline" onClick={() => setDeleteConfirmId(null)} data-testid="button-cancel-delete">
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteConfirmId && deleteMutation.mutate(deleteConfirmId)}
+              disabled={deleteMutation.isPending}
+              data-testid="button-confirm-delete"
+            >
+              {deleteMutation.isPending ? "Deleting..." : "Delete"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

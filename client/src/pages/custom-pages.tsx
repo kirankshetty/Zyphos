@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { CustomPage, AiAgent, AiOrchestratorWorkflow } from "@shared/schema";
+import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -240,6 +240,7 @@ export default function CustomPagesPage() {
   const [editPageType, setEditPageType] = useState("interface");
   const [editMenuSection, setEditMenuSection] = useState("Main");
   const [editMenuIcon, setEditMenuIcon] = useState("FileText");
+  const [editSectionId, setEditSectionId] = useState("");
   const [editContent, setEditContent] = useState<any>({});
   const [editEventBindings, setEditEventBindings] = useState<any[]>([]);
   const [editTab, setEditTab] = useState("design");
@@ -262,6 +263,10 @@ export default function CustomPagesPage() {
 
   const { data: workflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: ["/api/ai-workflows"],
+  });
+
+  const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
+    queryKey: ["/api/page-sections"],
   });
 
   const createMutation = useMutation({
@@ -338,6 +343,7 @@ export default function CustomPagesPage() {
     setEditPageType(page.pageType);
     setEditMenuSection(page.menuSection);
     setEditMenuIcon(page.menuIcon || "FileText");
+    setEditSectionId((page as any).sectionId || "");
     setEditContent(page.content || {});
     setEditEventBindings((page.eventBindings as any[]) || []);
     setEditTab("design");
@@ -372,6 +378,7 @@ export default function CustomPagesPage() {
         pageType: editPageType,
         menuSection: editMenuSection,
         menuIcon: editMenuIcon,
+        sectionId: editSectionId || null,
         content: editContent,
         eventBindings: editEventBindings,
       },
@@ -598,6 +605,19 @@ export default function CustomPagesPage() {
                       {ICON_OPTIONS.map(icon => <SelectItem key={icon} value={icon}>{icon}</SelectItem>)}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Section</Label>
+                  <Select value={editSectionId || "__none__"} onValueChange={(v) => setEditSectionId(v === "__none__" ? "" : v)}>
+                    <SelectTrigger data-testid="select-edit-section"><SelectValue placeholder="No section" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">No Section</SelectItem>
+                      {pageSectionsData.filter(s => s.status === "active").map(s => (
+                        <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">Assign to a section to group in sidebar</p>
                 </div>
               </div>
             </TabsContent>
