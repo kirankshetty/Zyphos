@@ -29,6 +29,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Separator } from "@/components/ui/separator";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Folder,
   Plus,
@@ -38,6 +41,7 @@ import {
   GripVertical,
   LayoutGrid,
   FileText,
+  Search,
 } from "lucide-react";
 
 const ICON_OPTIONS = [
@@ -58,6 +62,8 @@ export default function PageSectionsPage() {
   const [formIcon, setFormIcon] = useState("Folder");
   const [formSortOrder, setFormSortOrder] = useState("0");
   const [formStatus, setFormStatus] = useState("active");
+  const [selectedPageIds, setSelectedPageIds] = useState<string[]>([]);
+  const [pageSearchQuery, setPageSearchQuery] = useState("");
 
   const { data: sections = [], isLoading } = useQuery<PageSection[]>({
     queryKey: ["/api/page-sections"],
@@ -98,6 +104,17 @@ export default function PageSectionsPage() {
     },
   });
 
+  const assignPagesMutation = useMutation({
+    mutationFn: async ({ sectionId, pageIds }: { sectionId: string; pageIds: string[] }) => {
+      const res = await apiRequest("POST", `/api/page-sections/${sectionId}/assign-pages`, { pageIds });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       await apiRequest("DELETE", `/api/page-sections/${id}`);
@@ -121,6 +138,8 @@ export default function PageSectionsPage() {
     setFormIcon("Folder");
     setFormSortOrder("0");
     setFormStatus("active");
+    setSelectedPageIds([]);
+    setPageSearchQuery("");
     setDialogOpen(true);
   }
 
@@ -132,6 +151,8 @@ export default function PageSectionsPage() {
     setFormIcon(section.icon || "Folder");
     setFormSortOrder(String(section.sortOrder));
     setFormStatus(section.status);
+    setSelectedPageIds(pages.filter((p: any) => p.sectionId === section.id).map((p: any) => p.id));
+    setPageSearchQuery("");
     setDialogOpen(true);
   }
 
@@ -151,7 +172,7 @@ export default function PageSectionsPage() {
     }
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (!formName.trim() || !formSlug.trim()) {
       toast({ title: "Name and slug are required", variant: "destructive" });
       return;
@@ -165,11 +186,32 @@ export default function PageSectionsPage() {
       status: formStatus,
     };
     if (editingSection) {
-      updateMutation.mutate({ id: editingSection.id, data });
+      updateMutation.mutate({ id: editingSection.id, data }, {
+        onSuccess: () => {
+          assignPagesMutation.mutate({ sectionId: editingSection.id, pageIds: selectedPageIds });
+        },
+      });
     } else {
-      createMutation.mutate(data);
+      createMutation.mutate(data, {
+        onSuccess: (newSection: any) => {
+          if (selectedPageIds.length > 0) {
+            assignPagesMutation.mutate({ sectionId: newSection.id, pageIds: selectedPageIds });
+          }
+        },
+      });
     }
   }
+
+  function togglePageSelection(pageId: string) {
+    setSelectedPageIds(prev =>
+      prev.includes(pageId) ? prev.filter(id => id !== pageId) : [...prev, pageId]
+    );
+  }
+
+  const availablePages = pages.filter((p: any) => {
+    const matchesSearch = !pageSearchQuery || p.name.toLowerCase().includes(pageSearchQuery.toLowerCase());
+    return matchesSearch;
+  });
 
   function getPageCount(sectionId: string) {
     return pages.filter((p: any) => p.sectionId === sectionId).length;
@@ -276,7 +318,7 @@ export default function PageSectionsPage() {
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingSection ? "Edit Section" : "Create Section"}</DialogTitle>
           </DialogHeader>
@@ -346,6 +388,75 @@ export default function PageSectionsPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            <Separator />
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-base font-semibold">Map Pages</Label>
+                <Badge variant="outline" data-testid="badge-selected-count">
+                  {selectedPageIds.length} selected
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Select the custom pages that should appear under this section in the sidebar
+              </p>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  value={pageSearchQuery}
+                  onChange={(e) => setPageSearchQuery(e.target.value)}
+                  placeholder="Search pages..."
+                  className="pl-9"
+                  data-testid="input-search-pages"
+                />
+              </div>
+              <ScrollArea className="h-[200px] rounded-md border">
+                <div className="p-2 space-y-1">
+                  {pages.length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-6">No custom pages created yet</p>
+                  ) : availablePages.length === 0 ? (
+                    <p className="text-sm text-muted-foreground text-center py-6">No matching pages found</p>
+                  ) : (
+                    availablePages.map((page: any) => {
+                      const isSelected = selectedPageIds.includes(page.id);
+                      const isAssignedElsewhere = page.sectionId && page.sectionId !== editingSection?.id;
+                      const assignedSection = isAssignedElsewhere ? sections.find(s => s.id === page.sectionId) : null;
+                      return (
+                        <label
+                          key={page.id}
+                          className={`flex items-center gap-3 p-2.5 rounded-md cursor-pointer transition-colors ${isSelected ? "bg-primary/5 border border-primary/20" : "hover:bg-muted/50"}`}
+                          data-testid={`checkbox-page-${page.id}`}
+                        >
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={() => togglePageSelection(page.id)}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <FileText className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                              <span className="text-sm font-medium truncate">{page.name}</span>
+                            </div>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <span className="text-xs text-muted-foreground">/{page.slug}</span>
+                              <Badge variant={page.publishStatus === "published" ? "default" : "secondary"} className="text-[10px] px-1.5 py-0 h-4">
+                                {page.publishStatus}
+                              </Badge>
+                              {assignedSection && (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">
+                                  in: {assignedSection.name}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={closeDialog} data-testid="button-cancel-section">
                 Cancel

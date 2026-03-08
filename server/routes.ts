@@ -1451,6 +1451,23 @@ Ticket Details:
     res.json({ message: "Deleted" });
   });
 
+  app.post("/api/page-sections/:id/assign-pages", requireAdmin, async (req, res) => {
+    const { pageIds } = req.body;
+    if (!Array.isArray(pageIds)) return res.status(400).json({ message: "pageIds must be an array" });
+    const sectionId = req.params.id;
+    const section = await storage.getPageSection(sectionId);
+    if (!section) return res.status(404).json({ message: "Section not found" });
+    const allPages = await storage.getCustomPages();
+    for (const page of allPages) {
+      if (pageIds.includes(page.id) && (page as any).sectionId !== sectionId) {
+        await storage.updateCustomPage(page.id, { sectionId } as any);
+      } else if (!pageIds.includes(page.id) && (page as any).sectionId === sectionId) {
+        await storage.updateCustomPage(page.id, { sectionId: null } as any);
+      }
+    }
+    res.json({ message: "Pages assigned" });
+  });
+
   // --- Custom Pages ---
   app.get("/api/custom-pages", requireAdmin, async (_req, res) => {
     const pages = await storage.getCustomPages();
