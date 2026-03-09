@@ -1142,16 +1142,23 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   app.post("/api/country-payroll", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
-    const parsed = insertCountryPayrollConfigSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const data: any = { ...parsed.data };
-    if (companyId) {
-      data.companyId = companyId;
-      data.publishStatus = "draft";
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const parsed = insertCountryPayrollConfigSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+      const data: any = { ...parsed.data };
+      if (companyId) {
+        data.companyId = companyId;
+        data.publishStatus = "draft";
+      }
+      const config = await storage.createCountryPayrollConfig(data);
+      res.status(201).json(config);
+    } catch (error: any) {
+      if (error.code === "23505") {
+        return res.status(409).json({ message: "A payroll configuration for this country already exists" });
+      }
+      res.status(500).json({ message: error.message || "Internal Server Error" });
     }
-    const config = await storage.createCountryPayrollConfig(data);
-    res.status(201).json(config);
   });
 
   app.patch("/api/country-payroll/:id", requireAdmin, async (req, res) => {
