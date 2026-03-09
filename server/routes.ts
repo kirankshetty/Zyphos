@@ -1142,9 +1142,15 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   app.post("/api/country-payroll", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
     const parsed = insertCountryPayrollConfigSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const config = await storage.createCountryPayrollConfig(parsed.data);
+    const data: any = { ...parsed.data };
+    if (companyId) {
+      data.companyId = companyId;
+      data.publishStatus = "draft";
+    }
+    const config = await storage.createCountryPayrollConfig(data);
     res.status(201).json(config);
   });
 

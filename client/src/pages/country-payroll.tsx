@@ -673,18 +673,16 @@ export default function CountryPayrollPage() {
             Manage payroll configurations for different countries with AI-powered calculation engines
           </p>
         </div>
-        {!isPlatformUser && (
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setCalculatorOpen(true)} disabled={!configs?.length} data-testid="button-salary-calculator">
-              <Calculator className="mr-2 h-4 w-4" />
-              Salary Calculator
-            </Button>
-            <Button onClick={openCreate} data-testid="button-create-config">
-              <Plus className="mr-2 h-4 w-4" />
-              Add Country
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setCalculatorOpen(true)} disabled={!configs?.length} data-testid="button-salary-calculator">
+            <Calculator className="mr-2 h-4 w-4" />
+            Salary Calculator
+          </Button>
+          <Button onClick={openCreate} data-testid="button-create-config">
+            <Plus className="mr-2 h-4 w-4" />
+            Add Country
+          </Button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -701,13 +699,11 @@ export default function CountryPayrollPage() {
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Globe className="h-12 w-12 text-muted-foreground mb-4" />
             <p className="text-muted-foreground" data-testid="text-empty-state">
-              {isPlatformUser ? "No published payroll configurations available" : "No country payroll configurations yet"}
+              No country payroll configurations yet
             </p>
-            {!isPlatformUser && (
-              <Button className="mt-4" onClick={openCreate} data-testid="button-empty-create">
-                <Plus className="mr-2 h-4 w-4" />Add Country
-              </Button>
-            )}
+            <Button className="mt-4" onClick={openCreate} data-testid="button-empty-create">
+              <Plus className="mr-2 h-4 w-4" />Add Country
+            </Button>
           </CardContent>
         </Card>
       ) : (
@@ -772,6 +768,19 @@ export default function CountryPayrollPage() {
                   {isPlatformUser ? (
                     (config as any).companyId ? (
                       <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => generateEngineMutation.mutate(config)}
+                          disabled={generatingFor === config.id || generateEngineMutation.isPending}
+                          data-testid={`button-generate-engine-local-${config.id}`}
+                        >
+                          {generatingFor === config.id ? (
+                            <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
+                          ) : (
+                            <><Sparkles className="h-3 w-3 mr-1" />AI Engine</>
+                          )}
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
