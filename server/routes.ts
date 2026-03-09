@@ -1078,9 +1078,14 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Country Payroll Config ---
-  app.get("/api/country-payroll", requireAdmin, async (_req, res) => {
-    const list = await storage.getCountryPayrollConfigs();
-    res.json(list);
+  app.get("/api/country-payroll", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const all = await storage.getCountryPayrollConfigs();
+    if (companyId) {
+      res.json(all.filter((c: any) => c.companyId === companyId));
+    } else {
+      res.json(all.filter((c: any) => !c.companyId));
+    }
   });
 
   app.get("/api/country-payroll/published", requireAdmin, async (req, res) => {
