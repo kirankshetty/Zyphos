@@ -421,6 +421,11 @@ export default function CountryPayrollPage() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [generatingFor, setGeneratingFor] = useState<string | null>(null);
+  const [createMode, setCreateMode] = useState<"prompt" | "manual">("prompt");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [documentContent, setDocumentContent] = useState("");
+  const [showDocumentInput, setShowDocumentInput] = useState(false);
+  const [aiGeneratedPreview, setAiGeneratedPreview] = useState<any>(null);
 
   const { data: configs, isLoading } = useQuery<CountryPayrollConfig[]>({
     queryKey: [isPlatformUser ? "/api/country-payroll/published" : "/api/country-payroll"],
@@ -567,6 +572,36 @@ export default function CountryPayrollPage() {
     },
   });
 
+  const generateFromPromptMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/country-payroll/generate-from-prompt", {
+        prompt: aiPrompt,
+        documentContent: documentContent || undefined,
+      });
+      return await res.json();
+    },
+    onSuccess: (result: any) => {
+      setAiGeneratedPreview(result);
+      setFormData({
+        countryCode: result.countryCode || "",
+        countryName: result.countryName || "",
+        currency: result.currency || "",
+        taxStructure: JSON.stringify(result.taxStructure || {}, null, 2),
+        salaryComponents: JSON.stringify(result.salaryComponents || [], null, 2),
+        deductions: JSON.stringify(result.deductions || [], null, 2),
+        statutoryRequirements: JSON.stringify(result.statutoryRequirements || [], null, 2),
+        fiscalYearStart: result.fiscalYearStart || "January",
+        payFrequency: result.payFrequency || "monthly",
+        status: "active",
+      });
+      setCreateMode("manual");
+      toast({ title: "Configuration generated", description: "Review the generated configuration below and save when ready." });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Generation failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   const generateForFormMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/country-payroll/generate-engine", {
@@ -596,25 +631,36 @@ export default function CountryPayrollPage() {
     setDialogOpen(false);
     setEditingId(null);
     setFormData(defaultFormData);
+    setCreateMode("prompt");
+    setAiPrompt("");
+    setDocumentContent("");
+    setShowDocumentInput(false);
+    setAiGeneratedPreview(null);
   }
 
   function openCreate() {
     setFormData(defaultFormData);
     setEditingId(null);
+    setCreateMode("prompt");
+    setAiPrompt("");
+    setDocumentContent("");
+    setShowDocumentInput(false);
+    setAiGeneratedPreview(null);
     setDialogOpen(true);
   }
 
   function openEdit(config: CountryPayrollConfig) {
     setEditingId(config.id);
+    setCreateMode("manual");
     setFormData({
       countryCode: config.countryCode,
       countryName: config.countryName,
-      currency: config.currency,
+      currency: config.currency || "",
       taxStructure: JSON.stringify(config.taxStructure, null, 2),
       salaryComponents: JSON.stringify(config.salaryComponents, null, 2),
       deductions: JSON.stringify(config.deductions, null, 2),
       statutoryRequirements: JSON.stringify(config.statutoryRequirements, null, 2),
-      fiscalYearStart: config.fiscalYearStart,
+      fiscalYearStart: config.fiscalYearStart || "January",
       payFrequency: config.payFrequency,
       status: config.status,
     });
@@ -747,15 +793,19 @@ export default function CountryPayrollPage() {
                   </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Badge variant="outline" data-testid={`badge-currency-${config.id}`}>
-                    <Banknote className="mr-1 h-3 w-3" />{config.currency}
-                  </Badge>
+                  {config.currency && (
+                    <Badge variant="outline" data-testid={`badge-currency-${config.id}`}>
+                      <Banknote className="mr-1 h-3 w-3" />{config.currency}
+                    </Badge>
+                  )}
                   <Badge variant="outline" data-testid={`badge-frequency-${config.id}`}>
                     <Clock className="mr-1 h-3 w-3" />{config.payFrequency}
                   </Badge>
-                  <Badge variant="outline" data-testid={`badge-fiscal-${config.id}`}>
-                    <CalendarDays className="mr-1 h-3 w-3" />{config.fiscalYearStart}
-                  </Badge>
+                  {config.fiscalYearStart && (
+                    <Badge variant="outline" data-testid={`badge-fiscal-${config.id}`}>
+                      <CalendarDays className="mr-1 h-3 w-3" />{config.fiscalYearStart}
+                    </Badge>
+                  )}
                 </div>
 
                 {hasEngineData(config) && (
@@ -902,161 +952,249 @@ export default function CountryPayrollPage() {
               {editingId ? "Edit Country Payroll Config" : "Add Country Payroll Config"}
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+
+          {!editingId && createMode === "prompt" ? (
+            <div className="space-y-4">
+              <div className="rounded-lg border bg-primary/5 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-primary" />
+                  <p className="font-medium text-sm">AI-Powered Configuration</p>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Describe the country payroll you want to set up. The AI will generate tax structures, salary components, deductions, and statutory requirements.
+                </p>
+              </div>
+
               <div className="space-y-2">
-                <Label htmlFor="countryCode">Country Code</Label>
-                <Input
-                  id="countryCode"
-                  value={formData.countryCode}
-                  onChange={(e) => setFormData({ ...formData, countryCode: e.target.value })}
-                  placeholder="e.g. US, IN, GB"
-                  data-testid="input-country-code"
+                <Label htmlFor="aiPrompt">Describe your payroll configuration</Label>
+                <Textarea
+                  id="aiPrompt"
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  rows={4}
+                  placeholder="e.g. Create a payroll configuration for India with all statutory deductions like PF, ESI, Professional Tax, and income tax slabs under the new tax regime. Include HRA, DA, and other standard allowances."
+                  data-testid="textarea-ai-prompt"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="countryName">Country Name</Label>
-                <Input
-                  id="countryName"
-                  value={formData.countryName}
-                  onChange={(e) => setFormData({ ...formData, countryName: e.target.value })}
-                  placeholder="e.g. United States"
-                  data-testid="input-country-name"
-                />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="currency">Currency</Label>
-                <Input
-                  id="currency"
-                  value={formData.currency}
-                  onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
-                  placeholder="e.g. USD, INR, GBP"
-                  data-testid="input-currency"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="status">Status</Label>
-                <Select
-                  value={formData.status}
-                  onValueChange={(v) => setFormData({ ...formData, status: v })}
-                >
-                  <SelectTrigger data-testid="select-status"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="active">Active</SelectItem>
-                    <SelectItem value="inactive">Inactive</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="fiscalYearStart">Fiscal Year Start</Label>
-                <Select
-                  value={formData.fiscalYearStart}
-                  onValueChange={(v) => setFormData({ ...formData, fiscalYearStart: v })}
-                >
-                  <SelectTrigger data-testid="select-fiscal-year"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {MONTHS.map((month) => (
-                      <SelectItem key={month} value={month}>{month}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="payFrequency">Pay Frequency</Label>
-                <Select
-                  value={formData.payFrequency}
-                  onValueChange={(v) => setFormData({ ...formData, payFrequency: v })}
-                >
-                  <SelectTrigger data-testid="select-pay-frequency"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {PAY_FREQUENCIES.map((freq) => (
-                      <SelectItem key={freq.value} value={freq.value}>{freq.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <Separator />
-
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">Payroll Engine Configuration</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => generateForFormMutation.mutate()}
-                disabled={!formData.countryCode || !formData.countryName || !formData.currency || generateForFormMutation.isPending}
-                data-testid="button-generate-in-form"
-              >
-                {generateForFormMutation.isPending ? (
-                  <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
-                ) : (
-                  <><Sparkles className="h-3 w-3 mr-1" />Generate with AI</>
+                <div className="flex items-center justify-between">
+                  <Label className="text-sm">Reference Document (optional)</Label>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowDocumentInput(!showDocumentInput)}
+                      data-testid="button-toggle-document"
+                    >
+                      <FileText className="h-3.5 w-3.5 mr-1" />
+                      {showDocumentInput ? "Hide" : "Import / Paste Document"}
+                    </Button>
+                  </div>
+                </div>
+                {showDocumentInput && (
+                  <Textarea
+                    value={documentContent}
+                    onChange={(e) => setDocumentContent(e.target.value)}
+                    rows={6}
+                    placeholder="Paste your payroll specifications, government gazette content, tax rules document, or any reference material here..."
+                    className="font-mono text-sm"
+                    data-testid="textarea-document-content"
+                  />
                 )}
-              </Button>
-            </div>
+              </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="taxStructure">Tax Structure (JSON)</Label>
-              <Textarea
-                id="taxStructure"
-                value={formData.taxStructure}
-                onChange={(e) => setFormData({ ...formData, taxStructure: e.target.value })}
-                rows={4}
-                className="font-mono text-sm"
-                data-testid="textarea-tax-structure"
-              />
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={() => { setCreateMode("manual"); }} data-testid="button-switch-manual">
+                  Manual Entry
+                </Button>
+                <Button variant="outline" onClick={closeDialog} data-testid="button-cancel">Cancel</Button>
+                <Button
+                  onClick={() => generateFromPromptMutation.mutate()}
+                  disabled={(!aiPrompt.trim() && !documentContent.trim()) || generateFromPromptMutation.isPending}
+                  data-testid="button-generate-config"
+                >
+                  {generateFromPromptMutation.isPending ? (
+                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Generating...</>
+                  ) : (
+                    <><Sparkles className="h-4 w-4 mr-2" />Generate Configuration</>
+                  )}
+                </Button>
+              </DialogFooter>
             </div>
+          ) : (
+            <div className="space-y-4">
+              {aiGeneratedPreview && !editingId && (
+                <div className="rounded-lg border border-green-200 bg-green-50 dark:bg-green-950/20 dark:border-green-800 p-3 flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-green-600 flex-shrink-0" />
+                  <p className="text-sm text-green-700 dark:text-green-400">AI-generated configuration — review and edit before saving.</p>
+                </div>
+              )}
 
-            <div className="space-y-2">
-              <Label htmlFor="salaryComponents">Salary Components (JSON)</Label>
-              <Textarea
-                id="salaryComponents"
-                value={formData.salaryComponents}
-                onChange={(e) => setFormData({ ...formData, salaryComponents: e.target.value })}
-                rows={4}
-                className="font-mono text-sm"
-                data-testid="textarea-salary-components"
-              />
-            </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="countryCode">Country Code</Label>
+                  <Input
+                    id="countryCode"
+                    value={formData.countryCode}
+                    onChange={(e) => setFormData({ ...formData, countryCode: e.target.value })}
+                    placeholder="e.g. US, IN, GB"
+                    data-testid="input-country-code"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="countryName">Country Name</Label>
+                  <Input
+                    id="countryName"
+                    value={formData.countryName}
+                    onChange={(e) => setFormData({ ...formData, countryName: e.target.value })}
+                    placeholder="e.g. United States"
+                    data-testid="input-country-name"
+                  />
+                </div>
+              </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="deductions">Deductions (JSON)</Label>
-              <Textarea
-                id="deductions"
-                value={formData.deductions}
-                onChange={(e) => setFormData({ ...formData, deductions: e.target.value })}
-                rows={4}
-                className="font-mono text-sm"
-                data-testid="textarea-deductions"
-              />
-            </div>
+              {editingId && (
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="currency">Currency</Label>
+                    <Input
+                      id="currency"
+                      value={formData.currency}
+                      onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
+                      placeholder="e.g. USD, INR, GBP"
+                      data-testid="input-currency"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="fiscalYearStart">Fiscal Year Start</Label>
+                    <Select
+                      value={formData.fiscalYearStart}
+                      onValueChange={(v) => setFormData({ ...formData, fiscalYearStart: v })}
+                    >
+                      <SelectTrigger data-testid="select-fiscal-year"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {MONTHS.map((month) => (
+                          <SelectItem key={month} value={month}>{month}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              )}
 
-            <div className="space-y-2">
-              <Label htmlFor="statutoryRequirements">Statutory Requirements (JSON)</Label>
-              <Textarea
-                id="statutoryRequirements"
-                value={formData.statutoryRequirements}
-                onChange={(e) => setFormData({ ...formData, statutoryRequirements: e.target.value })}
-                rows={4}
-                className="font-mono text-sm"
-                data-testid="textarea-statutory-requirements"
-              />
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="payFrequency">Pay Frequency</Label>
+                  <Select
+                    value={formData.payFrequency}
+                    onValueChange={(v) => setFormData({ ...formData, payFrequency: v })}
+                  >
+                    <SelectTrigger data-testid="select-pay-frequency"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {PAY_FREQUENCIES.map((freq) => (
+                        <SelectItem key={freq.value} value={freq.value}>{freq.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="status">Status</Label>
+                  <Select
+                    value={formData.status}
+                    onValueChange={(v) => setFormData({ ...formData, status: v })}
+                  >
+                    <SelectTrigger data-testid="select-status"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">Active</SelectItem>
+                      <SelectItem value="inactive">Inactive</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <Separator />
+
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium">Payroll Engine Configuration</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => generateForFormMutation.mutate()}
+                  disabled={!formData.countryCode || !formData.countryName || generateForFormMutation.isPending}
+                  data-testid="button-generate-in-form"
+                >
+                  {generateForFormMutation.isPending ? (
+                    <><Loader2 className="h-3 w-3 mr-1 animate-spin" />Generating...</>
+                  ) : (
+                    <><Sparkles className="h-3 w-3 mr-1" />Generate with AI</>
+                  )}
+                </Button>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="taxStructure">Tax Structure (JSON)</Label>
+                <Textarea
+                  id="taxStructure"
+                  value={formData.taxStructure}
+                  onChange={(e) => setFormData({ ...formData, taxStructure: e.target.value })}
+                  rows={4}
+                  className="font-mono text-sm"
+                  data-testid="textarea-tax-structure"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="salaryComponents">Salary Components (JSON)</Label>
+                <Textarea
+                  id="salaryComponents"
+                  value={formData.salaryComponents}
+                  onChange={(e) => setFormData({ ...formData, salaryComponents: e.target.value })}
+                  rows={4}
+                  className="font-mono text-sm"
+                  data-testid="textarea-salary-components"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="deductions">Deductions (JSON)</Label>
+                <Textarea
+                  id="deductions"
+                  value={formData.deductions}
+                  onChange={(e) => setFormData({ ...formData, deductions: e.target.value })}
+                  rows={4}
+                  className="font-mono text-sm"
+                  data-testid="textarea-deductions"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="statutoryRequirements">Statutory Requirements (JSON)</Label>
+                <Textarea
+                  id="statutoryRequirements"
+                  value={formData.statutoryRequirements}
+                  onChange={(e) => setFormData({ ...formData, statutoryRequirements: e.target.value })}
+                  rows={4}
+                  className="font-mono text-sm"
+                  data-testid="textarea-statutory-requirements"
+                />
+              </div>
+
+              <DialogFooter className="gap-2">
+                {!editingId && (
+                  <Button variant="ghost" onClick={() => { setCreateMode("prompt"); setAiGeneratedPreview(null); }} data-testid="button-back-to-prompt">
+                    Back to AI Prompt
+                  </Button>
+                )}
+                <Button variant="outline" onClick={closeDialog} data-testid="button-cancel">Cancel</Button>
+                <Button onClick={handleSubmit} disabled={isPending} data-testid="button-submit">
+                  {isPending ? "Saving..." : editingId ? "Update" : "Create"}
+                </Button>
+              </DialogFooter>
             </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={closeDialog} data-testid="button-cancel">Cancel</Button>
-            <Button onClick={handleSubmit} disabled={isPending} data-testid="button-submit">
-              {isPending ? "Saving..." : editingId ? "Update" : "Create"}
-            </Button>
-          </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
 

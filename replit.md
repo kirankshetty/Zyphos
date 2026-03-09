@@ -40,7 +40,7 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Customer Profile page (view/edit company profile with logo upload)
 - Stripe payment processing integration (products, prices, customers, subscriptions, payment intents, balance)
 - Helpdesk with AI-powered ticket management
-- AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country)
+- AI-powered pay calculation engine generator (generates tax structure, salary components, deductions, statutory requirements per country; prompt-based creation with optional document import via /api/country-payroll/generate-from-prompt)
 - Salary calculator with full breakdown (earnings, deductions, tax, employer contributions, annual projection)
 - Email Service configuration (SMTP/provider setup with Gmail, Outlook, SES, SendGrid, Mailgun presets; test email sending)
 - AI Agents system (configurable AI agents per HR module, orchestrator workflows chaining agents, execution logs with filters/stats, AI-powered batch agent generation from natural language prompts, dynamic module/category management via ai_agent_modules table)

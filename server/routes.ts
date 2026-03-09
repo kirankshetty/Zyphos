@@ -1167,11 +1167,11 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     res.json({ message: "Deleted" });
   });
 
-  app.post("/api/country-payroll/generate-engine", requireAdmin, async (req, res) => {
+  app.post("/api/country-payroll/generate-from-prompt", requireAdmin, async (req, res) => {
     try {
-      const { countryCode, countryName, currency, payFrequency } = req.body;
-      if (!countryCode || !countryName || !currency) {
-        return res.status(400).json({ message: "Country code, name, and currency are required" });
+      const { prompt, documentContent } = req.body;
+      if (!prompt && !documentContent) {
+        return res.status(400).json({ message: "Please provide a prompt or document content" });
       }
 
       const openaiClient = new OpenAI({
@@ -1179,7 +1179,80 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
       });
 
-      const prompt = `You are an expert payroll consultant. Generate a complete pay calculation engine configuration for ${countryName} (${countryCode}) with currency ${currency} and pay frequency ${payFrequency || "monthly"}.
+      let userMessage = `You are an expert payroll consultant. Based on the following input, generate a COMPLETE country payroll configuration.\n\n`;
+      if (prompt) userMessage += `User request: ${prompt}\n\n`;
+      if (documentContent) userMessage += `Reference document/specifications:\n${documentContent}\n\n`;
+
+      userMessage += `Return a JSON object with exactly these keys:
+{
+  "countryCode": "XX",
+  "countryName": "Country Name",
+  "currency": "XXX",
+  "payFrequency": "monthly|bi-weekly|weekly",
+  "fiscalYearStart": "Month name",
+  "taxStructure": { "slabs": [{"from": 0, "to": 50000, "rate": 0.1}], "standardDeduction": 0, "additionalTaxes": [] },
+  "salaryComponents": [{ "name": "...", "type": "earning|allowance|reimbursement", "percentage": 0, "isStatutory": false, "description": "...", "taxable": true }],
+  "deductions": [{ "name": "...", "type": "statutory|voluntary", "calculationMethod": "percentage|fixed|slab", "rate": 0, "maxLimit": 0, "employeeContribution": 0, "employerContribution": 0, "description": "..." }],
+  "statutoryRequirements": [{ "name": "...", "description": "...", "frequency": "monthly|quarterly|annual", "deadline": "...", "applicability": "...", "penaltyForNonCompliance": "..." }]
+}
+
+Be accurate, comprehensive, and use real statutory rates and rules for the specified country.
+Return ONLY the JSON object, no markdown formatting, no code blocks.`;
+
+      const response = await openaiClient.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: userMessage }],
+        max_tokens: 4000,
+      });
+
+      const content = response.choices[0]?.message?.content?.trim();
+      if (!content) {
+        return res.status(500).json({ message: "AI returned empty response" });
+      }
+
+      let parsed;
+      try {
+        const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "");
+        parsed = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "Failed to parse AI response", raw: content });
+      }
+
+      const normalized = {
+        countryCode: String(parsed.countryCode || ""),
+        countryName: String(parsed.countryName || ""),
+        currency: String(parsed.currency || ""),
+        payFrequency: String(parsed.payFrequency || "monthly"),
+        fiscalYearStart: String(parsed.fiscalYearStart || "January"),
+        taxStructure: typeof parsed.taxStructure === "object" && parsed.taxStructure ? parsed.taxStructure : {},
+        salaryComponents: Array.isArray(parsed.salaryComponents) ? parsed.salaryComponents : [],
+        deductions: Array.isArray(parsed.deductions) ? parsed.deductions : [],
+        statutoryRequirements: Array.isArray(parsed.statutoryRequirements) ? parsed.statutoryRequirements : [],
+      };
+
+      if (!normalized.countryCode || !normalized.countryName) {
+        return res.status(500).json({ message: "AI response missing required countryCode or countryName" });
+      }
+
+      res.json(normalized);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/country-payroll/generate-engine", requireAdmin, async (req, res) => {
+    try {
+      const { countryCode, countryName, currency, payFrequency } = req.body;
+      if (!countryCode || !countryName) {
+        return res.status(400).json({ message: "Country code and name are required" });
+      }
+
+      const openaiClient = new OpenAI({
+        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+      });
+
+      const prompt = `You are an expert payroll consultant. Generate a complete pay calculation engine configuration for ${countryName} (${countryCode})${currency ? ` with currency ${currency}` : ""} and pay frequency ${payFrequency || "monthly"}.
 
 Return a JSON object with exactly these keys:
 {
