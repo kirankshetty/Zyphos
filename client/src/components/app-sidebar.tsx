@@ -182,7 +182,7 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        {filterNav(mainNav).length > 0 && (
+        {!isPlatformUser && filterNav(mainNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Main</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -208,7 +208,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(commandCentreNav).length > 0 && (
+        {!isPlatformUser && filterNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Command Centre</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -234,7 +234,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(adminNav).length > 0 && (
+        {!isPlatformUser && filterNav(adminNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Administration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -260,7 +260,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(configurationNav).length > 0 && (
+        {!isPlatformUser && filterNav(configurationNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Configuration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -286,69 +286,12 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {(filterNav(billingNav).length > 0 || (isPlatformUser && filterNav(platformBillingNav).length > 0)) && (
+        {!isPlatformUser && filterNav(billingNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Billing</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {isPlatformUser && filterNav(platformBillingNav).map((item) => {
-                const isActive = location.startsWith(item.url);
-                return (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive}
-                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
-                    >
-                      <Link href={item.url}>
-                        <item.icon className="w-4 h-4" />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-              {isPlatformUser && (
-                <Collapsible
-                  defaultOpen={location.startsWith("/billing/")}
-                  className="group/collapsible"
-                >
-                  <SidebarMenuItem>
-                    <CollapsibleTrigger asChild>
-                      <SidebarMenuButton
-                        isActive={location.startsWith("/billing/")}
-                        data-testid="nav-account-statement"
-                      >
-                        <Receipt className="w-4 h-4" />
-                        <span>Account Statement</span>
-                        <ChevronRight className="ml-auto w-4 h-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
-                      </SidebarMenuButton>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <SidebarMenuSub>
-                        {accountStatementSubNav.map((sub) => {
-                          const isSubActive = location === sub.url;
-                          return (
-                            <SidebarMenuSubItem key={sub.title}>
-                              <SidebarMenuSubButton
-                                asChild
-                                isActive={isSubActive}
-                                data-testid={`nav-${sub.title.toLowerCase().replace(/\s+/g, '-')}`}
-                              >
-                                <Link href={sub.url}>
-                                  <sub.icon className="w-3.5 h-3.5" />
-                                  <span>{sub.title}</span>
-                                </Link>
-                              </SidebarMenuSubButton>
-                            </SidebarMenuSubItem>
-                          );
-                        })}
-                      </SidebarMenuSub>
-                    </CollapsibleContent>
-                  </SidebarMenuItem>
-                </Collapsible>
-              )}
-              {!isPlatformUser && filterNav(billingNav).map((item) => {
+              {filterNav(billingNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -369,7 +312,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(notificationsNav).length > 0 && (
+        {!isPlatformUser && filterNav(notificationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Notifications</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -395,7 +338,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(supportNav).length > 0 && (
+        {!isPlatformUser && filterNav(supportNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Support</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -421,7 +364,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(operationsNav).length > 0 && (
+        {!isPlatformUser && filterNav(operationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Operations</SidebarGroupLabel>
           <SidebarGroupContent>
