@@ -2044,6 +2044,48 @@ Ticket Details:
     res.json(pages);
   });
 
+  app.get("/api/my-pages", async (req, res) => {
+    if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
+    const allPages = await storage.getPublishedCustomPages();
+    const superAdmin = await storage.getUser(req.session.userId);
+    if (superAdmin) return res.json(allPages);
+    const platformUser = await storage.getPlatformUser(req.session.userId);
+    if (!platformUser || !platformUser.companyId) return res.json(allPages);
+    const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
+    const userRoleIds = userRoleRows.map(r => r.roleId);
+    const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
+    const filtered = allPages.filter(page => {
+      const mappingsForPage = pageMappings.filter(m => m.resourceId === page.id);
+      if (mappingsForPage.length === 0) return false;
+      return mappingsForPage.some(m =>
+        (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+        (m.targetType === "user" && m.targetId === platformUser.id)
+      );
+    });
+    res.json(filtered);
+  });
+
+  app.get("/api/my-sections", async (req, res) => {
+    if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
+    const allSections = await storage.getPageSections();
+    const superAdmin = await storage.getUser(req.session.userId);
+    if (superAdmin) return res.json(allSections);
+    const platformUser = await storage.getPlatformUser(req.session.userId);
+    if (!platformUser || !platformUser.companyId) return res.json(allSections);
+    const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
+    const userRoleIds = userRoleRows.map(r => r.roleId);
+    const sectionMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "section");
+    const filtered = allSections.filter(section => {
+      const mappingsForSection = sectionMappings.filter(m => m.resourceId === section.id);
+      if (mappingsForSection.length === 0) return false;
+      return mappingsForSection.some(m =>
+        (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+        (m.targetType === "user" && m.targetId === platformUser.id)
+      );
+    });
+    res.json(filtered);
+  });
+
   app.get("/api/custom-pages/:id", requireAdmin, async (req, res) => {
     const page = await storage.getCustomPage(req.params.id);
     if (!page) return res.status(404).json({ message: "Page not found" });

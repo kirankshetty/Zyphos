@@ -147,11 +147,11 @@ export function AppSidebar() {
   const userPermissions: string[] = (user as any)?.permissions || [];
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
-    queryKey: ["/api/custom-pages/published"],
+    queryKey: ["/api/my-pages"],
   });
 
   const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
-    queryKey: ["/api/page-sections"],
+    queryKey: ["/api/my-sections"],
   });
 
   const hasModuleAccess = (url: string): boolean => {
