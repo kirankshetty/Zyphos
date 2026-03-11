@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection } from "@shared/schema";
@@ -226,6 +226,7 @@ export default function CustomPagesPage() {
   const [selectedPage, setSelectedPage] = useState<CustomPage | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
+  const [pendingEditorOpen, setPendingEditorOpen] = useState<any>(null);
   const [generatePrompt, setGeneratePrompt] = useState("");
   const [generatePageType, setGeneratePageType] = useState("interface");
   const [generatedDef, setGeneratedDef] = useState<any>(null);
@@ -279,8 +280,7 @@ export default function CustomPagesPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
       toast({ title: "Page created successfully" });
-      openEditor(created);
-      setEditTab("prompt");
+      setPendingEditorOpen(created);
     },
     onError: (err: Error) => toast({ title: err.message || "Failed to create page", variant: "destructive" }),
   });
@@ -402,6 +402,14 @@ export default function CustomPagesPage() {
     },
     onError: (err: Error) => toast({ title: err.message || "Failed to regenerate page", variant: "destructive" }),
   });
+
+  useEffect(() => {
+    if (pendingEditorOpen) {
+      openEditor(pendingEditorOpen);
+      setEditTab("prompt");
+      setPendingEditorOpen(null);
+    }
+  }, [pendingEditorOpen]);
 
   function addEventBinding() {
     if (!bindElementId || !bindTargetId) return;
