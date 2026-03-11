@@ -365,7 +365,7 @@ export default function CustomPagesPage() {
       content: generatedDef.content || {},
       eventBindings: generatedDef.eventBindings || [],
       sourceType,
-      generationPrompt: generatePrompt || undefined,
+      generationPrompt: generatePrompt || pasteContent || undefined,
     });
     setGenerateDialogOpen(false);
     setGeneratedDef(null);
