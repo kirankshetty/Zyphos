@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection } from "@shared/schema";
@@ -228,6 +228,7 @@ export default function CustomPagesPage() {
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [pendingEditorOpen, setPendingEditorOpen] = useState<any>(null);
   const [generatePrompt, setGeneratePrompt] = useState("");
+  const capturedGenerationPromptRef = useRef("");
   const [generatePageType, setGeneratePageType] = useState("interface");
   const [generatedDef, setGeneratedDef] = useState<any>(null);
   const [sourceType, setSourceType] = useState("prompt");
@@ -365,7 +366,7 @@ export default function CustomPagesPage() {
       content: generatedDef.content || {},
       eventBindings: generatedDef.eventBindings || [],
       sourceType,
-      generationPrompt: generatePrompt || pasteContent || undefined,
+      generationPrompt: capturedGenerationPromptRef.current || undefined,
     });
     setGenerateDialogOpen(false);
     setGeneratedDef(null);
@@ -384,7 +385,7 @@ export default function CustomPagesPage() {
         sectionId: editSectionId || null,
         content: editContent,
         eventBindings: editEventBindings,
-        generationPrompt: editGenerationPrompt || null,
+        generationPrompt: editGenerationPrompt || undefined,
       },
     });
   }
@@ -1070,8 +1071,10 @@ export default function CustomPagesPage() {
 
               <Button
                 onClick={() => {
+                  const effectivePrompt = generatePrompt || pasteContent;
+                  capturedGenerationPromptRef.current = effectivePrompt;
                   const imageData = sourceType === "paste" ? pastedImageBase64 : sourceType === "screenshot" ? screenshotImageBase64 : null;
-                  generateMutation.mutate({ prompt: generatePrompt || pasteContent, pageType: generatePageType, imageBase64: imageData });
+                  generateMutation.mutate({ prompt: effectivePrompt, pageType: generatePageType, imageBase64: imageData });
                 }}
                 disabled={(!generatePrompt.trim() && !pasteContent.trim() && !pastedImageBase64 && !screenshotImageBase64) || generateMutation.isPending}
                 className="w-full"
