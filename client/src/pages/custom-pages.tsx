@@ -278,9 +278,9 @@ export default function CustomPagesPage() {
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
-      setDialogOpen(false);
-      setSelectedPage(created);
       toast({ title: "Page created successfully" });
+      openEditor(created);
+      setEditTab("prompt");
     },
     onError: (err: Error) => toast({ title: err.message || "Failed to create page", variant: "destructive" }),
   });
