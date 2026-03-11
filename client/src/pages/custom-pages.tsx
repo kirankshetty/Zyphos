@@ -243,6 +243,7 @@ export default function CustomPagesPage() {
   const [editSectionId, setEditSectionId] = useState("");
   const [editContent, setEditContent] = useState<any>({});
   const [editEventBindings, setEditEventBindings] = useState<any[]>([]);
+  const [editGenerationPrompt, setEditGenerationPrompt] = useState("");
   const [editTab, setEditTab] = useState("design");
 
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
@@ -346,6 +347,7 @@ export default function CustomPagesPage() {
     setEditSectionId((page as any).sectionId || "");
     setEditContent(page.content || {});
     setEditEventBindings((page.eventBindings as any[]) || []);
+    setEditGenerationPrompt((page as any).generationPrompt || "");
     setEditTab("design");
     setDialogOpen(true);
   }
@@ -363,6 +365,7 @@ export default function CustomPagesPage() {
       content: generatedDef.content || {},
       eventBindings: generatedDef.eventBindings || [],
       sourceType,
+      generationPrompt: generatePrompt || undefined,
     });
     setGenerateDialogOpen(false);
     setGeneratedDef(null);
@@ -381,9 +384,24 @@ export default function CustomPagesPage() {
         sectionId: editSectionId || null,
         content: editContent,
         eventBindings: editEventBindings,
+        generationPrompt: editGenerationPrompt || null,
       },
     });
   }
+
+  const reGenerateMutation = useMutation({
+    mutationFn: async (data: { prompt: string; pageType: string }) => {
+      const res = await apiRequest("POST", "/api/custom-pages/generate", data);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setEditContent(data.content || {});
+      setEditEventBindings(data.eventBindings || []);
+      toast({ title: "Page regenerated", description: "Review the updated design in the Design and Preview tabs before saving." });
+      setEditTab("design");
+    },
+    onError: (err: Error) => toast({ title: err.message || "Failed to regenerate page", variant: "destructive" }),
+  });
 
   function addEventBinding() {
     if (!bindElementId || !bindTargetId) return;
@@ -540,10 +558,13 @@ export default function CustomPagesPage() {
           </DialogHeader>
 
           <Tabs value={editTab} onValueChange={setEditTab} className="w-full">
-            <TabsList className="grid grid-cols-4 w-full">
+            <TabsList className="grid grid-cols-5 w-full">
               <TabsTrigger value="design" data-testid="tab-design">Design</TabsTrigger>
               <TabsTrigger value="settings" data-testid="tab-settings">Settings</TabsTrigger>
-              <TabsTrigger value="bindings" data-testid="tab-bindings">Event Bindings ({editEventBindings.length})</TabsTrigger>
+              <TabsTrigger value="bindings" data-testid="tab-bindings">Bindings ({editEventBindings.length})</TabsTrigger>
+              <TabsTrigger value="prompt" data-testid="tab-prompt">
+                <Sparkles className="h-3.5 w-3.5 mr-1" />Prompt
+              </TabsTrigger>
               <TabsTrigger value="preview" data-testid="tab-preview">Preview</TabsTrigger>
             </TabsList>
 
@@ -665,6 +686,63 @@ export default function CustomPagesPage() {
                   ))}
                 </div>
               )}
+            </TabsContent>
+
+            <TabsContent value="prompt" className="space-y-4 mt-4">
+              <div className="rounded-lg border bg-primary/5 p-4 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  <p className="text-sm font-medium">AI Generation Prompt</p>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  This is the prompt used to originally generate this page. Edit it and click Re-generate to rebuild the page design with AI.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="edit-generation-prompt">Prompt</Label>
+                <Textarea
+                  id="edit-generation-prompt"
+                  value={editGenerationPrompt}
+                  onChange={(e) => setEditGenerationPrompt(e.target.value)}
+                  rows={8}
+                  placeholder="Describe what you want this page to look like or do..."
+                  data-testid="textarea-generation-prompt"
+                />
+              </div>
+
+              {!editGenerationPrompt && (
+                <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+                  No prompt was recorded for this page. Add one above to enable AI re-generation.
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    updateMutation.mutate({
+                      id: selectedPage!.id,
+                      data: { generationPrompt: editGenerationPrompt || null },
+                    });
+                  }}
+                  disabled={updateMutation.isPending}
+                  data-testid="button-save-prompt-only"
+                >
+                  Save Prompt
+                </Button>
+                <Button
+                  onClick={() => reGenerateMutation.mutate({ prompt: editGenerationPrompt, pageType: editPageType })}
+                  disabled={!editGenerationPrompt.trim() || reGenerateMutation.isPending}
+                  data-testid="button-regenerate-page"
+                >
+                  {reGenerateMutation.isPending ? (
+                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Re-generating...</>
+                  ) : (
+                    <><Sparkles className="h-4 w-4 mr-2" />Re-generate Page</>
+                  )}
+                </Button>
+              </div>
             </TabsContent>
 
             <TabsContent value="preview" className="mt-4">

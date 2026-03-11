@@ -441,6 +441,7 @@ export const customPages = pgTable("custom_pages", {
   eventBindings: jsonb("event_bindings").notNull().default([]),
   publishStatus: text("publish_status").notNull().default("draft"),
   sourceType: text("source_type").default("prompt"),
+  generationPrompt: text("generation_prompt"),
   sectionId: varchar("section_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
