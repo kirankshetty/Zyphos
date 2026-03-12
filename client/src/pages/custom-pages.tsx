@@ -154,23 +154,56 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
               )}
 
               {(section.type === "cards" || section.type === "stats") && section.items && (
-                <div className={`grid gap-3 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                <div className={`grid gap-4 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
                   {section.items.map((item: any) => {
                     const colorMap: Record<string, string> = {
-                      blue: "bg-blue-50 dark:bg-blue-950/30",
-                      green: "bg-green-50 dark:bg-green-950/30",
-                      amber: "bg-amber-50 dark:bg-amber-950/30",
-                      red: "bg-red-50 dark:bg-red-950/30",
-                      purple: "bg-purple-50 dark:bg-purple-950/30",
-                      indigo: "bg-indigo-50 dark:bg-indigo-950/30",
-                      emerald: "bg-emerald-50 dark:bg-emerald-950/30",
-                      orange: "bg-orange-50 dark:bg-orange-950/30",
-                      cyan: "bg-cyan-50 dark:bg-cyan-950/30",
-                      pink: "bg-pink-50 dark:bg-pink-950/30",
+                      blue: "bg-blue-50 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800",
+                      green: "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
+                      amber: "bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800",
+                      red: "bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-800",
+                      purple: "bg-purple-50 border-purple-200 dark:bg-purple-950/30 dark:border-purple-800",
+                      indigo: "bg-indigo-50 border-indigo-200 dark:bg-indigo-950/30 dark:border-indigo-800",
+                      emerald: "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800",
+                      orange: "bg-orange-50 border-orange-200 dark:bg-orange-950/30 dark:border-orange-800",
+                      cyan: "bg-cyan-50 border-cyan-200 dark:bg-cyan-950/30 dark:border-cyan-800",
+                      pink: "bg-pink-50 border-pink-200 dark:bg-pink-950/30 dark:border-pink-800",
+                    };
+                    const statusBadgeMap: Record<string, string> = {
+                      "success": "bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300",
+                      "in-progress": "bg-blue-100 text-blue-700 border-blue-300 dark:bg-blue-900/40 dark:text-blue-300",
+                      "warning": "bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300",
+                      "error": "bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300",
                     };
                     const bg = colorMap[item.color] || colorMap.blue;
+                    const badgeStyle = item.status ? (statusBadgeMap[item.status] || statusBadgeMap["in-progress"]) : null;
+                    const isRichCard = item.status || item.badge || item.description || item.agent || item.subtitle;
+                    if (isRichCard) {
+                      return (
+                        <div key={item.id} className={`p-4 rounded-xl border-2 ${bg} flex flex-col gap-2 min-h-[120px]`}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-semibold leading-tight">{item.title}</p>
+                              {item.subtitle && <p className="text-xs text-muted-foreground mt-0.5">{item.subtitle}</p>}
+                            </div>
+                            {(item.badge || item.status) && badgeStyle && (
+                              <span className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeStyle}`}>
+                                {item.badge || item.status}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm font-bold">{item.value || "—"}</p>
+                          {item.description && <p className="text-xs text-muted-foreground leading-snug">{item.description}</p>}
+                          {item.agent && (
+                            <div className="flex items-center gap-1 mt-auto pt-1 border-t border-current/10">
+                              <span className="text-[10px] text-muted-foreground">Agent:</span>
+                              <span className="text-[10px] font-medium">{item.agent}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
                     return (
-                      <div key={item.id} className={`p-3 rounded-lg border ${bg}`}>
+                      <div key={item.id} className={`p-4 rounded-xl border ${bg} min-h-[80px]`}>
                         <p className="text-xs text-muted-foreground">{item.title}</p>
                         <p className="text-lg font-bold mt-1">{item.value || "—"}</p>
                       </div>

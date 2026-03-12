@@ -2165,7 +2165,12 @@ The page has these fields:
     - "id": string - Unique section ID
     - "type": "form" | "table" | "cards" | "stats" | "chart" | "text" | "actions"
     - "title": string - Section heading (optional)
-    - "columns": number - Grid columns for cards/stats (1-4)
+    - "columns": number - Grid columns for cards/stats. IMPORTANT LAYOUT RULES:
+        * Use 1 column for wide monitoring/command-centre cards that need full text visibility
+        * Use 2 columns for medium-detail cards (most common for transaction cards)
+        * Use 3 columns only for compact stat cards with short labels
+        * NEVER use 4 columns for cards with descriptive text — text will be truncated
+        * When the user asks for "cleanly spaced, formatted and aligned" cards, use 2 or at most 3 columns
     - "fields": array (for form/table types) of field objects:
       - "id": string - Unique field ID
       - "label": string - Display label
@@ -2174,17 +2179,33 @@ The page has these fields:
       - "required": boolean
       - "options": array of {value, label} (for select type)
       - "validation": string (optional validation rule description)
-    - "items": array (for cards/stats types) of:
+    - "items": array (for cards/stats types) - each item represents one card. For monitoring/command-centre pages use rich card items:
       - "id": string
-      - "title": string
-      - "value": string (placeholder or description)
-      - "icon": string (lucide icon name)
-      - "color": string (tailwind color like "blue", "green", "amber")
+      - "title": string - The process/transaction name (e.g., "New Joinee Onboarding", "Salary Revisions")
+      - "subtitle": string (optional) - Secondary label (e.g., "Payroll Module", "HR Module")
+      - "value": string - Current status description or key metric (e.g., "14 records in queue", "Processing 234 employees")
+      - "description": string (optional) - Additional context or last-updated info (e.g., "Last run: Today 9:00 AM", "Triggered by batch upload")
+      - "status": string (optional) - One of: "success" | "in-progress" | "warning" | "error" - drives the status badge colour
+      - "badge": string (optional) - Short status label shown as a badge (e.g., "Completed", "In Progress", "Potential Failure", "Failure Occurred", "Processing")
+      - "agent": string (optional) - Name of the AI Agent handling this transaction (e.g., "Onboarding Agent", "Payroll Processing Agent")
+      - "icon": string - lucide icon name relevant to the process (e.g., "UserPlus", "DollarSign", "Clock", "AlertTriangle", "CheckCircle")
+      - "color": string - tailwind color: "blue" | "green" | "amber" | "red" | "purple" | "indigo" | "emerald" | "orange" | "cyan" | "pink"
+        * Use "green" / status "success" for completed processes
+        * Use "blue" / status "in-progress" for active/processing tasks
+        * Use "amber" / status "warning" for potential failures or warnings
+        * Use "red" / status "error" for actual failures or errors
     - "actions": array (for actions type) of button objects:
       - "id": string
       - "label": string
       - "variant": "default" | "outline" | "destructive" | "secondary"
       - "icon": string (lucide icon name)
+
+DESIGN RULES:
+- For command-centre or monitoring pages: use "single-column" layout, group all transaction cards in ONE "cards" section with 2 columns, then add a "stats" section above with key summary numbers (total transactions, in-progress count, failure count) using 3-4 columns
+- For dashboard pages: use "dashboard-grid" layout
+- For form-heavy pages: use "two-column" layout
+- Always include meaningful sample values in card "value" and "description" fields to illustrate the data
+- When the user says "cards, cleanly spaced, formatted and aligned", ALWAYS use 2 columns and rich card items with status, badge, description, and agent fields
 
 For "report" pageType, focus on table sections with columns, stats cards, and chart placeholders.
 For "interface" pageType, focus on forms, action buttons, and cards.
