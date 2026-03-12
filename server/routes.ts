@@ -54,6 +54,7 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
 
 function normalizePlatformUser(pu: any, permissions?: string[]) {
   const nameParts = (pu.name || "").split(" ");
+  const perms = permissions || [];
   return {
     id: pu.id,
     email: pu.emailId,
@@ -64,10 +65,11 @@ function normalizePlatformUser(pu: any, permissions?: string[]) {
     isActive: pu.status === "active",
     password: pu.password,
     _isPlatformUser: true,
+    _isAdmin: perms.some(p => p.startsWith("roles:")),
     code: pu.code,
     designation: pu.designation,
     companyId: pu.companyId,
-    permissions: permissions || [],
+    permissions: perms,
   };
 }
 

@@ -144,6 +144,7 @@ export function AppSidebar() {
   const [location] = useLocation();
   const { user, logout } = useAuth();
   const isPlatformUser = !!(user as any)?._isPlatformUser;
+  const isAdmin = !!(user as any)?._isAdmin;
   const userPermissions: string[] = (user as any)?.permissions || [];
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
@@ -182,7 +183,7 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        {!isPlatformUser && filterNav(mainNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(mainNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Main</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -208,7 +209,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(commandCentreNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Command Centre</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -234,7 +235,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(adminNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(adminNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Administration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -260,7 +261,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(configurationNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(configurationNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Configuration</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -286,12 +287,69 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(billingNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && (
         <SidebarGroup>
           <SidebarGroupLabel>Billing</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {filterNav(billingNav).map((item) => {
+              {isPlatformUser && isAdmin && filterNav(platformBillingNav).map((item) => {
+                const isActive = location.startsWith(item.url);
+                return (
+                  <SidebarMenuItem key={item.title}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={isActive}
+                      data-testid={`nav-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
+                    >
+                      <Link href={item.url}>
+                        <item.icon className="w-4 h-4" />
+                        <span>{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+              {isPlatformUser && isAdmin && (
+                <Collapsible
+                  defaultOpen={location.startsWith("/billing/") || location === "/account-statement"}
+                  className="group/collapsible"
+                >
+                  <SidebarMenuItem>
+                    <CollapsibleTrigger asChild>
+                      <SidebarMenuButton
+                        isActive={location.startsWith("/billing/") || location === "/account-statement"}
+                        data-testid="nav-account-statement"
+                      >
+                        <Receipt className="w-4 h-4" />
+                        <span>Account Statement</span>
+                        <ChevronRight className="ml-auto w-4 h-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                      </SidebarMenuButton>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <SidebarMenuSub>
+                        {accountStatementSubNav.map((sub) => {
+                          const isSubActive = location === sub.url;
+                          return (
+                            <SidebarMenuSubItem key={sub.title}>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={isSubActive}
+                                data-testid={`nav-${sub.title.toLowerCase().replace(/\s+/g, '-')}`}
+                              >
+                                <Link href={sub.url}>
+                                  <sub.icon className="w-3.5 h-3.5" />
+                                  <span>{sub.title}</span>
+                                </Link>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          );
+                        })}
+                      </SidebarMenuSub>
+                    </CollapsibleContent>
+                  </SidebarMenuItem>
+                </Collapsible>
+              )}
+              {!isPlatformUser && filterNav(billingNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>
@@ -312,7 +370,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(notificationsNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(notificationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Notifications</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -338,7 +396,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(supportNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(supportNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Support</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -364,7 +422,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(operationsNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(operationsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Operations</SidebarGroupLabel>
           <SidebarGroupContent>
@@ -390,7 +448,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {!isPlatformUser && filterNav(settingsNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>
           <SidebarGroupContent>
