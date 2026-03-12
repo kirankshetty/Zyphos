@@ -143,7 +143,7 @@ function AuthenticatedLayout() {
   }
 
   const isPlatformUser = !!(user as any)?._isPlatformUser;
-  const SUPER_ADMIN_ONLY = ["/companies", "/observability", "/data-handling"];
+  const SUPER_ADMIN_ONLY = ["/companies", "/observability"];
   const PLATFORM_USER_ONLY = [
     "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
     "/notifications", "/account-statement", "/customer-profile", "/sub-companies",

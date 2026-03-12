@@ -136,4 +136,4 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - Companies table has stripe_customer_id and stripe_subscription_id columns for linking to Stripe
 - `normalizePlatformUser()` in routes.ts adds `_isPlatformUser: true` and `companyId`; frontend uses `(user as any)._isPlatformUser` for access control
 - `getSessionCompanyId(req)` returns null for super admins, companyId for platform users
-- SUPER_ADMIN_ONLY_URLS: ["/companies", "/observability", "/data-handling"] in both App.tsx and app-sidebar.tsx
+- SUPER_ADMIN_ONLY_URLS: ["/companies", "/observability"] in both App.tsx and app-sidebar.tsx (data-handling is accessible to all users)

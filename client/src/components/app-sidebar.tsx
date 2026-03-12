@@ -103,7 +103,7 @@ const settingsNav = [
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 
-const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/data-handling"];
+const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
@@ -135,8 +135,6 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/custom-pages": "pages",
   "/page-sections": "sections",
   "/execution-logs": "execution-logs",
-  "/customer-profile": "customer-profile",
-  "/data-handling": "data-handling",
   "/access-control": "roles",
 };
 
@@ -448,7 +446,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {(!isPlatformUser || isAdmin) && filterNav(settingsNav).length > 0 && (
+        {filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>
           <SidebarGroupContent>
