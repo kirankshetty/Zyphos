@@ -446,7 +446,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(settingsNav).length > 0 && (
+        {(!isPlatformUser || isAdmin) && filterNav(settingsNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Compliance</SidebarGroupLabel>
           <SidebarGroupContent>
