@@ -138,6 +138,7 @@ interface ImportResult {
   failed: number;
   total: number;
   errors: string[];
+  headerMapping?: Record<string, string | null>;
 }
 
 export default function PageRenderer({ slug }: { slug: string }) {
@@ -464,16 +465,38 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     </div>
                   ) : section.id === "error-log-section" && importResult ? (
                     importResult.errors.length > 0 ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-sm font-medium text-destructive mb-2">
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-2 text-sm font-medium text-destructive">
                           <XCircle className="w-4 h-4" />
                           {importResult.errors.length} error{importResult.errors.length !== 1 ? "s" : ""} found
                         </div>
-                        <div className="max-h-40 overflow-y-auto space-y-1">
-                          {importResult.errors.map((err, i) => (
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {importResult.errors.slice(0, 20).map((err, i) => (
                             <p key={i} className="text-xs text-destructive/80 bg-destructive/5 rounded px-2 py-1">{err}</p>
                           ))}
+                          {importResult.errors.length > 20 && (
+                            <p className="text-xs text-muted-foreground px-2">...and {importResult.errors.length - 20} more</p>
+                          )}
                         </div>
+                        {importResult.headerMapping && (
+                          <div className="border rounded-md overflow-hidden text-xs">
+                            <div className="bg-muted/50 px-3 py-1.5 font-medium text-muted-foreground">
+                              Column Mapping (detected by DataPicker Agent)
+                            </div>
+                            <div className="divide-y max-h-32 overflow-y-auto">
+                              {Object.entries(importResult.headerMapping).map(([col, field]) => (
+                                <div key={col} className="flex items-center justify-between px-3 py-1.5">
+                                  <span className="text-muted-foreground truncate">{col}</span>
+                                  {field ? (
+                                    <span className="text-green-600 dark:text-green-400 font-mono">{field}</span>
+                                  ) : (
+                                    <span className="text-amber-500">unmapped</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">

@@ -979,23 +979,98 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         return res.status(400).json({ message: "No data rows found in the file" });
       }
 
-      function mapHeader(h: string): string | null {
-        const lh = String(h).toLowerCase().replace(/[\s_\-\.]+/g, "");
+      function staticMapHeader(h: string): string | null {
+        const lh = String(h).toLowerCase().replace(/[\s_\-\.\/\(\)]+/g, "");
         const map: Record<string, string> = {
-          employeeid: "employeeId", empid: "employeeId", empno: "employeeId", employeeno: "employeeId", id: "employeeId",
-          firstname: "firstName", fname: "firstName",
-          lastname: "lastName", lname: "lastName", surname: "lastName",
-          email: "email", emailaddress: "email", emailid: "email",
-          phone: "phone", mobile: "phone", contact: "phone", phonenumber: "phone",
-          department: "department", dept: "department",
-          designation: "designation", jobtitle: "designation", role: "designation", title: "designation", position: "designation",
+          // employee id variants
+          employeeid: "employeeId", empid: "employeeId", empno: "employeeId", employeeno: "employeeId",
+          staffid: "employeeId", staffno: "employeeId", workerno: "employeeId",
+          // first name
+          firstname: "firstName", fname: "firstName", givenname: "firstName", first: "firstName",
+          // last name
+          lastname: "lastName", lname: "lastName", surname: "lastName", familyname: "lastName", last: "lastName",
+          // full name (compound — will be split later)
+          fullname: "fullName", employeename: "fullName", name: "fullName", staffname: "fullName",
+          workername: "fullName", membername: "fullName",
+          // email
+          email: "email", emailaddress: "email", emailid: "email", mail: "email", workemail: "email",
+          officeemail: "email", corporateemail: "email",
+          // phone
+          phone: "phone", mobile: "phone", contact: "phone", phonenumber: "phone", mobileno: "phone",
+          cellphone: "phone", contactno: "phone", mobilephone: "phone",
+          // department
+          department: "department", dept: "department", division: "department", team: "department",
+          businessunit: "department", unit: "department",
+          // designation / job title
+          designation: "designation", jobtitle: "designation", role: "designation", title: "designation",
+          position: "designation", jobposition: "designation", positiontitle: "designation", grade: "designation",
+          // employment type
           employmenttype: "employmentType", type: "employmentType", emptype: "employmentType",
-          status: "status",
-          joindate: "joinDate", dateofjoining: "joinDate", doj: "joinDate", startdate: "joinDate", joiningdate: "joinDate",
+          contracttype: "employmentType", employment: "employmentType",
+          // status
+          status: "status", employmentstatus: "status",
+          // join date
+          joindate: "joinDate", dateofjoining: "joinDate", doj: "joinDate", startdate: "joinDate",
+          joiningdate: "joinDate", hiredate: "joinDate", dateofhire: "joinDate", onboardingdate: "joinDate",
+          // salary
           salary: "salary", ctc: "salary", grosssalary: "salary", annualsalary: "salary",
-          location: "location", city: "location", office: "location",
+          compensation: "salary", pay: "salary", monthlysalary: "salary", basesalary: "salary",
+          // location
+          location: "location", city: "location", office: "location", branch: "location",
+          worklocation: "location", site: "location",
         };
         return map[lh] || null;
+      }
+
+      // Build initial mapping from headers
+      const allHeaders = Object.keys(rows[0]);
+      const headerMapping: Record<string, string | null> = {};
+      for (const h of allHeaders) {
+        headerMapping[h] = staticMapHeader(h);
+      }
+
+      // Check if required fields are covered by the static map
+      const mappedFields = new Set(Object.values(headerMapping).filter(Boolean));
+      const requiredForAI = ["firstName", "lastName", "email"];
+      const missingRequired = requiredForAI.filter(f => !mappedFields.has(f) && !mappedFields.has("fullName"));
+      const unmappedHeaders = allHeaders.filter(h => !headerMapping[h]);
+
+      // If critical fields are missing, use DataPicker AI agent for smart column mapping
+      if (missingRequired.length > 0 && unmappedHeaders.length > 0) {
+        try {
+          const openai = getOpenAIClient();
+          const aiResponse = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+              {
+                role: "system",
+                content: `You are DataPicker_Agent — an intelligent data field mapping assistant for HR employee imports.
+Available target fields: employeeId, firstName, lastName, fullName (split into first+last), email, phone, department, designation, employmentType, status, joinDate, salary, location.
+Rules:
+- Map each header to the most semantically appropriate target field
+- If a column clearly contains combined first+last name (e.g. "Employee Name", "Full Name", "Name"), map to "fullName"  
+- If a column contains only serial numbers or clearly irrelevant data, map to null
+- "S.No" or "Sr No" or "Sl No" → null
+Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means skip that column.`,
+              },
+              {
+                role: "user",
+                content: `Map these unmapped Excel headers to employee fields. Sample values from first row: ${
+                  JSON.stringify(unmappedHeaders.reduce((acc: any, h) => { acc[h] = rows[0][h]; return acc; }, {}))
+                }\n\nHeaders to map: ${JSON.stringify(unmappedHeaders)}`,
+              },
+            ],
+            response_format: { type: "json_object" },
+          });
+          const aiMapping: Record<string, string | null> = JSON.parse(aiResponse.choices[0].message.content || "{}");
+          for (const [h, field] of Object.entries(aiMapping)) {
+            if (!headerMapping[h] && field) {
+              headerMapping[h] = field;
+            }
+          }
+        } catch (aiErr: any) {
+          console.error("[DataPicker] AI mapping failed:", aiErr.message);
+        }
       }
 
       const existingEmployees = await storage.getEmployees();
@@ -1009,11 +1084,18 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         rowNum++;
         const employee: any = {};
         for (const [key, value] of Object.entries(row)) {
-          const field = mapHeader(key);
-          if (field) {
-            employee[field] = value instanceof Date
-              ? value.toISOString().split("T")[0]
-              : String(value).trim();
+          const field = headerMapping[key];
+          if (!field) continue;
+          const strVal = value instanceof Date
+            ? value.toISOString().split("T")[0]
+            : String(value).trim();
+          if (field === "fullName") {
+            // Split compound name into firstName + lastName
+            const parts = strVal.split(/\s+/);
+            employee.firstName = employee.firstName || parts[0] || "";
+            employee.lastName = employee.lastName || (parts.length > 1 ? parts.slice(1).join(" ") : parts[0]);
+          } else {
+            employee[field] = strVal;
           }
         }
 
@@ -1027,7 +1109,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         if (companyId) employee.companyId = companyId;
 
         const required = ["firstName", "lastName", "email", "department", "designation"];
-        const missing = required.filter(f => !employee[f]);
+        const missing = required.filter(f => !employee[f] || employee[f] === "");
         if (missing.length > 0) {
           errors.push(`Row ${rowNum}: Missing required fields: ${missing.join(", ")}`);
           continue;
@@ -1047,7 +1129,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         }
       }
 
-      res.json({ created: created.length, failed: errors.length, total: rows.length, errors, employees: created });
+      res.json({ created: created.length, failed: errors.length, total: rows.length, errors, employees: created, headerMapping });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
