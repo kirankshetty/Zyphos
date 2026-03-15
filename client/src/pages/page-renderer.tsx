@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
-import type { CustomPage, AiAgent, AiOrchestratorWorkflow } from "@shared/schema";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import type { CustomPage } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,14 +18,8 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Loader2,
-  PieChart,
-  AlertCircle,
-  Layout,
-  FormInput,
-  Table,
-  Type,
-  MousePointerClick,
+  Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
+  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet,
 } from "lucide-react";
 
 const colorMap: Record<string, string> = {
@@ -52,8 +47,105 @@ function SectionIcon({ type }: { type: string }) {
   }
 }
 
+const EMPLOYEE_TABLE_COLUMNS = [
+  { key: "employeeId", label: "Employee ID" },
+  { key: "firstName", label: "First Name" },
+  { key: "lastName", label: "Last Name" },
+  { key: "email", label: "Email" },
+  { key: "department", label: "Department" },
+  { key: "designation", label: "Designation" },
+  { key: "status", label: "Status" },
+  { key: "joinDate", label: "Join Date" },
+];
+
+function EmployeeDataTable({ filterValues }: { filterValues: Record<string, string> }) {
+  const { data: employees = [], isLoading } = useQuery<any[]>({
+    queryKey: ["/api/employees"],
+  });
+
+  const filtered = employees.filter(emp => {
+    if (filterValues.employee_code && !emp.employeeId?.toLowerCase().includes(filterValues.employee_code.toLowerCase())) return false;
+    if (filterValues.employee_name) {
+      const name = `${emp.firstName} ${emp.lastName}`.toLowerCase();
+      if (!name.includes(filterValues.employee_name.toLowerCase())) return false;
+    }
+    if (filterValues.department && filterValues.department !== "all" && emp.department !== filterValues.department) return false;
+    if (filterValues.status && filterValues.status !== "all" && emp.status !== filterValues.status) return false;
+    if (filterValues.location && filterValues.location !== "all" && emp.location !== filterValues.location) return false;
+    return true;
+  });
+
+  if (isLoading) {
+    return (
+      <div className="space-y-2">
+        {[1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}
+      </div>
+    );
+  }
+
+  if (filtered.length === 0) {
+    return (
+      <div className="text-center py-10 text-muted-foreground text-sm">
+        {employees.length === 0
+          ? "No employees found. Import an employee spreadsheet to get started."
+          : "No employees match the current filters."}
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b bg-muted/30">
+            {EMPLOYEE_TABLE_COLUMNS.map(col => (
+              <th key={col.key} className="text-left px-3 py-2.5 font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap">
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {filtered.map((emp: any, idx: number) => (
+            <tr key={emp.id} className={idx % 2 === 0 ? "bg-background" : "bg-muted/10"}>
+              {EMPLOYEE_TABLE_COLUMNS.map(col => (
+                <td key={col.key} className="px-3 py-2 border-b border-muted/30 whitespace-nowrap">
+                  {col.key === "status" ? (
+                    <Badge
+                      variant={emp.status === "active" ? "default" : "secondary"}
+                      className="text-[10px]"
+                    >
+                      {emp[col.key] || "—"}
+                    </Badge>
+                  ) : (
+                    <span>{emp[col.key] || "—"}</span>
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-xs text-muted-foreground mt-2 px-1">
+        Showing {filtered.length} of {employees.length} employee{employees.length !== 1 ? "s" : ""}
+      </p>
+    </div>
+  );
+}
+
+interface ImportResult {
+  created: number;
+  failed: number;
+  total: number;
+  errors: string[];
+}
+
 export default function PageRenderer({ slug }: { slug: string }) {
   const { toast } = useToast();
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [fileState, setFileState] = useState<Record<string, File | null>>({});
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
@@ -61,31 +153,99 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
   const page = pages.find(p => p.slug === slug);
 
-  const executeMutation = useMutation({
-    mutationFn: async ({ binding }: { binding: any }) => {
-      if (binding.targetType === "agent") {
-        const res = await apiRequest("POST", "/api/ai-execution-logs", {
-          agentId: binding.targetId,
-          status: "running",
-          input: { source: "page-event", elementId: binding.elementId, eventType: binding.eventType },
-        });
-        return res.json();
-      } else {
-        const res = await apiRequest("POST", "/api/ai-execution-logs", {
-          workflowId: binding.targetId,
-          status: "running",
-          input: { source: "page-event", elementId: binding.elementId, eventType: binding.eventType },
-        });
-        return res.json();
-      }
-    },
-    onSuccess: () => {
-      toast({ title: "Event triggered successfully" });
-    },
-    onError: () => {
-      toast({ title: "Failed to trigger event", variant: "destructive" });
+  const agentMutation = useMutation({
+    mutationFn: async ({ binding, extraInput }: { binding: any; extraInput?: any }) => {
+      const res = await apiRequest("POST", "/api/ai-execution-logs", {
+        agentId: binding.targetType === "agent" ? binding.targetId : undefined,
+        workflowId: binding.targetType === "workflow" ? binding.targetId : undefined,
+        status: "running",
+        input: {
+          source: "page-event",
+          elementId: binding.elementId,
+          eventType: binding.eventType,
+          ...extraInput,
+        },
+      });
+      return res.json();
     },
   });
+
+  const handleFieldChange = (fieldId: string, value: string) => {
+    setFormValues(prev => ({ ...prev, [fieldId]: value }));
+  };
+
+  const handleFileChange = (fieldId: string, file: File | null) => {
+    setFileState(prev => ({ ...prev, [fieldId]: file }));
+    setImportResult(null);
+  };
+
+  const hasFileField = (sections: any[]): boolean => {
+    return sections.some(s =>
+      s.type === "form" && s.fields?.some((f: any) => f.type === "file")
+    );
+  };
+
+  const getUploadedFile = (): { fieldId: string; file: File } | null => {
+    for (const [fieldId, file] of Object.entries(fileState)) {
+      if (file) return { fieldId, file };
+    }
+    return null;
+  };
+
+  const handleAction = async (actionId: string) => {
+    const content = (page?.content as any);
+    const eventBindings = ((page?.eventBindings as any[]) || []);
+    const binding = eventBindings.find(b => b.elementId === actionId);
+
+    const uploadedFile = getUploadedFile();
+
+    if (uploadedFile && actionId === "confirm-button") {
+      setImportLoading(true);
+      setImportResult(null);
+      try {
+        const fd = new FormData();
+        fd.append("file", uploadedFile.file);
+        const response = await fetch("/api/employees/import", {
+          method: "POST",
+          body: fd,
+          credentials: "include",
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+          toast({ title: "Import failed", description: result.message || "Unknown error", variant: "destructive" });
+          setImportResult({ created: 0, failed: 0, total: 0, errors: [result.message || "Import failed"] });
+        } else {
+          setImportResult(result);
+          queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+          if (result.created > 0) {
+            toast({ title: `Import complete: ${result.created} employee${result.created !== 1 ? "s" : ""} created` });
+          }
+          if (binding) {
+            agentMutation.mutate({
+              binding,
+              extraInput: {
+                importSummary: `Imported ${result.created}/${result.total} employees. ${result.failed} failed.`,
+              },
+            });
+          }
+        }
+      } catch (err: any) {
+        toast({ title: "Import failed", description: err.message, variant: "destructive" });
+        setImportResult({ created: 0, failed: 0, total: 0, errors: [err.message] });
+      } finally {
+        setImportLoading(false);
+      }
+      return;
+    }
+
+    if (binding) {
+      agentMutation.mutate({ binding });
+      toast({ title: "Event triggered successfully" });
+    } else {
+      toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
+    }
+  };
 
   if (isLoading) {
     return (
@@ -107,18 +267,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
   }
 
   const content = page.content as any;
-  const eventBindings = (page.eventBindings as any[]) || [];
+  const sections = content?.sections || [];
+  const isEmployeeListingPage = slug.includes("employee") && sections.some((s: any) => s.id === "employee-list");
+  const pageHasFileField = hasFileField(sections);
 
-  function handleAction(actionId: string) {
-    const binding = eventBindings.find(b => b.elementId === actionId);
-    if (binding) {
-      executeMutation.mutate({ binding });
-    } else {
-      toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
-    }
-  }
-
-  if (!content || !content.sections) {
+  if (!content || sections.length === 0) {
     return (
       <div className="p-6">
         <h1 className="text-2xl font-semibold mb-2">{page.name}</h1>
@@ -135,7 +288,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
       </div>
 
       <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
-        {(content.sections || []).map((section: any, idx: number) => (
+        {sections.map((section: any, idx: number) => (
           <Card key={section.id || idx} className={content.layout === "dashboard-grid" && section.type === "table" ? "col-span-full" : ""}>
             <CardContent className="p-4">
               {section.title && (
@@ -148,14 +301,28 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "form" && section.fields && (
                 <div className="grid grid-cols-2 gap-3">
                   {section.fields.map((field: any) => (
-                    <div key={field.id} className="space-y-1">
-                      <Label className="text-xs">{field.label} {field.required && <span className="text-red-500">*</span>}</Label>
+                    <div key={field.id} className={`space-y-1 ${field.type === "file" ? "col-span-2" : ""}`}>
+                      <Label className="text-xs">
+                        {field.label} {field.required && <span className="text-red-500">*</span>}
+                      </Label>
                       {field.type === "textarea" ? (
-                        <Textarea placeholder={field.placeholder} className="text-sm h-16" data-testid={`input-${field.id}`} />
+                        <Textarea
+                          placeholder={field.placeholder}
+                          className="text-sm h-16"
+                          value={formValues[field.id] || ""}
+                          onChange={e => handleFieldChange(field.id, e.target.value)}
+                          data-testid={`input-${field.id}`}
+                        />
                       ) : field.type === "select" ? (
-                        <Select>
-                          <SelectTrigger className="text-sm" data-testid={`select-${field.id}`}><SelectValue placeholder={field.placeholder || "Select..."} /></SelectTrigger>
+                        <Select
+                          value={formValues[field.id] || ""}
+                          onValueChange={v => handleFieldChange(field.id, v)}
+                        >
+                          <SelectTrigger className="text-sm" data-testid={`select-${field.id}`}>
+                            <SelectValue placeholder={field.placeholder || "Select..."} />
+                          </SelectTrigger>
                           <SelectContent>
+                            <SelectItem value="all">All</SelectItem>
                             {(field.options || []).map((opt: any) => (
                               <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                             ))}
@@ -163,26 +330,75 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         </Select>
                       ) : field.type === "checkbox" ? (
                         <div className="flex items-center gap-2">
-                          <input type="checkbox" className="h-4 w-4" data-testid={`checkbox-${field.id}`} />
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            checked={formValues[field.id] === "true"}
+                            onChange={e => handleFieldChange(field.id, e.target.checked ? "true" : "false")}
+                            data-testid={`checkbox-${field.id}`}
+                          />
                           <span className="text-xs text-muted-foreground">{field.placeholder}</span>
                         </div>
+                      ) : field.type === "file" ? (
+                        <div className="space-y-2">
+                          <label
+                            htmlFor={`file-${field.id}`}
+                            className={`flex flex-col items-center gap-2 border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors
+                              ${fileState[field.id] ? "border-primary bg-primary/5" : "border-muted-foreground/30 hover:border-primary/50 hover:bg-muted/30"}`}
+                            data-testid={`input-${field.id}`}
+                          >
+                            {fileState[field.id] ? (
+                              <>
+                                <FileSpreadsheet className="w-8 h-8 text-primary" />
+                                <span className="text-sm font-medium text-primary">{fileState[field.id]!.name}</span>
+                                <span className="text-xs text-muted-foreground">
+                                  {(fileState[field.id]!.size / 1024).toFixed(1)} KB — click to change
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-8 h-8 text-muted-foreground/50" />
+                                <span className="text-sm text-muted-foreground">{field.placeholder || "Click to upload or drag and drop"}</span>
+                                <span className="text-xs text-muted-foreground/60">.xlsx, .xls, .csv supported</span>
+                              </>
+                            )}
+                          </label>
+                          <input
+                            id={`file-${field.id}`}
+                            type="file"
+                            accept=".xlsx,.xls,.csv"
+                            className="hidden"
+                            onChange={e => handleFileChange(field.id, e.target.files?.[0] || null)}
+                          />
+                        </div>
                       ) : (
-                        <Input type={field.type || "text"} placeholder={field.placeholder} className="text-sm" data-testid={`input-${field.id}`} />
+                        <Input
+                          type={field.type || "text"}
+                          placeholder={field.placeholder}
+                          className="text-sm"
+                          value={formValues[field.id] || ""}
+                          onChange={e => handleFieldChange(field.id, e.target.value)}
+                          data-testid={`input-${field.id}`}
+                        />
                       )}
                     </div>
                   ))}
                 </div>
               )}
 
-              {section.type === "table" && section.fields && (
-                <div className="border rounded-md overflow-hidden">
-                  <div className="bg-muted/50 flex">
-                    {section.fields.map((col: any) => (
-                      <div key={col.id} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col.label}</div>
-                    ))}
+              {section.type === "table" && (
+                isEmployeeListingPage && section.id === "employee-list" ? (
+                  <EmployeeDataTable filterValues={formValues} />
+                ) : section.fields ? (
+                  <div className="border rounded-md overflow-hidden">
+                    <div className="bg-muted/50 flex">
+                      {section.fields.map((col: any) => (
+                        <div key={col.id} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col.label}</div>
+                      ))}
+                    </div>
+                    <div className="text-center py-8 text-sm text-muted-foreground">No data available</div>
                   </div>
-                  <div className="text-center py-8 text-sm text-muted-foreground">No data available</div>
-                </div>
+                ) : null
               )}
 
               {(section.type === "cards" || section.type === "stats") && section.items && (
@@ -201,19 +417,25 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
               {section.type === "actions" && section.actions && (
                 <div className="flex gap-2 flex-wrap">
-                  {section.actions.map((action: any) => (
-                    <Button
-                      key={action.id}
-                      variant={action.variant || "default"}
-                      size="sm"
-                      onClick={() => handleAction(action.id)}
-                      disabled={executeMutation.isPending}
-                      data-testid={`action-${action.id}`}
-                    >
-                      {executeMutation.isPending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
-                      {action.label}
-                    </Button>
-                  ))}
+                  {section.actions.map((action: any) => {
+                    const isConfirm = action.id === "confirm-button";
+                    const isLoading = isConfirm ? importLoading || agentMutation.isPending : agentMutation.isPending;
+                    const needsFile = isConfirm && pageHasFileField && !getUploadedFile();
+                    return (
+                      <Button
+                        key={action.id}
+                        variant={action.variant || "default"}
+                        size="sm"
+                        onClick={() => handleAction(action.id)}
+                        disabled={isLoading || needsFile}
+                        title={needsFile ? "Please upload a file first" : undefined}
+                        data-testid={`action-${action.id}`}
+                      >
+                        {isLoading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
+                        {action.label}
+                      </Button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -224,7 +446,45 @@ export default function PageRenderer({ slug }: { slug: string }) {
               )}
 
               {section.type === "text" && (
-                <p className="text-sm text-muted-foreground">{section.title || "Text content"}</p>
+                <>
+                  {section.id === "progress-section" && importResult ? (
+                    <div className="space-y-2">
+                      <div className={`flex items-center gap-2 text-sm font-medium ${importResult.failed === 0 ? "text-green-600 dark:text-green-400" : "text-amber-600 dark:text-amber-400"}`}>
+                        <CheckCircle2 className="w-4 h-4" />
+                        {importResult.created} of {importResult.total} employee{importResult.total !== 1 ? "s" : ""} imported successfully
+                      </div>
+                      {importResult.failed > 0 && (
+                        <p className="text-xs text-muted-foreground">{importResult.failed} row{importResult.failed !== 1 ? "s" : ""} skipped due to errors</p>
+                      )}
+                    </div>
+                  ) : section.id === "progress-section" && importLoading ? (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Importing employees...
+                    </div>
+                  ) : section.id === "error-log-section" && importResult ? (
+                    importResult.errors.length > 0 ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 text-sm font-medium text-destructive mb-2">
+                          <XCircle className="w-4 h-4" />
+                          {importResult.errors.length} error{importResult.errors.length !== 1 ? "s" : ""} found
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {importResult.errors.map((err, i) => (
+                            <p key={i} className="text-xs text-destructive/80 bg-destructive/5 rounded px-2 py-1">{err}</p>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
+                        <CheckCircle2 className="w-4 h-4" />
+                        No errors — all rows imported successfully
+                      </div>
+                    )
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{section.content || section.text || (pageHasFileField ? "Upload a file and click Confirm to see results here." : section.title || "")}</p>
+                  )}
+                </>
               )}
             </CardContent>
           </Card>

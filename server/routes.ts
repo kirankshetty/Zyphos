@@ -957,6 +957,102 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     res.json({ message: "Deleted" });
   });
 
+  // --- Employee Bulk Import via Excel/CSV ---
+  const importUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+  });
+
+  app.post("/api/employees/import", requireAuth, importUpload.single("file"), async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+
+      const companyId = await getSessionCompanyId(req);
+      const XLSX = await import("xlsx");
+
+      const workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[sheetName];
+      const rows: any[] = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+
+      if (rows.length === 0) {
+        return res.status(400).json({ message: "No data rows found in the file" });
+      }
+
+      function mapHeader(h: string): string | null {
+        const lh = String(h).toLowerCase().replace(/[\s_\-\.]+/g, "");
+        const map: Record<string, string> = {
+          employeeid: "employeeId", empid: "employeeId", empno: "employeeId", employeeno: "employeeId", id: "employeeId",
+          firstname: "firstName", fname: "firstName",
+          lastname: "lastName", lname: "lastName", surname: "lastName",
+          email: "email", emailaddress: "email", emailid: "email",
+          phone: "phone", mobile: "phone", contact: "phone", phonenumber: "phone",
+          department: "department", dept: "department",
+          designation: "designation", jobtitle: "designation", role: "designation", title: "designation", position: "designation",
+          employmenttype: "employmentType", type: "employmentType", emptype: "employmentType",
+          status: "status",
+          joindate: "joinDate", dateofjoining: "joinDate", doj: "joinDate", startdate: "joinDate", joiningdate: "joinDate",
+          salary: "salary", ctc: "salary", grosssalary: "salary", annualsalary: "salary",
+          location: "location", city: "location", office: "location",
+        };
+        return map[lh] || null;
+      }
+
+      const existingEmployees = await storage.getEmployees();
+      const baseCount = existingEmployees.length;
+
+      const created: any[] = [];
+      const errors: string[] = [];
+      let rowNum = 1;
+
+      for (const row of rows) {
+        rowNum++;
+        const employee: any = {};
+        for (const [key, value] of Object.entries(row)) {
+          const field = mapHeader(key);
+          if (field) {
+            employee[field] = value instanceof Date
+              ? value.toISOString().split("T")[0]
+              : String(value).trim();
+          }
+        }
+
+        if (!employee.employeeId) {
+          employee.employeeId = `EMP${String(baseCount + created.length + 1).padStart(4, "0")}`;
+        }
+        if (!employee.status) employee.status = "active";
+        if (!employee.employmentType) employee.employmentType = "full-time";
+        if (!employee.joinDate) employee.joinDate = new Date().toISOString().split("T")[0];
+        if (!employee.salary) employee.salary = "0";
+        if (companyId) employee.companyId = companyId;
+
+        const required = ["firstName", "lastName", "email", "department", "designation"];
+        const missing = required.filter(f => !employee[f]);
+        if (missing.length > 0) {
+          errors.push(`Row ${rowNum}: Missing required fields: ${missing.join(", ")}`);
+          continue;
+        }
+
+        try {
+          const parsed = insertEmployeeSchema.safeParse(employee);
+          if (!parsed.success) {
+            errors.push(`Row ${rowNum} (${employee.email}): ${parsed.error.issues.map((i: any) => i.message).join(", ")}`);
+            continue;
+          }
+          const emp = await storage.createEmployee(parsed.data);
+          created.push(emp);
+        } catch (err: any) {
+          const msg = err.message?.includes("unique") ? `Duplicate email or employee ID` : err.message;
+          errors.push(`Row ${rowNum} (${employee.email}): ${msg}`);
+        }
+      }
+
+      res.json({ created: created.length, failed: errors.length, total: rows.length, errors, employees: created });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // --- Leave Requests ---
   app.get("/api/leave-requests", requireAuth, async (_req, res) => {
     const requests = await storage.getLeaveRequests();
