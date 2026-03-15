@@ -23,6 +23,14 @@ import { pool, db } from "./db";
 import OpenAI from "openai";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 
+function getOpenAIClient() {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const baseURL = process.env.OPENAI_API_KEY
+    ? undefined
+    : process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+  return new OpenAI({ apiKey, baseURL });
+}
+
 declare module "express-session" {
   interface SessionData {
     userId: string;
@@ -618,10 +626,7 @@ export async function registerRoutes(
       const { message, companyName, userName } = req.body;
       if (!message || typeof message !== "string") return res.status(400).json({ message: "Message is required" });
 
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
 
       const systemPrompt = `You are the AgentHR Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
 
@@ -1188,10 +1193,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         return res.status(400).json({ message: "Please provide a prompt or document content" });
       }
 
-      const openaiClient = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openaiClient = getOpenAIClient();
 
       let userMessage = `You are an expert payroll consultant. Based on the following input, generate a COMPLETE country payroll configuration.\n\n`;
       if (prompt) userMessage += `User request: ${prompt}\n\n`;
@@ -1261,10 +1263,7 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
         return res.status(400).json({ message: "Country code and name are required" });
       }
 
-      const openaiClient = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openaiClient = getOpenAIClient();
 
       const prompt = `You are an expert payroll consultant. Generate a complete pay calculation engine configuration for ${countryName} (${countryCode})${currency ? ` with currency ${currency}` : ""} and pay frequency ${payFrequency || "monthly"}.
 
@@ -1500,10 +1499,7 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
         // Fallback: AI-powered calculation if deterministic fails
       }
 
-      const openaiClient = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openaiClient = getOpenAIClient();
 
       const prompt = `You are an expert payroll calculator for ${config.countryName} (${config.countryCode}).
 Calculate a complete salary breakdown for gross salary ${numericGross} ${config.currency} (${freq}).
@@ -1935,10 +1931,7 @@ Return ONLY valid JSON (no markdown):
   });
 
   // --- Helpdesk ---
-  const openai = new OpenAI({
-    apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-  });
+  const openai = getOpenAIClient();
 
   app.get("/api/helpdesk/tickets", requireAdmin, async (_req, res) => {
     const tickets = await storage.getHelpdeskTickets();
@@ -2262,10 +2255,7 @@ Ticket Details:
       const allAgents = await storage.getAiAgents();
       const allWorkflows = await storage.getAiWorkflows();
 
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
 
       const systemContent = `You are an expert UI/UX designer and frontend developer for HR applications.
 
@@ -2452,10 +2442,7 @@ Respond ONLY with valid JSON. No markdown, no explanation.`;
     if (!prompt || !module) return res.status(400).json({ message: "Prompt and module are required" });
 
     try {
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
 
       const response = await openai.chat.completions.create({
         model: "gpt-4o-mini",
@@ -2557,10 +2544,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     });
 
     try {
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
       const startTime = Date.now();
       const response = await openai.chat.completions.create({
         model: agent.model,
@@ -2611,10 +2595,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
         description: a.description,
       }));
 
-      const openai = new OpenAI({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
 
       const response = await openai.chat.completions.create({
         model: "gpt-4o-mini",
@@ -2831,10 +2812,7 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
   });
 
   async function callAgent(agent: any, prompt: string): Promise<{ output: any; durationMs: number }> {
-    const openai = new OpenAI({
-      apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-    });
+    const openai = getOpenAIClient();
     const startTime = Date.now();
     const response = await openai.chat.completions.create({
       model: agent.model,
@@ -4112,10 +4090,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
       const { message, context } = req.body;
       if (!message) return res.status(400).json({ message: "Message is required" });
 
-      const openai = new (await import("openai")).default({
-        apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
-      });
+      const openai = getOpenAIClient();
 
       const systemPrompt = `You are the AgentHR Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
 
