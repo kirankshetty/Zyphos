@@ -62,6 +62,8 @@ import {
   MousePointerClick,
   Bot,
   GitBranch,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -286,6 +288,7 @@ export default function CustomPagesPage() {
   const [bindEventType, setBindEventType] = useState("click");
   const [bindTargetType, setBindTargetType] = useState("agent");
   const [bindTargetId, setBindTargetId] = useState("");
+  const [editingBindingIdx, setEditingBindingIdx] = useState<number | null>(null);
 
   const { toast } = useToast();
 
@@ -445,27 +448,65 @@ export default function CustomPagesPage() {
     }
   }, [pendingEditorOpen]);
 
-  function addEventBinding() {
-    if (!bindElementId || !bindTargetId) return;
+  function buildBindingObject() {
     const target = bindTargetType === "agent"
       ? agents.find(a => a.id === bindTargetId)
       : workflows.find(w => w.id === bindTargetId);
-    const newBinding = {
+    const targetName = target
+      ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name)
+      : bindTargetId;
+    return {
       elementId: bindElementId,
       eventType: bindEventType,
       targetType: bindTargetType,
       targetId: bindTargetId,
-      targetName: target ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name) : bindTargetId,
-      description: `${bindEventType} → ${bindTargetType}: ${target ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name) : bindTargetId}`,
+      targetName,
+      description: `${bindEventType} → ${bindTargetType}: ${targetName}`,
     };
-    setEditEventBindings([...editEventBindings, newBinding]);
+  }
+
+  function addEventBinding() {
+    if (!bindElementId || !bindTargetId) return;
+    const binding = buildBindingObject();
+    if (editingBindingIdx !== null) {
+      const updated = [...editEventBindings];
+      updated[editingBindingIdx] = binding;
+      setEditEventBindings(updated);
+    } else {
+      setEditEventBindings([...editEventBindings, binding]);
+    }
     setBindDialogOpen(false);
     setBindElementId("");
     setBindTargetId("");
+    setEditingBindingIdx(null);
+  }
+
+  function openEditBinding(idx: number) {
+    const b = editEventBindings[idx];
+    setBindElementId(b.elementId);
+    setBindEventType(b.eventType);
+    setBindTargetType(b.targetType);
+    setBindTargetId(b.targetId);
+    setEditingBindingIdx(idx);
+    setBindDialogOpen(true);
   }
 
   function removeEventBinding(idx: number) {
     setEditEventBindings(editEventBindings.filter((_, i) => i !== idx));
+  }
+
+  function moveBindingUp(idx: number) {
+    if (idx === 0) return;
+    const updated = [...editEventBindings];
+    [updated[idx - 1], updated[idx]] = [updated[idx], updated[idx - 1]];
+    setEditEventBindings(updated);
+  }
+
+  function moveBindingDown(idx: number) {
+    if (idx === editEventBindings.length - 1) return;
+    const updated = [...editEventBindings];
+    [updated[idx], updated[idx + 1]] = [updated[idx + 1], updated[idx]];
+    setEditEventBindings(updated);
   }
 
   function getAllInteractiveElements(): { id: string; label: string; type: string }[] {
@@ -691,7 +732,7 @@ export default function CustomPagesPage() {
                   <h3 className="font-medium text-sm">Event Bindings</h3>
                   <p className="text-xs text-muted-foreground">Link AI Agents or Orchestrator workflows to button clicks and field validations</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => { setBindDialogOpen(true); setBindElementId(""); setBindTargetId(""); }} data-testid="button-add-binding">
+                <Button size="sm" variant="outline" onClick={() => { setBindDialogOpen(true); setBindElementId(""); setBindTargetId(""); setBindEventType("click"); setBindTargetType("agent"); setEditingBindingIdx(null); }} data-testid="button-add-binding">
                   <Plus className="h-4 w-4 mr-1" /> Add Binding
                 </Button>
               </div>
@@ -705,24 +746,72 @@ export default function CustomPagesPage() {
                 <div className="space-y-2">
                   {editEventBindings.map((binding, idx) => (
                     <Card key={idx} data-testid={`card-binding-${idx}`}>
-                      <CardContent className="p-3 flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="h-8 w-8 rounded-md bg-purple-100 dark:bg-purple-950/30 flex items-center justify-center flex-shrink-0">
-                            {binding.targetType === "agent" ? <Bot className="h-4 w-4 text-purple-600" /> : <GitBranch className="h-4 w-4 text-purple-600" />}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium">{binding.elementId}</span>
-                              <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
-                            </div>
-                            <p className="text-xs text-muted-foreground truncate">
-                              → {binding.targetType === "agent" ? "AI Agent" : "Orchestrator"}: {binding.targetName}
-                            </p>
-                          </div>
+                      <CardContent className="p-3 flex items-center gap-3">
+                        <div className="flex flex-col gap-0.5 flex-shrink-0">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            onClick={() => moveBindingUp(idx)}
+                            disabled={idx === 0}
+                            data-testid={`button-move-up-binding-${idx}`}
+                            title="Move up"
+                          >
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6"
+                            onClick={() => moveBindingDown(idx)}
+                            disabled={idx === editEventBindings.length - 1}
+                            data-testid={`button-move-down-binding-${idx}`}
+                            title="Move down"
+                          >
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </Button>
                         </div>
-                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeEventBinding(idx)} data-testid={`button-remove-binding-${idx}`}>
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+
+                        <div className="flex items-center gap-2 flex-shrink-0 w-5 justify-center">
+                          <span className="text-xs font-mono text-muted-foreground">{idx + 1}</span>
+                        </div>
+
+                        <div className="h-8 w-8 rounded-md bg-purple-100 dark:bg-purple-950/30 flex items-center justify-center flex-shrink-0">
+                          {binding.targetType === "agent" ? <Bot className="h-4 w-4 text-purple-600" /> : <GitBranch className="h-4 w-4 text-purple-600" />}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-medium">{binding.elementId}</span>
+                            <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate">
+                            → {binding.targetType === "agent" ? "AI Agent" : "Orchestrator"}: {binding.targetName}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            onClick={() => openEditBinding(idx)}
+                            data-testid={`button-edit-binding-${idx}`}
+                            title="Edit binding"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-destructive hover:text-destructive"
+                            onClick={() => removeEventBinding(idx)}
+                            data-testid={`button-remove-binding-${idx}`}
+                            title="Remove binding"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </CardContent>
                     </Card>
                   ))}
@@ -817,10 +906,10 @@ export default function CustomPagesPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={bindDialogOpen} onOpenChange={setBindDialogOpen}>
+      <Dialog open={bindDialogOpen} onOpenChange={(open) => { setBindDialogOpen(open); if (!open) setEditingBindingIdx(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add Event Binding</DialogTitle>
+            <DialogTitle>{editingBindingIdx !== null ? "Edit Event Binding" : "Add Event Binding"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
@@ -873,7 +962,7 @@ export default function CustomPagesPage() {
               </Select>
             </div>
             <Button className="w-full" onClick={addEventBinding} disabled={!bindElementId || !bindTargetId} data-testid="button-submit-binding">
-              Add Binding
+              {editingBindingIdx !== null ? "Update Binding" : "Add Binding"}
             </Button>
           </div>
         </DialogContent>
