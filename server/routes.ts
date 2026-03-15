@@ -1321,6 +1321,159 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
     }
   });
 
+  function computeSalaryDeterministic(config: any, grossSalary: number, freq: string) {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+
+    // --- Frequency multiplier for annual projection ---
+    const freqMultiplier: Record<string, number> = {
+      weekly: 52, biweekly: 26, "bi-weekly": 26,
+      "semi-monthly": 24, monthly: 12, quarterly: 4, annual: 1,
+    };
+    const annualMultiplier = freqMultiplier[freq?.toLowerCase()] ?? 12;
+
+    // --- Earnings breakdown from salary components ---
+    const earnings: { name: string; amount: number; type: string; taxable: boolean }[] = [];
+    const components: any[] = Array.isArray(config.salaryComponents) ? config.salaryComponents : [];
+    let allocatedPct = 0;
+    for (const c of components) {
+      if (!c.name) continue;
+      const pct = typeof c.percentage === "number" ? c.percentage : 0;
+      if (pct > 0) {
+        allocatedPct += pct;
+        earnings.push({ name: c.name, amount: round2(grossSalary * pct / 100), type: c.type || "earning", taxable: c.taxable !== false });
+      }
+    }
+    // If no components defined, treat full gross as Basic Salary
+    if (earnings.length === 0) {
+      earnings.push({ name: "Basic Salary", amount: grossSalary, type: "earning", taxable: true });
+    } else if (allocatedPct < 100) {
+      // Remainder goes to "Other Allowances"
+      const remainder = round2(grossSalary * (100 - allocatedPct) / 100);
+      if (remainder > 0) earnings.push({ name: "Other Allowances", amount: remainder, type: "allowance", taxable: true });
+    }
+    const totalEarnings = round2(earnings.reduce((s, e) => s + e.amount, 0));
+    const taxableIncome = round2(earnings.filter(e => e.taxable).reduce((s, e) => s + e.amount, 0));
+
+    // --- Tax slab calculation ---
+    function applySlabs(slabs: any[], income: number): number {
+      if (!Array.isArray(slabs) || slabs.length === 0) return 0;
+      let tax = 0;
+      for (const slab of slabs) {
+        const from = typeof slab.from === "number" ? slab.from : 0;
+        const to = typeof slab.to === "number" ? slab.to : Infinity;
+        const rate = typeof slab.rate === "number" ? slab.rate : 0;
+        if (income <= from) break;
+        const taxable = Math.min(income, to) - from;
+        if (taxable > 0) tax += taxable * (rate > 1 ? rate / 100 : rate);
+      }
+      return round2(tax);
+    }
+
+    // Annual taxable income for slab calculation (slabs are usually annual)
+    const annualTaxable = round2(taxableIncome * annualMultiplier);
+    const taxStruct: any = config.taxStructure || {};
+    const slabs: any[] = Array.isArray(taxStruct.slabs) ? taxStruct.slabs : [];
+    const standardDed = typeof taxStruct.standardDeduction === "number" ? taxStruct.standardDeduction : 0;
+    const annualTax = applySlabs(slabs, Math.max(0, annualTaxable - standardDed));
+    const periodTax = round2(annualTax / annualMultiplier);
+
+    const taxBreakdown: { description: string; amount: number }[] = [];
+    if (slabs.length > 0) {
+      for (const slab of slabs) {
+        const from = typeof slab.from === "number" ? slab.from : 0;
+        const to = typeof slab.to === "number" ? slab.to : Infinity;
+        const rate = typeof slab.rate === "number" ? slab.rate : 0;
+        if (annualTaxable <= from || rate === 0) continue;
+        const taxableInSlab = Math.min(annualTaxable, to) - from;
+        if (taxableInSlab <= 0) continue;
+        const slabTax = round2(taxableInSlab * (rate > 1 ? rate / 100 : rate) / annualMultiplier);
+        if (slabTax > 0) {
+          const rateLabel = rate > 1 ? `${rate}%` : `${(rate * 100).toFixed(0)}%`;
+          taxBreakdown.push({
+            description: `${rateLabel} slab (${config.currency} ${from.toLocaleString()}–${isFinite(to) ? to.toLocaleString() : "above"})`,
+            amount: slabTax,
+          });
+        }
+      }
+      for (const extra of (Array.isArray(taxStruct.additionalTaxes) ? taxStruct.additionalTaxes : [])) {
+        const rate = typeof extra.rate === "number" ? extra.rate : 0;
+        const amt = round2(annualTaxable * (rate > 1 ? rate / 100 : rate) / annualMultiplier);
+        if (amt > 0) taxBreakdown.push({ description: extra.name || "Additional Tax", amount: amt });
+      }
+    }
+    if (taxBreakdown.length === 0 && periodTax > 0) {
+      taxBreakdown.push({ description: "Income Tax (slab-based)", amount: periodTax });
+    }
+
+    // --- Deductions and employer contributions ---
+    const employeeDeductions: { name: string; amount: number; type: string }[] = [];
+    const employerContributions: { name: string; amount: number }[] = [];
+    const deductions: any[] = Array.isArray(config.deductions) ? config.deductions : [];
+
+    for (const d of deductions) {
+      if (!d.name) continue;
+      const method = (d.calculationMethod || "").toLowerCase();
+      const empEeContr = typeof d.employeeContribution === "number" ? d.employeeContribution : (typeof d.rate === "number" ? d.rate : 0);
+      const empErContr = typeof d.employerContribution === "number" ? d.employerContribution : 0;
+
+      let eeAmt = 0;
+      let erAmt = 0;
+
+      if (method === "fixed") {
+        eeAmt = empEeContr;
+        erAmt = empErContr;
+      } else if (method === "percentage") {
+        eeAmt = round2(grossSalary * empEeContr / 100);
+        erAmt = round2(grossSalary * empErContr / 100);
+      } else if (method === "slab") {
+        // Slab-based deductions (like income tax) — use the already computed tax
+        eeAmt = periodTax;
+        erAmt = 0;
+      }
+
+      if (eeAmt > 0) {
+        employeeDeductions.push({ name: d.name, amount: round2(eeAmt), type: d.type || "statutory" });
+      }
+      if (erAmt > 0) {
+        employerContributions.push({ name: d.name, amount: round2(erAmt) });
+      }
+    }
+
+    // If no explicit tax deduction row but we have computed tax, add it
+    const hasTaxDeduction = employeeDeductions.some(d => d.name.toLowerCase().includes("tax") || d.name.toLowerCase().includes("withhold"));
+    if (!hasTaxDeduction && periodTax > 0) {
+      employeeDeductions.push({ name: "Income Tax", amount: periodTax, type: "statutory" });
+    }
+
+    const totalDeductions = round2(employeeDeductions.reduce((s, d) => s + d.amount, 0));
+    const totalTax = round2(taxBreakdown.reduce((s, t) => s + t.amount, 0));
+    const totalEmployerCost = round2(grossSalary + employerContributions.reduce((s, e) => s + e.amount, 0));
+    const netSalary = round2(totalEarnings - totalDeductions);
+
+    return {
+      summary: {
+        grossSalary: round2(grossSalary),
+        totalEarnings: round2(totalEarnings),
+        totalDeductions: round2(totalDeductions),
+        totalTax: round2(totalTax),
+        netSalary: round2(netSalary),
+        employerCost: round2(totalEmployerCost),
+        currency: config.currency || "USD",
+        payFrequency: freq,
+      },
+      earnings,
+      employeeDeductions,
+      employerContributions,
+      taxBreakdown,
+      annualProjection: {
+        grossAnnual: round2(grossSalary * annualMultiplier),
+        netAnnual: round2(netSalary * annualMultiplier),
+        totalTaxAnnual: round2(totalTax * annualMultiplier),
+        totalDeductionsAnnual: round2(totalDeductions * annualMultiplier),
+      },
+    };
+  }
+
   app.post("/api/country-payroll/calculate-salary", requireAdmin, async (req, res) => {
     try {
       const { countryId, grossSalary, payFrequency } = req.body;
@@ -1337,78 +1490,46 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
         return res.status(404).json({ message: "Country payroll config not found" });
       }
 
+      const freq = payFrequency || config.payFrequency || "monthly";
+
+      // Primary: deterministic calculation from stored config data
+      try {
+        const result = computeSalaryDeterministic(config, numericGross, freq);
+        return res.json(result);
+      } catch (detErr: any) {
+        // Fallback: AI-powered calculation if deterministic fails
+      }
+
       const openaiClient = new OpenAI({
         apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
         baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
       });
 
-      const freq = payFrequency || config.payFrequency || "monthly";
+      const prompt = `You are an expert payroll calculator for ${config.countryName} (${config.countryCode}).
+Calculate a complete salary breakdown for gross salary ${numericGross} ${config.currency} (${freq}).
 
-      const prompt = `You are an expert payroll calculator. Given the following country payroll configuration for ${config.countryName} (${config.countryCode}), calculate the complete salary breakdown for a sample employee.
+Tax Structure: ${JSON.stringify(config.taxStructure)}
+Salary Components: ${JSON.stringify(config.salaryComponents)}
+Deductions: ${JSON.stringify(config.deductions)}
 
-**Country Configuration:**
-- Currency: ${config.currency}
-- Pay Frequency: ${freq}
-- Tax Structure: ${JSON.stringify(config.taxStructure)}
-- Salary Components: ${JSON.stringify(config.salaryComponents)}
-- Deductions: ${JSON.stringify(config.deductions)}
-- Statutory Requirements: ${JSON.stringify(config.statutoryRequirements)}
-
-**Employee Input:**
-- Gross Salary (${freq}): ${grossSalary} ${config.currency}
-
-Calculate and return a JSON object with:
-{
-  "summary": {
-    "grossSalary": <number>,
-    "totalEarnings": <number>,
-    "totalDeductions": <number>,
-    "totalTax": <number>,
-    "netSalary": <number>,
-    "employerCost": <number>,
-    "currency": "${config.currency}",
-    "payFrequency": "${freq}"
-  },
-  "earnings": [
-    { "name": "...", "amount": <number>, "type": "...", "taxable": <boolean> }
-  ],
-  "employeeDeductions": [
-    { "name": "...", "amount": <number>, "type": "statutory|voluntary" }
-  ],
-  "employerContributions": [
-    { "name": "...", "amount": <number> }
-  ],
-  "taxBreakdown": [
-    { "description": "...", "amount": <number> }
-  ],
-  "annualProjection": {
-    "grossAnnual": <number>,
-    "netAnnual": <number>,
-    "totalTaxAnnual": <number>,
-    "totalDeductionsAnnual": <number>
-  }
-}
-
-Use the salary components, deductions, and tax structure from the configuration to compute real numbers. All amounts should be numeric (not strings). Apply the tax slabs correctly.
-Return ONLY the JSON object, no markdown, no code blocks.`;
+Return ONLY valid JSON (no markdown):
+{"summary":{"grossSalary":0,"totalEarnings":0,"totalDeductions":0,"totalTax":0,"netSalary":0,"employerCost":0,"currency":"${config.currency}","payFrequency":"${freq}"},"earnings":[{"name":"","amount":0,"type":"","taxable":true}],"employeeDeductions":[{"name":"","amount":0,"type":""}],"employerContributions":[{"name":"","amount":0}],"taxBreakdown":[{"description":"","amount":0}],"annualProjection":{"grossAnnual":0,"netAnnual":0,"totalTaxAnnual":0,"totalDeductionsAnnual":0}}`;
 
       const response = await openaiClient.chat.completions.create({
         model: "gpt-4o-mini",
         messages: [{ role: "user", content: prompt }],
-        max_tokens: 3000,
+        max_tokens: 2000,
       });
 
       const content = response.choices[0]?.message?.content?.trim();
-      if (!content) {
-        return res.status(500).json({ message: "AI returned empty response" });
-      }
+      if (!content) return res.status(500).json({ message: "AI returned empty response" });
 
       let parsed;
       try {
         const cleaned = content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "");
         parsed = JSON.parse(cleaned);
       } catch {
-        return res.status(500).json({ message: "Failed to parse AI calculation", raw: content });
+        return res.status(500).json({ message: "Failed to parse AI calculation" });
       }
 
       if (!parsed.summary || typeof parsed.summary.netSalary !== "number") {
