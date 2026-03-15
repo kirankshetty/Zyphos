@@ -13,7 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
-  Plus, ShieldCheck, MoreVertical, Pencil
+  Plus, ShieldCheck, MoreVertical, Pencil, FileText, LayoutGrid,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
@@ -98,6 +98,28 @@ const PERMISSION_MATRIX: Record<string, string[]> = {
 const ALL_PERMISSIONS = MODULES.flatMap(mod =>
   (PERMISSION_MATRIX[mod] || []).map(action => `${mod}:${action}`)
 );
+
+interface Mapping {
+  id: string;
+  resourceType: string;
+  resourceId: string;
+  targetType: string;
+  targetId: string;
+  companyId: string;
+}
+
+interface CustomPage {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+}
+
+interface PageSection {
+  id: string;
+  name: string;
+  description?: string | null;
+}
 
 function PermissionMatrix({
   selectedPerms,
@@ -269,41 +291,197 @@ function PermissionMatrix({
   );
 }
 
+function CustomResourceAccess({
+  customPages,
+  pageSections,
+  selectedPageIds,
+  setSelectedPageIds,
+  selectedSectionIds,
+  setSelectedSectionIds,
+}: {
+  customPages: CustomPage[];
+  pageSections: PageSection[];
+  selectedPageIds: Set<string>;
+  setSelectedPageIds: (ids: Set<string>) => void;
+  selectedSectionIds: Set<string>;
+  setSelectedSectionIds: (ids: Set<string>) => void;
+}) {
+  const togglePage = (id: string) => {
+    const next = new Set(selectedPageIds);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setSelectedPageIds(next);
+  };
+
+  const toggleSection = (id: string) => {
+    const next = new Set(selectedSectionIds);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setSelectedSectionIds(next);
+  };
+
+  const toggleAllPages = () => {
+    if (selectedPageIds.size === customPages.length) {
+      setSelectedPageIds(new Set());
+    } else {
+      setSelectedPageIds(new Set(customPages.map(p => p.id)));
+    }
+  };
+
+  const toggleAllSections = () => {
+    if (selectedSectionIds.size === pageSections.length) {
+      setSelectedSectionIds(new Set());
+    } else {
+      setSelectedSectionIds(new Set(pageSections.map(s => s.id)));
+    }
+  };
+
+  if (customPages.length === 0 && pageSections.length === 0) {
+    return (
+      <div className="space-y-2">
+        <Label>Custom Resource Access</Label>
+        <p className="text-xs text-muted-foreground italic border rounded-md px-3 py-4 text-center">
+          No custom pages or sections have been created yet.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <Label>Custom Resource Access</Label>
+      <p className="text-xs text-muted-foreground">
+        Grant this role access to specific custom pages and sections.
+      </p>
+
+      {customPages.length > 0 && (
+        <div className="rounded-md border">
+          <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b">
+            <div className="flex items-center gap-2">
+              <FileText className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Custom Pages</span>
+            </div>
+            <label className="flex items-center gap-1.5 cursor-pointer text-xs text-muted-foreground" data-testid="checkbox-all-pages">
+              <Checkbox
+                checked={
+                  customPages.length > 0 && selectedPageIds.size === customPages.length
+                    ? true
+                    : selectedPageIds.size > 0
+                    ? "indeterminate"
+                    : false
+                }
+                onCheckedChange={toggleAllPages}
+                className="h-3.5 w-3.5"
+              />
+              <span>All</span>
+            </label>
+          </div>
+          <div className="divide-y">
+            {customPages.map((page, idx) => (
+              <label
+                key={page.id}
+                className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/10"}`}
+                data-testid={`checkbox-page-${page.id}`}
+              >
+                <Checkbox
+                  checked={selectedPageIds.has(page.id)}
+                  onCheckedChange={() => togglePage(page.id)}
+                  className="h-3.5 w-3.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium truncate">{page.name}</p>
+                  {page.description && (
+                    <p className="text-[10px] text-muted-foreground truncate">{page.description}</p>
+                  )}
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {pageSections.length > 0 && (
+        <div className="rounded-md border">
+          <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b">
+            <div className="flex items-center gap-2">
+              <LayoutGrid className="w-3.5 h-3.5 text-muted-foreground" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Custom Sections</span>
+            </div>
+            <label className="flex items-center gap-1.5 cursor-pointer text-xs text-muted-foreground" data-testid="checkbox-all-sections">
+              <Checkbox
+                checked={
+                  pageSections.length > 0 && selectedSectionIds.size === pageSections.length
+                    ? true
+                    : selectedSectionIds.size > 0
+                    ? "indeterminate"
+                    : false
+                }
+                onCheckedChange={toggleAllSections}
+                className="h-3.5 w-3.5"
+              />
+              <span>All</span>
+            </label>
+          </div>
+          <div className="divide-y">
+            {pageSections.map((section, idx) => (
+              <label
+                key={section.id}
+                className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/10"}`}
+                data-testid={`checkbox-section-${section.id}`}
+              >
+                <Checkbox
+                  checked={selectedSectionIds.has(section.id)}
+                  onCheckedChange={() => toggleSection(section.id)}
+                  className="h-3.5 w-3.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium truncate">{section.name}</p>
+                  {section.description && (
+                    <p className="text-[10px] text-muted-foreground truncate">{section.description}</p>
+                  )}
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function RolesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [selectedPerms, setSelectedPerms] = useState<string[]>([]);
+  const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
+  const [selectedSectionIds, setSelectedSectionIds] = useState<Set<string>>(new Set());
   const { toast } = useToast();
 
   const { data: roles = [], isLoading } = useQuery<Role[]>({
     queryKey: ["/api/roles"],
   });
 
-  const createMutation = useMutation({
+  const { data: customPages = [] } = useQuery<CustomPage[]>({
+    queryKey: ["/api/custom-pages/published"],
+  });
+
+  const { data: pageSections = [] } = useQuery<PageSection[]>({
+    queryKey: ["/api/page-sections"],
+  });
+
+  const { data: mappings = [] } = useQuery<Mapping[]>({
+    queryKey: ["/api/resource-access-mappings"],
+  });
+
+  const createRoleMutation = useMutation({
     mutationFn: async (data: any) => {
       const res = await apiRequest("POST", "/api/roles", data);
       return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/roles"] });
-      setDialogOpen(false);
-      setSelectedPerms([]);
-      toast({ title: "Role created successfully" });
-    },
-    onError: () => toast({ title: "Failed to create role", variant: "destructive" }),
   });
 
-  const updateMutation = useMutation({
+  const updateRoleMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: any }) => {
       const res = await apiRequest("PATCH", `/api/roles/${id}`, data);
       return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/roles"] });
-      setDialogOpen(false);
-      setEditingRole(null);
-      setSelectedPerms([]);
-      toast({ title: "Role updated" });
     },
   });
 
@@ -317,7 +495,53 @@ export default function RolesPage() {
     },
   });
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const createMappingMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", "/api/resource-access-mappings", data);
+      return res.json();
+    },
+  });
+
+  const deleteMappingMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await apiRequest("DELETE", `/api/resource-access-mappings/${id}`);
+    },
+  });
+
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setEditingRole(null);
+    setSelectedPerms([]);
+    setSelectedPageIds(new Set());
+    setSelectedSectionIds(new Set());
+  };
+
+  const syncMappings = async (roleId: string) => {
+    const existingPageMappings = mappings.filter(
+      m => m.resourceType === "page" && m.targetType === "role" && m.targetId === roleId
+    );
+    const existingSectionMappings = mappings.filter(
+      m => m.resourceType === "section" && m.targetType === "role" && m.targetId === roleId
+    );
+
+    const pagesToAdd = [...selectedPageIds].filter(id => !existingPageMappings.some(m => m.resourceId === id));
+    const pagesToRemove = existingPageMappings.filter(m => !selectedPageIds.has(m.resourceId));
+    const sectionsToAdd = [...selectedSectionIds].filter(id => !existingSectionMappings.some(m => m.resourceId === id));
+    const sectionsToRemove = existingSectionMappings.filter(m => !selectedSectionIds.has(m.resourceId));
+
+    await Promise.all([
+      ...pagesToAdd.map(resourceId =>
+        createMappingMutation.mutateAsync({ resourceType: "page", resourceId, targetType: "role", targetId: roleId })
+      ),
+      ...pagesToRemove.map(m => deleteMappingMutation.mutateAsync(m.id)),
+      ...sectionsToAdd.map(resourceId =>
+        createMappingMutation.mutateAsync({ resourceType: "section", resourceId, targetType: "role", targetId: roleId })
+      ),
+      ...sectionsToRemove.map(m => deleteMappingMutation.mutateAsync(m.id)),
+    ]);
+  };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const data = {
@@ -326,24 +550,58 @@ export default function RolesPage() {
       permissions: selectedPerms,
       status: fd.get("status") as string,
     };
-    if (editingRole) {
-      updateMutation.mutate({ id: editingRole.id, data });
-    } else {
-      createMutation.mutate(data);
+
+    try {
+      let roleId: string;
+      if (editingRole) {
+        await updateRoleMutation.mutateAsync({ id: editingRole.id, data });
+        roleId = editingRole.id;
+      } else {
+        const created = await createRoleMutation.mutateAsync(data);
+        roleId = created.id;
+      }
+
+      await syncMappings(roleId);
+
+      queryClient.invalidateQueries({ queryKey: ["/api/roles"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/resource-access-mappings"] });
+
+      closeDialog();
+      toast({ title: editingRole ? "Role updated" : "Role created successfully" });
+    } catch {
+      toast({ title: "Failed to save role", variant: "destructive" });
     }
   };
 
   const openEdit = (role: Role) => {
     setEditingRole(role);
     setSelectedPerms(role.permissions || []);
+
+    const rolePageIds = new Set(
+      mappings
+        .filter(m => m.resourceType === "page" && m.targetType === "role" && m.targetId === role.id)
+        .map(m => m.resourceId)
+    );
+    const roleSectionIds = new Set(
+      mappings
+        .filter(m => m.resourceType === "section" && m.targetType === "role" && m.targetId === role.id)
+        .map(m => m.resourceId)
+    );
+    setSelectedPageIds(rolePageIds);
+    setSelectedSectionIds(roleSectionIds);
     setDialogOpen(true);
   };
 
   const openCreate = () => {
     setEditingRole(null);
     setSelectedPerms([]);
+    setSelectedPageIds(new Set());
+    setSelectedSectionIds(new Set());
     setDialogOpen(true);
   };
+
+  const isSaving = createRoleMutation.isPending || updateRoleMutation.isPending
+    || createMappingMutation.isPending || deleteMappingMutation.isPending;
 
   if (isLoading) {
     return (
@@ -370,7 +628,7 @@ export default function RolesPage() {
         </Button>
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={(o) => { setDialogOpen(o); if (!o) setEditingRole(null); }}>
+      <Dialog open={dialogOpen} onOpenChange={(o) => { if (!o) closeDialog(); }}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingRole ? "Edit Role" : "Create Role"}</DialogTitle>
@@ -392,7 +650,15 @@ export default function RolesPage() {
               </select>
             </div>
             <PermissionMatrix selectedPerms={selectedPerms} setSelectedPerms={setSelectedPerms} />
-            <Button type="submit" className="w-full" disabled={createMutation.isPending || updateMutation.isPending} data-testid="button-submit-role">
+            <CustomResourceAccess
+              customPages={customPages}
+              pageSections={pageSections}
+              selectedPageIds={selectedPageIds}
+              setSelectedPageIds={setSelectedPageIds}
+              selectedSectionIds={selectedSectionIds}
+              setSelectedSectionIds={setSelectedSectionIds}
+            />
+            <Button type="submit" className="w-full" disabled={isSaving} data-testid="button-submit-role">
               {editingRole ? "Update Role" : "Create Role"}
             </Button>
           </form>
@@ -409,60 +675,103 @@ export default function RolesPage() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {roles.map(role => (
-            <Card key={role.id} className="hover-elevate" data-testid={`card-role-${role.id}`}>
-              <CardContent className="pt-5 pb-4">
-                <div className="flex items-start justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      <ShieldCheck className="w-5 h-5 text-primary" />
+          {roles.map(role => {
+            const rolePageMappings = mappings.filter(
+              m => m.resourceType === "page" && m.targetType === "role" && m.targetId === role.id
+            );
+            const roleSectionMappings = mappings.filter(
+              m => m.resourceType === "section" && m.targetType === "role" && m.targetId === role.id
+            );
+            const totalResourceAccess = rolePageMappings.length + roleSectionMappings.length;
+
+            return (
+              <Card key={role.id} className="hover-elevate" data-testid={`card-role-${role.id}`}>
+                <CardContent className="pt-5 pb-4">
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0">
+                        <ShieldCheck className="w-5 h-5 text-primary" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm truncate">{role.name}</p>
+                        {role.description && (
+                          <p className="text-xs text-muted-foreground truncate">{role.description}</p>
+                        )}
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm truncate">{role.name}</p>
-                      {role.description && (
-                        <p className="text-xs text-muted-foreground truncate">{role.description}</p>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="icon" variant="ghost">
+                          <MoreVertical className="w-4 h-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => openEdit(role)} data-testid={`button-edit-role-${role.id}`}>
+                          <Pencil className="w-3.5 h-3.5 mr-2" /> Edit
+                        </DropdownMenuItem>
+                        <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(role.id)} data-testid={`button-delete-role-${role.id}`}>
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <Badge variant={role.status === "active" ? "default" : "secondary"}>
+                      {role.status}
+                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {role.permissions?.length || 0} permissions
+                      </span>
+                      {totalResourceAccess > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                          · {totalResourceAccess} resource{totalResourceAccess !== 1 ? "s" : ""}
+                        </span>
                       )}
                     </div>
                   </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="icon" variant="ghost">
-                        <MoreVertical className="w-4 h-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => openEdit(role)} data-testid={`button-edit-role-${role.id}`}>
-                        <Pencil className="w-3.5 h-3.5 mr-2" /> Edit
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(role.id)} data-testid={`button-delete-role-${role.id}`}>
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
 
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <Badge variant={role.status === "active" ? "default" : "secondary"}>
-                    {role.status}
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    {role.permissions?.length || 0} permissions
-                  </span>
-                </div>
+                  {role.permissions && role.permissions.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {role.permissions.slice(0, 4).map(p => (
+                        <Badge key={p} variant="secondary" className="text-[10px] font-mono">{p}</Badge>
+                      ))}
+                      {role.permissions.length > 4 && (
+                        <Badge variant="secondary" className="text-[10px]">+{role.permissions.length - 4} more</Badge>
+                      )}
+                    </div>
+                  )}
 
-                {role.permissions && role.permissions.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {role.permissions.slice(0, 4).map(p => (
-                      <Badge key={p} variant="secondary" className="text-[10px] font-mono">{p}</Badge>
-                    ))}
-                    {role.permissions.length > 4 && (
-                      <Badge variant="secondary" className="text-[10px]">+{role.permissions.length - 4} more</Badge>
-                    )}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          ))}
+                  {totalResourceAccess > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {rolePageMappings.slice(0, 2).map(m => {
+                        const page = customPages.find(p => p.id === m.resourceId);
+                        return page ? (
+                          <Badge key={m.id} variant="outline" className="text-[10px] gap-1">
+                            <FileText className="w-2.5 h-2.5" />
+                            {page.name}
+                          </Badge>
+                        ) : null;
+                      })}
+                      {roleSectionMappings.slice(0, 2).map(m => {
+                        const section = pageSections.find(s => s.id === m.resourceId);
+                        return section ? (
+                          <Badge key={m.id} variant="outline" className="text-[10px] gap-1">
+                            <LayoutGrid className="w-2.5 h-2.5" />
+                            {section.name}
+                          </Badge>
+                        ) : null;
+                      })}
+                      {totalResourceAccess > 4 && (
+                        <Badge variant="outline" className="text-[10px]">+{totalResourceAccess - 4} more</Badge>
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>
