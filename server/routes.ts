@@ -3109,6 +3109,70 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, results });
   });
 
+  app.post("/api/ai-execution-logs", requireAdmin, async (req, res) => {
+    try {
+      const { agentId, workflowId, status, input } = req.body;
+      if (!agentId && !workflowId) {
+        return res.status(400).json({ message: "agentId or workflowId is required" });
+      }
+
+      let logData: any = {
+        status: status || "running",
+        input: input || {},
+        triggeredBy: "page-event",
+      };
+
+      if (agentId) {
+        const agent = await storage.getAiAgent(agentId);
+        if (!agent) return res.status(404).json({ message: "Agent not found" });
+        logData = { ...logData, agentId, agentName: agent.name, module: agent.module, action: "page-triggered" };
+      } else if (workflowId) {
+        const wf = await storage.getAiWorkflow(workflowId);
+        if (!wf) return res.status(404).json({ message: "Workflow not found" });
+        logData = { ...logData, workflowId, agentName: wf.name, module: "orchestrator", action: "page-triggered" };
+      }
+
+      const log = await storage.createAiExecutionLog(logData);
+
+      // Trigger agent execution asynchronously
+      if (agentId) {
+        const agent = await storage.getAiAgent(agentId);
+        if (agent && agent.isActive) {
+          setImmediate(async () => {
+            try {
+              const prompt = input?.prompt || input?.description || JSON.stringify(input || {});
+              const openai = getOpenAIClient();
+              const response = await openai.chat.completions.create({
+                model: agent.model || "gpt-4o-mini",
+                messages: [
+                  ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+                  { role: "user" as const, content: prompt },
+                ],
+                max_tokens: agent.maxTokens || 1000,
+              });
+              const content = response.choices[0]?.message?.content || "";
+              await storage.updateAiExecutionLog(log.id, {
+                status: "completed",
+                output: { result: content },
+                completedAt: new Date(),
+              });
+            } catch (err: any) {
+              await storage.updateAiExecutionLog(log.id, {
+                status: "failed",
+                output: { error: err.message },
+                completedAt: new Date(),
+              });
+            }
+          });
+        }
+      }
+
+      res.status(201).json(log);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.get("/api/ai-execution-logs/:id/children", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const children = await storage.getChildExecutionLogs(req.params.id);
     res.json(children);
