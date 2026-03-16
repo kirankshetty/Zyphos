@@ -2758,6 +2758,104 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     }
   });
 
+  // Agent execute with file upload (for page-bound file-import actions)
+  app.post("/api/ai-agents/:id/execute-file", requireAdmin, importUpload.single("file"), async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    if (!agent.isActive) return res.status(400).json({ message: "Agent is inactive" });
+
+    try {
+      let fileText = "";
+      if (req.file) {
+        const XLSX = await import("xlsx");
+        const mime = req.file.mimetype || "";
+        if (mime.includes("sheet") || mime.includes("excel") || req.file.originalname.match(/\.xlsx?$/i)) {
+          const wb = XLSX.read(req.file.buffer, { type: "buffer" });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows: any[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
+          fileText = `File: ${req.file.originalname}\nRows (${rows.length}):\n${JSON.stringify(rows.slice(0, 50), null, 2)}`;
+        } else {
+          fileText = `File: ${req.file.originalname}\n${req.file.buffer.toString("utf-8").slice(0, 8000)}`;
+        }
+      }
+
+      const notes = req.body.notes || "";
+      const prompt = [notes && `User notes: ${notes}`, fileText || "No file provided"].filter(Boolean).join("\n\n");
+
+      const log = await storage.createAiExecutionLog({
+        agentId: agent.id, agentName: agent.name, module: agent.module,
+        action: "file-execute", status: "running",
+        input: { fileName: req.file?.originalname, notes },
+        triggeredBy: "page-binding",
+      });
+
+      const openai = getOpenAIClient();
+      const startTime = Date.now();
+      const response = await openai.chat.completions.create({
+        model: agent.model,
+        messages: [
+          ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+          { role: "user", content: prompt },
+        ],
+        max_tokens: agent.maxTokens,
+      });
+      const durationMs = Date.now() - startTime;
+      const content = response.choices[0]?.message?.content || "";
+      let output: any;
+      try { output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "")); }
+      catch { output = { response: content }; }
+
+      await storage.updateAiExecutionLog(log.id, { status: "completed", output, durationMs, completedAt: new Date() });
+      res.json({ logId: log.id, status: "completed", output, durationMs, agentName: agent.name });
+    } catch (error: any) {
+      res.status(500).json({ status: "failed", message: error.message });
+    }
+  });
+
+  // Page Assistant — chat with AI about a custom page
+  app.post("/api/custom-pages/:id/assist", requireAdmin, async (req, res) => {
+    const page = await storage.getCustomPage(req.params.id);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+
+    const { message, history = [] } = req.body;
+    if (!message) return res.status(400).json({ message: "Message is required" });
+
+    try {
+      const openai = getOpenAIClient();
+      const pageCtx = JSON.stringify({
+        name: page.name, slug: page.slug, description: page.description,
+        content: page.content, eventBindings: page.eventBindings,
+      }, null, 2);
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: `You are an AI Page Assistant for AgentHR, an HR platform. Help administrators understand, simulate, and improve custom pages.
+
+Current page definition:
+${pageCtx}
+
+You can:
+- Explain what each section, field, or button does
+- Simulate what happens when a button is clicked (based on its event binding)
+- Identify missing bindings or configuration issues
+- Suggest improvements or additions to the page
+- Verify that the page structure is correct for its intended purpose
+Be concise and practical. Format responses clearly with bullet points when listing items.`,
+          },
+          ...history.map((h: any) => ({ role: h.role as "user" | "assistant", content: h.content })),
+          { role: "user", content: message },
+        ],
+      });
+
+      res.json({ response: response.choices[0]?.message?.content || "No response" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // --- AI Orchestrator Workflows ---
 
   app.post("/api/ai-workflows/generate", requireAdmin, async (req, res) => {

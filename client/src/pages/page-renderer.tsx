@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { CustomPage } from "@shared/schema";
@@ -10,6 +10,12 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -19,7 +25,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
-  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet,
+  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles,
 } from "lucide-react";
 
 const colorMap: Record<string, string> = {
@@ -141,12 +147,27 @@ interface ImportResult {
   headerMapping?: Record<string, string | null>;
 }
 
+interface AgentModal {
+  open: boolean;
+  agentId: string;
+  agentName: string;
+  binding: any;
+}
+
 export default function PageRenderer({ slug }: { slug: string }) {
   const { toast } = useToast();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [fileState, setFileState] = useState<Record<string, File | null>>({});
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importLoading, setImportLoading] = useState(false);
+
+  // Agent file-upload modal
+  const [agentModal, setAgentModal] = useState<AgentModal>({ open: false, agentId: "", agentName: "", binding: null });
+  const [agentFile, setAgentFile] = useState<File | null>(null);
+  const [agentNotes, setAgentNotes] = useState("");
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [agentOutput, setAgentOutput] = useState<{ response?: string; [k: string]: any } | null>(null);
+  const agentFileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
@@ -241,10 +262,43 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
 
     if (binding) {
-      agentMutation.mutate({ binding });
-      toast({ title: "Event triggered successfully" });
+      if (binding.targetType === "agent") {
+        // Open the agent file-upload & execution modal
+        setAgentModal({ open: true, agentId: binding.targetId, agentName: binding.targetName, binding });
+        setAgentFile(null);
+        setAgentNotes("");
+        setAgentOutput(null);
+      } else {
+        agentMutation.mutate({ binding });
+        toast({ title: "Workflow triggered" });
+      }
     } else {
       toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
+    }
+  };
+
+  const executeAgentWithFile = async () => {
+    if (!agentModal.agentId) return;
+    setAgentRunning(true);
+    setAgentOutput(null);
+    try {
+      const fd = new FormData();
+      if (agentFile) fd.append("file", agentFile);
+      if (agentNotes) fd.append("notes", agentNotes);
+      const res = await fetch(`/api/ai-agents/${agentModal.agentId}/execute-file`, {
+        method: "POST",
+        body: fd,
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Agent execution failed");
+      setAgentOutput(data.output || { response: "Agent completed with no output." });
+      // Also log the binding execution
+      agentMutation.mutate({ binding: agentModal.binding, extraInput: { fileName: agentFile?.name, notes: agentNotes } });
+    } catch (err: any) {
+      toast({ title: "Agent execution failed", description: err.message, variant: "destructive" });
+    } finally {
+      setAgentRunning(false);
     }
   };
 
@@ -282,6 +336,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
   }
 
   return (
+    <>
     <div className="p-6 space-y-6" data-testid={`rendered-page-${slug}`}>
       <div className="mb-4">
         <h1 className="text-2xl font-semibold" data-testid="text-rendered-page-title">{content.title || page.name}</h1>
@@ -514,5 +569,103 @@ export default function PageRenderer({ slug }: { slug: string }) {
         ))}
       </div>
     </div>
+
+    {/* Agent Action Modal — file upload + execute */}
+    
+    <Dialog open={agentModal.open} onOpenChange={(open) => { if (!open) { setAgentModal(m => ({ ...m, open: false })); setAgentOutput(null); } }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Bot className="h-5 w-5 text-purple-600" />
+            {agentModal.agentName || "AI Agent"}
+          </DialogTitle>
+        </DialogHeader>
+
+        {!agentOutput ? (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Upload a file for this agent to analyse, or provide notes and run without a file.
+            </p>
+
+            {/* File upload area */}
+            <div>
+              <label
+                htmlFor="agent-file-input"
+                className={`flex flex-col items-center gap-2 border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors
+                  ${agentFile ? "border-purple-500 bg-purple-50 dark:bg-purple-950/20" : "border-muted-foreground/30 hover:border-purple-400 hover:bg-muted/30"}`}
+              >
+                {agentFile ? (
+                  <>
+                    <FileSpreadsheet className="w-8 h-8 text-purple-600" />
+                    <span className="text-sm font-medium text-purple-700 dark:text-purple-300">{agentFile.name}</span>
+                    <span className="text-xs text-muted-foreground">{(agentFile.size / 1024).toFixed(1)} KB — click to change</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-8 h-8 text-muted-foreground/50" />
+                    <span className="text-sm text-muted-foreground">Click to upload or drag &amp; drop</span>
+                    <span className="text-xs text-muted-foreground/60">.xlsx, .xls, .csv, .pdf, .txt supported</span>
+                  </>
+                )}
+              </label>
+              <input
+                id="agent-file-input"
+                ref={agentFileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,.pdf,.txt,.json"
+                className="hidden"
+                onChange={e => setAgentFile(e.target.files?.[0] || null)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Notes / Instructions (optional)</Label>
+              <Textarea
+                placeholder="Add any additional context or instructions for the agent..."
+                value={agentNotes}
+                onChange={e => setAgentNotes(e.target.value)}
+                className="text-sm h-20 resize-none"
+              />
+            </div>
+
+            <Button
+              className="w-full"
+              onClick={executeAgentWithFile}
+              disabled={agentRunning}
+              data-testid="button-run-agent"
+            >
+              {agentRunning ? (
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Running agent...</>
+              ) : (
+                <><Sparkles className="h-4 w-4 mr-2" /> Run Agent</>
+              )}
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
+              <CheckCircle2 className="h-4 w-4" />
+              Agent completed successfully
+            </div>
+            <div className="border rounded-lg p-4 bg-muted/30 max-h-80 overflow-y-auto">
+              {typeof agentOutput.response === "string" ? (
+                <p className="text-sm whitespace-pre-wrap">{agentOutput.response}</p>
+              ) : (
+                <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(agentOutput, null, 2)}</pre>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => { setAgentOutput(null); setAgentFile(null); setAgentNotes(""); }}>
+                Run Again
+              </Button>
+              <Button className="flex-1" onClick={() => setAgentModal(m => ({ ...m, open: false }))}>
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

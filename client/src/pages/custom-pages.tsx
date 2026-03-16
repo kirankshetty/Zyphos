@@ -64,6 +64,8 @@ import {
   GitBranch,
   ChevronUp,
   ChevronDown,
+  SendHorizontal,
+  MessageSquare,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -283,6 +285,11 @@ export default function CustomPagesPage() {
   const [editGenerationPrompt, setEditGenerationPrompt] = useState("");
   const [editTab, setEditTab] = useState("design");
 
+  // AI Page Assistant state (Preview tab)
+  const [assistMessages, setAssistMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [assistInput, setAssistInput] = useState("");
+  const [assistLoading, setAssistLoading] = useState(false);
+
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const [bindElementId, setBindElementId] = useState("");
   const [bindEventType, setBindEventType] = useState("click");
@@ -374,8 +381,31 @@ export default function CustomPagesPage() {
     onError: (err: Error) => toast({ title: err.message || "Failed to generate page", variant: "destructive" }),
   });
 
+  async function sendAssistMessage() {
+    if (!assistInput.trim() || !selectedPage) return;
+    const userMsg = { role: "user" as const, content: assistInput.trim() };
+    const newHistory = [...assistMessages, userMsg];
+    setAssistMessages(newHistory);
+    setAssistInput("");
+    setAssistLoading(true);
+    try {
+      const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/assist`, {
+        message: userMsg.content,
+        history: assistMessages,
+      });
+      const data = await res.json();
+      setAssistMessages([...newHistory, { role: "assistant", content: data.response }]);
+    } catch {
+      setAssistMessages([...newHistory, { role: "assistant", content: "Sorry, I couldn't process that request. Please try again." }]);
+    } finally {
+      setAssistLoading(false);
+    }
+  }
+
   function openEditor(page: CustomPage) {
     setSelectedPage(page);
+    setAssistMessages([]);
+    setAssistInput("");
     setEditName(page.name);
     setEditSlug(page.slug);
     setEditDescription(page.description || "");
@@ -879,10 +909,78 @@ export default function CustomPagesPage() {
               </div>
             </TabsContent>
 
-            <TabsContent value="preview" className="mt-4">
+            <TabsContent value="preview" className="mt-4 space-y-4">
               <Card>
                 <CardContent className="p-6">
                   <PagePreview content={editContent} eventBindings={editEventBindings} />
+                </CardContent>
+              </Card>
+
+              {/* AI Page Assistant */}
+              <Card className="border-purple-200 dark:border-purple-900">
+                <CardContent className="p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Bot className="h-4 w-4 text-purple-600" />
+                    <h3 className="text-sm font-semibold">AI Page Assistant</h3>
+                    <span className="text-xs text-muted-foreground ml-auto">Ask anything about this page's structure, bindings, or behaviour</span>
+                  </div>
+
+                  {/* Message history */}
+                  <div className="rounded-lg border bg-muted/20 p-3 mb-3 min-h-[80px] max-h-60 overflow-y-auto space-y-3">
+                    {assistMessages.length === 0 ? (
+                      <div className="text-center text-xs text-muted-foreground py-4">
+                        <MessageSquare className="h-6 w-6 mx-auto mb-1.5 opacity-40" />
+                        Try: "What does the Import button do?" · "Are all bindings configured?" · "Simulate clicking the confirm button"
+                      </div>
+                    ) : (
+                      assistMessages.map((msg, i) => (
+                        <div key={i} className={`flex gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                          {msg.role === "assistant" && (
+                            <div className="h-6 w-6 rounded-full bg-purple-100 dark:bg-purple-950/50 flex items-center justify-center flex-shrink-0 mt-0.5">
+                              <Bot className="h-3.5 w-3.5 text-purple-600" />
+                            </div>
+                          )}
+                          <div className={`max-w-[85%] rounded-lg px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+                            msg.role === "user"
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-background border"
+                          }`}>
+                            {msg.content}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    {assistLoading && (
+                      <div className="flex gap-2 justify-start">
+                        <div className="h-6 w-6 rounded-full bg-purple-100 dark:bg-purple-950/50 flex items-center justify-center flex-shrink-0">
+                          <Loader2 className="h-3.5 w-3.5 text-purple-600 animate-spin" />
+                        </div>
+                        <div className="bg-background border rounded-lg px-3 py-2 text-xs text-muted-foreground">Thinking...</div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Input row */}
+                  <div className="flex gap-2">
+                    <Input
+                      className="text-sm flex-1"
+                      placeholder="Ask about bindings, sections, simulate actions..."
+                      value={assistInput}
+                      onChange={e => setAssistInput(e.target.value)}
+                      onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAssistMessage(); } }}
+                      disabled={assistLoading}
+                      data-testid="input-page-assistant"
+                    />
+                    <Button
+                      size="icon"
+                      onClick={sendAssistMessage}
+                      disabled={!assistInput.trim() || assistLoading}
+                      data-testid="button-page-assistant-send"
+                      className="flex-shrink-0"
+                    >
+                      <SendHorizontal className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             </TabsContent>
