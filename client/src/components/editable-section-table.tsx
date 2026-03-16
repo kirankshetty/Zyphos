@@ -268,9 +268,22 @@ function AiAssistPanel({
 }
 
 // ── Main Component ────────────────────────────────────────────────────────────
-export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsChange, onSaveToDb, activityObserverAgentId }: Props) {
+export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp, onRowsChange, onSaveToDb, activityObserverAgentId }: Props) {
   const { toast } = useToast();
   const groupsSectionId = `${sectionId}__groups`;
+
+  // Local rows state — AI and edits update this directly for instant display;
+  // synced from parent prop whenever parent changes (e.g. on initial load / re-populate).
+  const [rows, setRows] = useState<Record<string, any>[]>(rowsProp);
+
+  // Sync from parent when prop genuinely changes (e.g. initial DB load)
+  const prevRowsPropRef = useRef(rowsProp);
+  useEffect(() => {
+    if (rowsProp !== prevRowsPropRef.current) {
+      prevRowsPropRef.current = rowsProp;
+      setRows(rowsProp);
+    }
+  }, [rowsProp]);
 
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -342,7 +355,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     const updated = [...rows];
     updated[editingIdx] = { ...updated[editingIdx], ...editValues };
     const savedIdx = editingIdx;
-    onRowsChange(updated);
+    updateRows(updated);
     setEditingIdx(null);
     setEditValues({});
     try {
@@ -375,7 +388,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
       rowIndices: g.rowIndices.filter(i => i !== idx).map(i => i > idx ? i - 1 : i),
     }));
     setPayGroups(newGroups);
-    onRowsChange(updated);
+    updateRows(updated);
     try {
       await onSaveToDb(updated);
       toast({ title: "Component removed" });
@@ -391,7 +404,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
       ...g,
       rowIndices: g.rowIndices.map(i => i === idx ? newIdx : i === newIdx ? idx : i),
     })));
-    onRowsChange(updated);
+    updateRows(updated);
     try { await onSaveToDb(updated); }
     catch { toast({ title: "Failed to reorder", variant: "destructive" }); }
   };
@@ -400,7 +413,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     const empty: Record<string, string> = {};
     for (const f of fields) empty[f.id] = "";
     const updated = [...rows, empty];
-    onRowsChange(updated);
+    updateRows(updated);
     try {
       await onSaveToDb(updated);
       setTimeout(() => startEdit(updated.length - 1), 50);
@@ -442,7 +455,14 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   const getRowGroup = (rowIdx: number) => payGroups.find(g => g.rowIndices.includes(rowIdx));
 
+  // Central helper — always update local state AND propagate to parent
+  const updateRows = (updated: Record<string, any>[]) => {
+    setRows(updated);
+    onRowsChange(updated);
+  };
+
   const handleAiApply = (newRows: Record<string, any>[], newGroups: PayGroup[], summary: string) => {
+    setRows(newRows);
     onRowsChange(newRows);
     setPayGroups(newGroups);
     onSaveToDb(newRows).catch(() => {});

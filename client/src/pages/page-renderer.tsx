@@ -192,14 +192,16 @@ export default function PageRenderer({ slug }: { slug: string }) {
     enabled: !!page?.id,
   });
 
-  // Merge DB section data into sectionData state
+  // Merge DB section data into sectionData state (preserve any in-progress local changes)
   useEffect(() => {
     if (pageSectionDataRows.length > 0) {
-      const merged: Record<string, any[]> = {};
-      for (const row of pageSectionDataRows) {
-        merged[row.sectionId] = Array.isArray(row.data) ? row.data : [];
-      }
-      setSectionData(merged);
+      setSectionData(prev => {
+        const merged: Record<string, any[]> = { ...prev };
+        for (const row of pageSectionDataRows) {
+          merged[row.sectionId] = Array.isArray(row.data) ? row.data : [];
+        }
+        return merged;
+      });
     }
   }, [pageSectionDataRows]);
 
