@@ -746,7 +746,9 @@ export class DatabaseStorage implements IStorage {
 
   async getAiAgent(id: string): Promise<AiAgent | undefined> {
     const [agent] = await db.select().from(aiAgents).where(eq(aiAgents.id, id));
-    return agent;
+    if (agent) return agent;
+    const [byName] = await db.select().from(aiAgents).where(eq(aiAgents.name, id));
+    return byName;
   }
 
   async createAiAgent(agent: InsertAiAgent): Promise<AiAgent> {
