@@ -421,7 +421,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
       <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
         {sections.map((section: any, idx: number) => (
-          <Card key={section.id || idx} className={content.layout === "dashboard-grid" && section.type === "table" ? "col-span-full" : ""}>
+          <Card key={section.id || idx} className={(content.layout === "two-column" || content.layout === "dashboard-grid") && (section.type === "table" || section.type === "listing") ? "col-span-full" : ""}>
             <CardContent className="p-4">
               {section.title && (
                 <div className="flex items-center gap-2 mb-3">
