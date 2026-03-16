@@ -539,6 +539,17 @@ export const insertPageSectionSchema = createInsertSchema(pageSections).omit({ i
 export type PageSection = typeof pageSections.$inferSelect;
 export type InsertPageSection = z.infer<typeof insertPageSectionSchema>;
 
+export const customPageSectionData = pgTable("custom_page_section_data", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  pageId: varchar("page_id").notNull(),
+  sectionId: varchar("section_id").notNull(),
+  companyId: varchar("company_id"),
+  data: jsonb("data").notNull().default([]),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertCustomPageSectionDataSchema = createInsertSchema(customPageSectionData).omit({ id: true, updatedAt: true });
+
 export const insertCustomPageSchema = createInsertSchema(customPages).omit({ id: true, createdAt: true, updatedAt: true });
 
 export const insertOrchestratorRoleMappingSchema = createInsertSchema(orchestratorRoleMappings).omit({ id: true, createdAt: true });
@@ -622,6 +633,8 @@ export type InsertAccountTransaction = z.infer<typeof insertAccountTransactionSc
 export type AccountTransaction = typeof accountTransactions.$inferSelect;
 export type InsertCustomPage = z.infer<typeof insertCustomPageSchema>;
 export type CustomPage = typeof customPages.$inferSelect;
+export type InsertCustomPageSectionData = z.infer<typeof insertCustomPageSectionDataSchema>;
+export type CustomPageSectionData = typeof customPageSectionData.$inferSelect;
 export type InsertAutopayCard = z.infer<typeof insertAutopayCardSchema>;
 export type AutopayCard = typeof autopayCards.$inferSelect;
 export type InsertAutopaySettings = z.infer<typeof insertAutopaySettingsSchema>;

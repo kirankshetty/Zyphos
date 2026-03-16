@@ -2856,6 +2856,79 @@ Be concise and practical. Format responses clearly with bullet points when listi
     }
   });
 
+  // Custom page section data — persist AI-populated rows per section
+  app.get("/api/custom-pages/:pageId/section-data", requireAuth, async (req, res) => {
+    const rows = await storage.getPageSectionData(req.params.pageId);
+    res.json(rows);
+  });
+
+  app.post("/api/custom-pages/:pageId/section-data", requireAdmin, async (req, res) => {
+    const { sectionId, data } = req.body;
+    if (!sectionId || !Array.isArray(data)) return res.status(400).json({ message: "sectionId and data[] are required" });
+    const companyId = (req as any).user?.companyId || null;
+    const result = await storage.upsertPageSectionData(req.params.pageId, sectionId, companyId, data);
+    res.json(result);
+  });
+
+  app.delete("/api/custom-pages/:pageId/section-data/:sectionId", requireAdmin, async (req, res) => {
+    await storage.clearPageSectionData(req.params.pageId, req.params.sectionId);
+    res.json({ message: "Section data cleared" });
+  });
+
+  // Confirm agent output — call a chained agent (e.g. ListingPagePopulator_Agent) then save rows
+  app.post("/api/ai-agents/:id/confirm-populate", requireAdmin, async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+
+    const { previousOutput, pageId, sectionId, notes } = req.body;
+    if (!pageId || !sectionId) return res.status(400).json({ message: "pageId and sectionId required" });
+
+    try {
+      const prompt = [
+        notes && `User notes: ${notes}`,
+        `Previous agent output to process:\n${typeof previousOutput === "string" ? previousOutput : JSON.stringify(previousOutput, null, 2)}`,
+      ].filter(Boolean).join("\n\n");
+
+      const openai = getOpenAIClient();
+      const startTime = Date.now();
+      const response = await openai.chat.completions.create({
+        model: agent.model,
+        messages: [
+          ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+          { role: "user", content: prompt },
+        ],
+        max_tokens: agent.maxTokens,
+      });
+      const durationMs = Date.now() - startTime;
+      const content = response.choices[0]?.message?.content || "";
+
+      let rows: any[] = [];
+      try {
+        const parsed = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
+        if (Array.isArray(parsed)) rows = parsed;
+        else if (parsed.rows && Array.isArray(parsed.rows)) rows = parsed.rows;
+        else if (parsed.components && Array.isArray(parsed.components)) rows = parsed.components;
+        else if (parsed.data && Array.isArray(parsed.data)) rows = parsed.data;
+        else rows = [parsed];
+      } catch { rows = [{ response: content }]; }
+
+      const companyId = (req as any).user?.companyId || null;
+      await storage.upsertPageSectionData(pageId, sectionId, companyId, rows);
+
+      const log = await storage.createAiExecutionLog({
+        agentId: agent.id, agentName: agent.name, module: agent.module,
+        action: "confirm-populate", status: "completed",
+        input: { pageId, sectionId, previousOutputLength: JSON.stringify(previousOutput).length },
+        triggeredBy: "page-confirm",
+      });
+      await storage.updateAiExecutionLog(log.id, { status: "completed", output: { rows }, durationMs, completedAt: new Date() });
+
+      res.json({ rows, durationMs, agentName: agent.name });
+    } catch (error: any) {
+      res.status(500).json({ status: "failed", message: error.message });
+    }
+  });
+
   // --- AI Orchestrator Workflows ---
 
   app.post("/api/ai-workflows/generate", requireAdmin, async (req, res) => {

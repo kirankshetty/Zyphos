@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { CustomPage } from "@shared/schema";
@@ -169,11 +169,38 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [agentOutput, setAgentOutput] = useState<{ response?: string; [k: string]: any } | null>(null);
   const agentFileInputRef = useRef<HTMLInputElement>(null);
 
+  // Section data — AI-populated rows keyed by sectionId
+  const [sectionData, setSectionData] = useState<Record<string, any[]>>({});
+  const [populatingListing, setPopulatingListing] = useState(false);
+
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
   });
 
   const page = pages.find(p => p.slug === slug);
+
+  // Load persisted section data for this page
+  const { data: pageSectionDataRows = [], refetch: refetchSectionData } = useQuery<any[]>({
+    queryKey: ["/api/custom-pages", page?.id, "section-data"],
+    queryFn: async () => {
+      if (!page?.id) return [];
+      const res = await fetch(`/api/custom-pages/${page.id}/section-data`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!page?.id,
+  });
+
+  // Merge DB section data into sectionData state
+  useEffect(() => {
+    if (pageSectionDataRows.length > 0) {
+      const merged: Record<string, any[]> = {};
+      for (const row of pageSectionDataRows) {
+        merged[row.sectionId] = Array.isArray(row.data) ? row.data : [];
+      }
+      setSectionData(merged);
+    }
+  }, [pageSectionDataRows]);
 
   const agentMutation = useMutation({
     mutationFn: async ({ binding, extraInput }: { binding: any; extraInput?: any }) => {
@@ -212,6 +239,55 @@ export default function PageRenderer({ slug }: { slug: string }) {
       if (file) return { fieldId, file };
     }
     return null;
+  };
+
+  // Confirm parsed agent output → call ListingPagePopulator_Agent → save rows to listing section
+  const confirmAndPopulateListing = async () => {
+    if (!agentOutput || !page) return;
+    const content = (page.content as any);
+    const sections = content?.sections || [];
+    const targetSection = sections.find((s: any) => s.type === "table" || s.type === "listing");
+    if (!targetSection) {
+      toast({ title: "No listing section found on this page to populate", variant: "destructive" });
+      return;
+    }
+    setPopulatingListing(true);
+    try {
+      const res = await fetch(`/api/ai-agents/ListingPagePopulator_Agent/confirm-populate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          previousOutput: agentOutput,
+          pageId: page.id,
+          sectionId: targetSection.id,
+          notes: agentNotes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Failed to populate listing");
+      const rows: any[] = data.rows || [];
+      setSectionData(prev => ({ ...prev, [targetSection.id]: rows }));
+      await refetchSectionData();
+      toast({ title: `${rows.length} row${rows.length !== 1 ? "s" : ""} added to the listing` });
+      setAgentModal(m => ({ ...m, open: false }));
+      setAgentOutput(null);
+    } catch (err: any) {
+      toast({ title: "Failed to populate listing", description: err.message, variant: "destructive" });
+    } finally {
+      setPopulatingListing(false);
+    }
+  };
+
+  const clearSectionData = async (sectionId: string) => {
+    if (!page) return;
+    try {
+      await fetch(`/api/custom-pages/${page.id}/section-data/${sectionId}`, { method: "DELETE", credentials: "include" });
+      setSectionData(prev => { const n = { ...prev }; delete n[sectionId]; return n; });
+      toast({ title: "Listing cleared" });
+    } catch {
+      toast({ title: "Failed to clear listing", variant: "destructive" });
+    }
   };
 
   const handleAction = async (actionId: string) => {
@@ -445,16 +521,54 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "table" && (
                 isEmployeeListingPage && section.id === "employee-list" ? (
                   <EmployeeDataTable filterValues={formValues} />
-                ) : section.fields ? (
-                  <div className="border rounded-md overflow-hidden">
-                    <div className="bg-muted/50 flex">
-                      {section.fields.map((col: any) => (
-                        <div key={col.id} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col.label}</div>
-                      ))}
+                ) : section.fields ? (() => {
+                  const populatedRows: any[] = sectionData[section.id] || [];
+                  const colHeaders: string[] = section.fields.map((f: any) => f.label);
+                  const colIds: string[] = section.fields.map((f: any) => f.id || f.label?.toLowerCase().replace(/\s+/g, "_"));
+                  return (
+                    <div>
+                      {populatedRows.length > 0 && (
+                        <div className="flex justify-end mb-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-xs text-muted-foreground h-7"
+                            onClick={() => clearSectionData(section.id)}
+                            data-testid={`button-clear-section-${section.id}`}
+                          >
+                            Clear listing
+                          </Button>
+                        </div>
+                      )}
+                      <div className="border rounded-md overflow-hidden">
+                        <div className="bg-muted/50 flex">
+                          {colHeaders.map((col, ci) => (
+                            <div key={ci} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col}</div>
+                          ))}
+                        </div>
+                        {populatedRows.length === 0 ? (
+                          <div className="text-center py-8 text-sm text-muted-foreground">No data available</div>
+                        ) : (
+                          populatedRows.map((row, ri) => (
+                            <div key={ri} className={`flex border-t ${ri % 2 === 0 ? "bg-background" : "bg-muted/20"}`}>
+                              {colIds.map((cid, ci) => {
+                                const val = row[cid] ?? row[colHeaders[ci]] ?? row[Object.keys(row)[ci]] ?? "";
+                                return (
+                                  <div key={ci} className="flex-1 px-3 py-2 text-xs border-r last:border-r-0 truncate" data-testid={`cell-${section.id}-${ri}-${cid}`}>
+                                    {typeof val === "boolean" ? (val ? "Yes" : "No") : String(val ?? "")}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      {populatedRows.length > 0 && (
+                        <p className="text-xs text-muted-foreground mt-1.5">{populatedRows.length} component{populatedRows.length !== 1 ? "s" : ""} listed</p>
+                      )}
                     </div>
-                    <div className="text-center py-8 text-sm text-muted-foreground">No data available</div>
-                  </div>
-                ) : null
+                  );
+                })() : null
               )}
 
               {(section.type === "cards" || section.type === "stats") && section.items && (
@@ -647,18 +761,40 @@ export default function PageRenderer({ slug }: { slug: string }) {
               <CheckCircle2 className="h-4 w-4" />
               Agent completed successfully
             </div>
-            <div className="border rounded-lg p-4 bg-muted/30 max-h-80 overflow-y-auto">
+            <div className="border rounded-lg p-4 bg-muted/30 max-h-64 overflow-y-auto">
               {typeof agentOutput.response === "string" ? (
                 <p className="text-sm whitespace-pre-wrap">{agentOutput.response}</p>
               ) : (
                 <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(agentOutput, null, 2)}</pre>
               )}
             </div>
+
+            {/* Confirm button — sends output to ListingPagePopulator_Agent */}
+            {(page?.content as any)?.sections?.some((s: any) => s.type === "table" || s.type === "listing") && (
+              <div className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/20 p-3 space-y-2">
+                <p className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+                  Review the identified components above, then confirm to populate the listing section.
+                </p>
+                <Button
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+                  onClick={confirmAndPopulateListing}
+                  disabled={populatingListing}
+                  data-testid="button-confirm-populate"
+                >
+                  {populatingListing ? (
+                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Populating listing...</>
+                  ) : (
+                    <><CheckCircle2 className="h-4 w-4 mr-2" />Confirm &amp; Populate Listing</>
+                  )}
+                </Button>
+              </div>
+            )}
+
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={() => { setAgentOutput(null); setAgentFile(null); setAgentNotes(""); }}>
                 Run Again
               </Button>
-              <Button className="flex-1" onClick={() => setAgentModal(m => ({ ...m, open: false }))}>
+              <Button variant="outline" className="flex-1" onClick={() => setAgentModal(m => ({ ...m, open: false }))}>
                 Close
               </Button>
             </div>
