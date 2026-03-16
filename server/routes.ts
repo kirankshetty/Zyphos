@@ -2856,6 +2856,35 @@ Be concise and practical. Format responses clearly with bullet points when listi
     }
   });
 
+  // ActivityObserver_Agent — log and learn from user edits
+  app.post("/api/ai-agents/:id/observe-change", requireAdmin, async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    const { context, rowBefore, rowAfter, changes } = req.body;
+    try {
+      const openai = getOpenAIClient();
+      const prompt = `Context: ${context || "User edited a record"}\n\nChanges made:\n${JSON.stringify(changes, null, 2)}\n\nRow before:\n${JSON.stringify(rowBefore, null, 2)}\n\nRow after:\n${JSON.stringify(rowAfter, null, 2)}`;
+      const response = await openai.chat.completions.create({
+        model: agent.model,
+        messages: [
+          ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+          { role: "user", content: prompt },
+        ],
+        max_tokens: agent.maxTokens ?? 500,
+      });
+      const output = { learned: response.choices[0]?.message?.content, changes };
+      const log = await storage.createAiExecutionLog({
+        agentId: agent.id, agentName: agent.name, module: agent.module,
+        action: "observe-change", status: "completed",
+        input: { context, changes }, triggeredBy: "row-edit",
+      });
+      await storage.updateAiExecutionLog(log.id, { status: "completed", output, completedAt: new Date() });
+      res.json({ status: "learned", logId: log.id });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // Custom page section data — persist AI-populated rows per section
   app.get("/api/custom-pages/:pageId/section-data", requireAuth, async (req, res) => {
     const rows = await storage.getPageSectionData(req.params.pageId);

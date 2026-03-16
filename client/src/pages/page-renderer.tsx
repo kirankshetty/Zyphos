@@ -27,6 +27,7 @@ import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles,
 } from "lucide-react";
+import { EditableSectionTable } from "@/components/editable-section-table";
 
 const colorMap: Record<string, string> = {
   blue: "bg-blue-50 dark:bg-blue-950/30",
@@ -523,49 +524,40 @@ export default function PageRenderer({ slug }: { slug: string }) {
                   <EmployeeDataTable filterValues={formValues} />
                 ) : section.fields ? (() => {
                   const populatedRows: any[] = sectionData[section.id] || [];
-                  const colHeaders: string[] = section.fields.map((f: any) => f.label);
-                  const colIds: string[] = section.fields.map((f: any) => f.id || f.label?.toLowerCase().replace(/\s+/g, "_"));
+                  const eventBindings = (page?.eventBindings as any[]) || [];
+                  const activityObserverBinding = eventBindings.find((b: any) =>
+                    (b.targetName || "").toLowerCase().includes("activityobserver") ||
+                    (b.targetId || "").toLowerCase().includes("activityobserver")
+                  );
+                  const saveToDb = async (rows: Record<string, any>[]) => {
+                    if (!page) return;
+                    await fetch(`/api/custom-pages/${page.id}/section-data`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      credentials: "include",
+                      body: JSON.stringify({ sectionId: section.id, data: rows }),
+                    });
+                    setSectionData(prev => ({ ...prev, [section.id]: rows }));
+                  };
                   return (
                     <div>
-                      {populatedRows.length > 0 && (
-                        <div className="flex justify-end mb-2">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-xs text-muted-foreground h-7"
-                            onClick={() => clearSectionData(section.id)}
-                            data-testid={`button-clear-section-${section.id}`}
-                          >
+                      <div className="flex justify-end mb-2">
+                        {populatedRows.length > 0 && (
+                          <Button variant="ghost" size="sm" className="text-xs text-muted-foreground h-7"
+                            onClick={() => clearSectionData(section.id)} data-testid={`button-clear-section-${section.id}`}>
                             Clear listing
                           </Button>
-                        </div>
-                      )}
-                      <div className="border rounded-md overflow-hidden">
-                        <div className="bg-muted/50 flex">
-                          {colHeaders.map((col, ci) => (
-                            <div key={ci} className="flex-1 px-3 py-2 text-xs font-medium border-r last:border-r-0">{col}</div>
-                          ))}
-                        </div>
-                        {populatedRows.length === 0 ? (
-                          <div className="text-center py-8 text-sm text-muted-foreground">No data available</div>
-                        ) : (
-                          populatedRows.map((row, ri) => (
-                            <div key={ri} className={`flex border-t ${ri % 2 === 0 ? "bg-background" : "bg-muted/20"}`}>
-                              {colIds.map((cid, ci) => {
-                                const val = row[cid] ?? row[colHeaders[ci]] ?? row[Object.keys(row)[ci]] ?? "";
-                                return (
-                                  <div key={ci} className="flex-1 px-3 py-2 text-xs border-r last:border-r-0 truncate" data-testid={`cell-${section.id}-${ri}-${cid}`}>
-                                    {typeof val === "boolean" ? (val ? "Yes" : "No") : String(val ?? "")}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ))
                         )}
                       </div>
-                      {populatedRows.length > 0 && (
-                        <p className="text-xs text-muted-foreground mt-1.5">{populatedRows.length} component{populatedRows.length !== 1 ? "s" : ""} listed</p>
-                      )}
+                      <EditableSectionTable
+                        sectionId={section.id}
+                        pageId={page?.id || ""}
+                        fields={section.fields}
+                        rows={populatedRows}
+                        onRowsChange={rows => setSectionData(prev => ({ ...prev, [section.id]: rows }))}
+                        onSaveToDb={saveToDb}
+                        activityObserverAgentId={activityObserverBinding?.targetId}
+                      />
                     </div>
                   );
                 })() : null
