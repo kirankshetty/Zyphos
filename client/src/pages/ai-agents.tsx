@@ -153,6 +153,7 @@ export default function AIAgentsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents"] });
       closeDialog();
       toast({ title: "Agent created successfully" });
     },
@@ -166,6 +167,7 @@ export default function AIAgentsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents"] });
       closeDialog();
       toast({ title: "Agent updated successfully" });
     },
@@ -178,6 +180,7 @@ export default function AIAgentsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-agents/module", effectiveModule] });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-agents"] });
       toast({ title: "Agent deleted successfully" });
     },
     onError: () => toast({ title: "Failed to delete agent", variant: "destructive" }),
