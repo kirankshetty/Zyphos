@@ -288,6 +288,7 @@ export default function CustomPagesPage() {
   const [bindEventType, setBindEventType] = useState("click");
   const [bindTargetType, setBindTargetType] = useState("agent");
   const [bindTargetId, setBindTargetId] = useState("");
+  const [bindTargetSearch, setBindTargetSearch] = useState("");
   const [editingBindingIdx, setEditingBindingIdx] = useState<number | null>(null);
 
   const { toast } = useToast();
@@ -478,6 +479,7 @@ export default function CustomPagesPage() {
     setBindDialogOpen(false);
     setBindElementId("");
     setBindTargetId("");
+    setBindTargetSearch("");
     setEditingBindingIdx(null);
   }
 
@@ -487,6 +489,7 @@ export default function CustomPagesPage() {
     setBindEventType(b.eventType);
     setBindTargetType(b.targetType);
     setBindTargetId(b.targetId);
+    setBindTargetSearch("");
     setEditingBindingIdx(idx);
     setBindDialogOpen(true);
   }
@@ -732,7 +735,7 @@ export default function CustomPagesPage() {
                   <h3 className="font-medium text-sm">Event Bindings</h3>
                   <p className="text-xs text-muted-foreground">Link AI Agents or Orchestrator workflows to button clicks and field validations</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => { setBindDialogOpen(true); setBindElementId(""); setBindTargetId(""); setBindEventType("click"); setBindTargetType("agent"); setEditingBindingIdx(null); }} data-testid="button-add-binding">
+                <Button size="sm" variant="outline" onClick={() => { setBindDialogOpen(true); setBindElementId(""); setBindTargetId(""); setBindEventType("click"); setBindTargetType("agent"); setBindTargetSearch(""); setEditingBindingIdx(null); }} data-testid="button-add-binding">
                   <Plus className="h-4 w-4 mr-1" /> Add Binding
                 </Button>
               </div>
@@ -906,7 +909,7 @@ export default function CustomPagesPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={bindDialogOpen} onOpenChange={(open) => { setBindDialogOpen(open); if (!open) setEditingBindingIdx(null); }}>
+      <Dialog open={bindDialogOpen} onOpenChange={(open) => { setBindDialogOpen(open); if (!open) { setEditingBindingIdx(null); setBindTargetSearch(""); } }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{editingBindingIdx !== null ? "Edit Event Binding" : "Add Event Binding"}</DialogTitle>
@@ -941,7 +944,7 @@ export default function CustomPagesPage() {
             </div>
             <div className="space-y-2">
               <Label>Target Type</Label>
-              <Select value={bindTargetType} onValueChange={(val) => { setBindTargetType(val); setBindTargetId(""); }}>
+              <Select value={bindTargetType} onValueChange={(val) => { setBindTargetType(val); setBindTargetId(""); setBindTargetSearch(""); }}>
                 <SelectTrigger data-testid="select-bind-target-type"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="agent">AI Agent</SelectItem>
@@ -951,15 +954,64 @@ export default function CustomPagesPage() {
             </div>
             <div className="space-y-2">
               <Label>{bindTargetType === "agent" ? "AI Agent" : "Orchestrator Workflow"}</Label>
-              <Select value={bindTargetId} onValueChange={setBindTargetId}>
-                <SelectTrigger data-testid="select-bind-target"><SelectValue placeholder="Select target" /></SelectTrigger>
-                <SelectContent>
-                  {bindTargetType === "agent"
-                    ? agents.map(a => <SelectItem key={a.id} value={a.id}>{a.name} ({a.module})</SelectItem>)
-                    : workflows.map(w => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)
-                  }
-                </SelectContent>
-              </Select>
+              <div className="relative">
+                <Input
+                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : "workflows"}...`}
+                  value={bindTargetSearch}
+                  onChange={e => setBindTargetSearch(e.target.value)}
+                  className="text-sm mb-1.5 pr-8"
+                  data-testid="input-bind-target-search"
+                />
+                {bindTargetSearch && (
+                  <button
+                    className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                    onClick={() => setBindTargetSearch("")}
+                    tabIndex={-1}
+                    type="button"
+                  >
+                    <XCircle className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              {(() => {
+                const q = bindTargetSearch.toLowerCase();
+                const filteredAgents = agents.filter(a =>
+                  a.name.toLowerCase().includes(q) || (a.module || "").toLowerCase().includes(q)
+                );
+                const filteredWorkflows = workflows.filter(w =>
+                  w.name.toLowerCase().includes(q)
+                );
+                const items = bindTargetType === "agent" ? filteredAgents : filteredWorkflows;
+
+                if (items.length === 0) {
+                  return (
+                    <p className="text-xs text-muted-foreground text-center py-3 border rounded-md">
+                      No {bindTargetType === "agent" ? "agents" : "workflows"} match "{bindTargetSearch}"
+                    </p>
+                  );
+                }
+
+                return (
+                  <Select value={bindTargetId} onValueChange={setBindTargetId}>
+                    <SelectTrigger data-testid="select-bind-target">
+                      <SelectValue placeholder="Select target" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {bindTargetType === "agent"
+                        ? filteredAgents.map(a => (
+                            <SelectItem key={a.id} value={a.id}>
+                              <span className="font-medium">{a.name}</span>
+                              {a.module && <span className="text-muted-foreground ml-1 text-xs">({a.module})</span>}
+                            </SelectItem>
+                          ))
+                        : filteredWorkflows.map(w => (
+                            <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+                          ))
+                      }
+                    </SelectContent>
+                  </Select>
+                );
+              })()}
             </div>
             <Button className="w-full" onClick={addEventBinding} disabled={!bindElementId || !bindTargetId} data-testid="button-submit-binding">
               {editingBindingIdx !== null ? "Update Binding" : "Add Binding"}
