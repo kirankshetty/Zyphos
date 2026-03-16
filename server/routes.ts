@@ -2780,7 +2780,12 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
       }
 
       const notes = req.body.notes || "";
-      const prompt = [notes && `User notes: ${notes}`, fileText || "No file provided"].filter(Boolean).join("\n\n");
+      const taskInstruction = `Please analyse the following payroll/HR spreadsheet data and extract all pay components. Return ONLY a JSON array of pay components with the required fields (name, type, calculationType, lopApplicable, arrearApplicable, prorataApplicable, roundOffType, roundOffValue, orderOfExecution).`;
+      const prompt = [
+        taskInstruction,
+        notes && `Additional context from user: ${notes}`,
+        fileText || "No file provided — please return an empty JSON array [].",
+      ].filter(Boolean).join("\n\n");
 
       const log = await storage.createAiExecutionLog({
         agentId: agent.id, agentName: agent.name, module: agent.module,
