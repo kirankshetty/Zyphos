@@ -1,11 +1,15 @@
-import { useState, useCallback } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   Pencil, Trash2, Check, X, ChevronUp, ChevronDown,
-  Plus, FolderPlus, Folder, GripVertical, Loader2,
+  Plus, FolderPlus, Folder, Loader2, Brain, ArrowRight,
+  Lightbulb, Clock, RefreshCw,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -33,8 +37,6 @@ interface Props {
   activityObserverAgentId?: string;
 }
 
-const UNGROUPED = "__ungrouped__";
-
 function resolveValue(row: Record<string, any>, field: FieldDef): string {
   return String(
     row[field.id] ??
@@ -45,6 +47,129 @@ function resolveValue(row: Record<string, any>, field: FieldDef): string {
   );
 }
 
+function formatRelativeTime(date: string | Date | null | undefined): string {
+  if (!date) return "—";
+  const d = new Date(date);
+  const diff = Date.now() - d.getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return d.toLocaleDateString();
+}
+
+// ── AI Insights Dialog ────────────────────────────────────────────────────────
+function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boolean; onClose: () => void }) {
+  const { data: observations = [], isLoading, refetch, isFetching } = useQuery<any[]>({
+    queryKey: ["/api/ai-agents", agentId, "observations"],
+    queryFn: async () => {
+      const res = await fetch(`/api/ai-agents/${agentId}/observations`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: open && !!agentId,
+    refetchOnWindowFocus: false,
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col">
+        <DialogHeader>
+          <div className="flex items-center justify-between">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Brain className="h-5 w-5 text-purple-600" />
+              ActivityObserver — AI Insights
+            </DialogTitle>
+            <Button variant="ghost" size="sm" className="h-7 text-xs gap-1.5" onClick={() => refetch()} disabled={isFetching}>
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">
+            What the AI has observed and learned from your edits to pay components.
+            This knowledge is used to improve future pay structure suggestions across all organisations.
+          </p>
+        </DialogHeader>
+
+        <div className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0">
+          {isLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : observations.length === 0 ? (
+            <div className="text-center py-12 space-y-2">
+              <Brain className="h-10 w-10 text-muted-foreground/30 mx-auto" />
+              <p className="text-sm text-muted-foreground">No observations yet.</p>
+              <p className="text-xs text-muted-foreground/60">Edit and save pay components — the AI will log its learnings here.</p>
+            </div>
+          ) : (
+            observations.map((obs, i) => {
+              const learned: string = (obs.output as any)?.learned || "";
+              const changes: any[] = (obs.output as any)?.changes || (obs.input as any)?.changes || [];
+              const context: string = (obs.input as any)?.context || "Pay structure edit";
+              return (
+                <div key={obs.id || i} className="rounded-lg border bg-card p-4 space-y-3">
+                  {/* Header row */}
+                  <div className="flex items-center gap-2 justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-7 rounded-full bg-purple-100 dark:bg-purple-950/40 flex items-center justify-center shrink-0">
+                        <Brain className="h-3.5 w-3.5 text-purple-600" />
+                      </div>
+                      <span className="text-xs font-medium text-muted-foreground truncate max-w-xs">{context}</span>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground/60 shrink-0 flex items-center gap-1">
+                      <Clock className="h-3 w-3" />
+                      {formatRelativeTime(obs.startedAt)}
+                    </span>
+                  </div>
+
+                  {/* Changes */}
+                  {changes.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Changes observed</p>
+                      <div className="space-y-1">
+                        {changes.map((c: any, ci: number) => (
+                          <div key={ci} className="flex items-center gap-1.5 text-xs">
+                            <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-normal bg-muted/30">{c.field}</Badge>
+                            <span className="text-muted-foreground line-through text-[11px]">{String(c.from ?? "—")}</span>
+                            <ArrowRight className="h-3 w-3 text-muted-foreground/50 shrink-0" />
+                            <span className="font-medium text-[11px]">{String(c.to ?? "—")}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* AI's understanding */}
+                  {learned && (
+                    <div className="rounded-md bg-purple-50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900 p-3 space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <Lightbulb className="h-3.5 w-3.5 text-purple-600 shrink-0" />
+                        <span className="text-[11px] font-semibold text-purple-700 dark:text-purple-300">What the AI understood</span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-purple-900 dark:text-purple-200 whitespace-pre-wrap">{learned}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {observations.length > 0 && (
+          <div className="pt-2 border-t">
+            <p className="text-[11px] text-muted-foreground text-center">
+              {observations.length} observation{observations.length !== 1 ? "s" : ""} recorded
+            </p>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Main Component ────────────────────────────────────────────────────────────
 export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsChange, onSaveToDb, activityObserverAgentId }: Props) {
   const { toast } = useToast();
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -54,13 +179,12 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState("");
   const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
+  const [insightsOpen, setInsightsOpen] = useState(false);
 
   const startEdit = (idx: number) => {
     const row = rows[idx];
     const vals: Record<string, string> = {};
-    for (const f of fields) {
-      vals[f.id] = resolveValue(row, f);
-    }
+    for (const f of fields) vals[f.id] = resolveValue(row, f);
     setEditingIdx(idx);
     setEditValues(vals);
   };
@@ -79,12 +203,12 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     const before = { ...rows[editingIdx] };
     const updated = [...rows];
     updated[editingIdx] = { ...updated[editingIdx], ...editValues };
+    const savedIdx = editingIdx;
     onRowsChange(updated);
     setEditingIdx(null);
     setEditValues({});
     try {
       await onSaveToDb(updated);
-      // Call ActivityObserver_Agent with changes
       if (activityObserverAgentId) {
         const changes = Object.entries(editValues)
           .filter(([k, v]) => String(before[k] ?? "") !== String(v))
@@ -93,12 +217,12 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
           await apiRequest("POST", `/api/ai-agents/${activityObserverAgentId}/observe-change`, {
             context: `Pay structure component edited on page ${pageId}`,
             rowBefore: before,
-            rowAfter: updated[editingIdx - 1 >= 0 ? editingIdx : 0],
+            rowAfter: updated[savedIdx],
             changes,
           }).catch(() => {});
         }
       }
-      toast({ title: "Changes saved" });
+      toast({ title: "Changes saved", description: activityObserverAgentId ? "ActivityObserver has recorded this change." : undefined });
     } catch {
       toast({ title: "Failed to save changes", variant: "destructive" });
     } finally {
@@ -108,7 +232,6 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   const deleteRow = async (idx: number) => {
     const updated = rows.filter((_, i) => i !== idx);
-    // Remove from any group
     setPayGroups(prev => prev.map(g => ({
       ...g,
       rowIndices: g.rowIndices.filter(i => i !== idx).map(i => i > idx ? i - 1 : i),
@@ -137,8 +260,10 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     for (const f of fields) empty[f.id] = "";
     const updated = [...rows, empty];
     onRowsChange(updated);
-    try { await onSaveToDb(updated); setEditingIdx(updated.length - 1); startEdit(updated.length - 1); }
-    catch { toast({ title: "Failed to add row", variant: "destructive" }); }
+    try {
+      await onSaveToDb(updated);
+      setTimeout(() => startEdit(updated.length - 1), 50);
+    } catch { toast({ title: "Failed to add row", variant: "destructive" }); }
   };
 
   const addPayGroup = () => {
@@ -153,9 +278,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     setEditingGroupId(null);
   };
 
-  const deleteGroup = (gid: string) => {
-    setPayGroups(prev => prev.filter(g => g.id !== gid));
-  };
+  const deleteGroup = (gid: string) => setPayGroups(prev => prev.filter(g => g.id !== gid));
 
   const assignRowToGroup = (rowIdx: number, gid: string) => {
     setPayGroups(prev => prev.map(g => ({
@@ -167,22 +290,21 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     setAddingToGroup(null);
   };
 
-  const removeRowFromGroup = (rowIdx: number) => {
+  const removeRowFromGroup = (rowIdx: number) =>
     setPayGroups(prev => prev.map(g => ({ ...g, rowIndices: g.rowIndices.filter(i => i !== rowIdx) })));
-  };
 
-  const getRowGroup = (rowIdx: number): PayGroup | undefined =>
-    payGroups.find(g => g.rowIndices.includes(rowIdx));
+  const getRowGroup = (rowIdx: number) => payGroups.find(g => g.rowIndices.includes(rowIdx));
 
   const renderCell = (field: FieldDef, rowIdx: number, isEditing: boolean) => {
     if (!isEditing) {
-      const row = rows[rowIdx];
-      const raw = resolveValue(row, field);
+      const raw = resolveValue(rows[rowIdx], field);
       const display = field.type === "select"
         ? (field.options?.find(o => o.value === raw)?.label ?? raw)
         : raw;
       return (
-        <div className="px-2 py-1.5 text-xs truncate" title={display}>{display || <span className="text-muted-foreground/40">—</span>}</div>
+        <div className="px-2 py-1.5 text-xs truncate" title={display}>
+          {display || <span className="text-muted-foreground/30 italic">—</span>}
+        </div>
       );
     }
     const val = editValues[field.id] ?? "";
@@ -190,7 +312,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
       return (
         <Select value={val} onValueChange={v => setEditValues(prev => ({ ...prev, [field.id]: v }))}>
           <SelectTrigger className="h-7 text-xs border-0 shadow-none bg-blue-50 dark:bg-blue-950/30 rounded-none focus:ring-1 focus:ring-blue-400">
-            <SelectValue placeholder="Select..." />
+            <SelectValue placeholder="Select…" />
           </SelectTrigger>
           <SelectContent>
             {field.options.map(o => (
@@ -211,79 +333,46 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     );
   };
 
-  if (rows.length === 0) {
-    return (
-      <div>
-        <div className="border rounded-md text-center py-10 text-sm text-muted-foreground bg-muted/10">
-          No data available — import a paysheet to populate this listing.
-        </div>
-        <Button size="sm" variant="outline" className="mt-2 text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
-          <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
-        </Button>
-      </div>
-    );
-  }
-
-  // Group display: ungrouped rows + group blocks
-  const ungroupedIndices = rows.map((_, i) => i).filter(i => !payGroups.some(g => g.rowIndices.includes(i)));
-
   const renderRow = (rowIdx: number) => {
     const isEditing = editingIdx === rowIdx;
     const rowGroup = getRowGroup(rowIdx);
     return (
-      <div key={rowIdx} className={`flex border-t items-stretch ${isEditing ? "bg-blue-50/50 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
-        {fields.map((field) => (
+      <div key={rowIdx} className={`flex border-t items-stretch ${isEditing ? "bg-blue-50/60 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
+        {fields.map(field => (
           <div key={field.id} className="flex-1 border-r last:border-r-0 min-w-0">
             {renderCell(field, rowIdx, isEditing)}
           </div>
         ))}
-        {/* Actions column */}
-        <div className="flex items-center gap-1 px-2 shrink-0 border-l">
+        <div className="flex items-center gap-0.5 px-1.5 shrink-0 border-l">
           {isEditing ? (
             <>
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600 hover:text-green-700 hover:bg-green-50" onClick={saveEdit} disabled={saving} data-testid={`button-save-row-${rowIdx}`}>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600 hover:bg-green-50" onClick={saveEdit} disabled={saving} data-testid={`button-save-row-${rowIdx}`}>
                 {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               </Button>
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={cancelEdit} data-testid={`button-cancel-row-${rowIdx}`}>
-                <X className="h-3.5 w-3.5" />
-              </Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={cancelEdit}><X className="h-3.5 w-3.5" /></Button>
             </>
           ) : (
             <>
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600 hover:text-blue-700 hover:bg-blue-50" onClick={() => startEdit(rowIdx)} data-testid={`button-edit-row-${rowIdx}`} title="Edit">
-                <Pencil className="h-3 w-3" />
-              </Button>
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-foreground" onClick={() => moveRow(rowIdx, -1)} disabled={rowIdx === 0} title="Move up">
-                <ChevronUp className="h-3.5 w-3.5" />
-              </Button>
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-foreground" onClick={() => moveRow(rowIdx, 1)} disabled={rowIdx === rows.length - 1} title="Move down">
-                <ChevronDown className="h-3.5 w-3.5" />
-              </Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600 hover:bg-blue-50" onClick={() => startEdit(rowIdx)} data-testid={`button-edit-row-${rowIdx}`} title="Edit"><Pencil className="h-3 w-3" /></Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, -1)} disabled={rowIdx === 0} title="Move up"><ChevronUp className="h-3.5 w-3.5" /></Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, 1)} disabled={rowIdx === rows.length - 1} title="Move down"><ChevronDown className="h-3.5 w-3.5" /></Button>
               {payGroups.length > 0 && (
                 rowGroup ? (
-                  <Button size="icon" variant="ghost" className="h-6 w-6 text-orange-500 hover:bg-orange-50" onClick={() => removeRowFromGroup(rowIdx)} title={`Remove from ${rowGroup.name}`}>
-                    <Folder className="h-3 w-3" />
-                  </Button>
+                  <Button size="icon" variant="ghost" className="h-6 w-6 text-amber-500 hover:bg-amber-50" onClick={() => removeRowFromGroup(rowIdx)} title={`In: ${rowGroup.name}`}><Folder className="h-3 w-3" /></Button>
                 ) : (
                   <div className="relative">
-                    <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => setAddingToGroup(addingToGroup === String(rowIdx) ? null : String(rowIdx))} title="Add to group">
-                      <FolderPlus className="h-3 w-3" />
-                    </Button>
+                    <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => setAddingToGroup(addingToGroup === String(rowIdx) ? null : String(rowIdx))} title="Add to group"><FolderPlus className="h-3 w-3" /></Button>
                     {addingToGroup === String(rowIdx) && (
-                      <div className="absolute right-0 top-7 z-20 bg-background border rounded shadow-lg py-1 min-w-32">
+                      <div className="absolute right-0 top-7 z-20 bg-background border rounded shadow-lg py-1 min-w-36">
                         {payGroups.map(g => (
-                          <button key={g.id} className="w-full text-left px-3 py-1.5 text-xs hover:bg-muted truncate" onClick={() => assignRowToGroup(rowIdx, g.id)}>
-                            {g.name}
-                          </button>
+                          <button key={g.id} className="w-full text-left px-3 py-1.5 text-xs hover:bg-muted truncate" onClick={() => assignRowToGroup(rowIdx, g.id)}>{g.name}</button>
                         ))}
                       </div>
                     )}
                   </div>
                 )
               )}
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => deleteRow(rowIdx)} title="Delete" data-testid={`button-delete-row-${rowIdx}`}>
-                <Trash2 className="h-3 w-3" />
-              </Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => deleteRow(rowIdx)} title="Delete" data-testid={`button-delete-row-${rowIdx}`}><Trash2 className="h-3 w-3" /></Button>
             </>
           )}
         </div>
@@ -291,84 +380,105 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     );
   };
 
+  const ungroupedIndices = rows.map((_, i) => i).filter(i => !payGroups.some(g => g.rowIndices.includes(i)));
+
+  if (rows.length === 0) {
+    return (
+      <div className="space-y-2">
+        <div className="border rounded-md text-center py-10 text-sm text-muted-foreground bg-muted/10">
+          No data available — import a paysheet or add components manually.
+        </div>
+        <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
+          <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
+        </Button>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Toolbar */}
       <div className="flex items-center gap-2 justify-between">
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
             <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
           </Button>
           <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
             <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
           </Button>
+          {activityObserverAgentId && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs h-7 border-purple-200 text-purple-700 hover:bg-purple-50 dark:border-purple-800 dark:text-purple-300 dark:hover:bg-purple-950/30"
+              onClick={() => setInsightsOpen(true)}
+              data-testid="button-view-ai-insights"
+            >
+              <Brain className="h-3.5 w-3.5 mr-1" />
+              View AI Insights
+            </Button>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">{rows.length} component{rows.length !== 1 ? "s" : ""}</p>
+        <p className="text-xs text-muted-foreground shrink-0">{rows.length} component{rows.length !== 1 ? "s" : ""}</p>
       </div>
 
       {/* Pay Groups */}
-      {payGroups.length > 0 && (
-        <div className="space-y-3">
-          {payGroups.map(group => (
-            <div key={group.id} className="border rounded-md overflow-hidden">
-              {/* Group header */}
-              <div className="flex items-center gap-2 px-3 py-2 bg-muted/40 border-b">
-                <Folder className="h-4 w-4 text-amber-500 shrink-0" />
-                {editingGroupId === group.id ? (
-                  <>
-                    <Input
-                      autoFocus
-                      value={editingGroupName}
-                      onChange={e => setEditingGroupName(e.target.value)}
-                      className="h-6 text-xs flex-1"
-                      onKeyDown={e => { if (e.key === "Enter") saveGroupName(group.id); if (e.key === "Escape") setEditingGroupId(null); }}
-                      data-testid={`input-group-name-${group.id}`}
-                    />
-                    <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600" onClick={() => saveGroupName(group.id)}><Check className="h-3.5 w-3.5" /></Button>
-                    <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setEditingGroupId(null)}><X className="h-3.5 w-3.5" /></Button>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-sm font-medium flex-1">{group.name}</span>
-                    <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600" onClick={() => { setEditingGroupId(group.id); setEditingGroupName(group.name); }} data-testid={`button-edit-group-${group.id}`}><Pencil className="h-3 w-3" /></Button>
-                    <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600" onClick={() => deleteGroup(group.id)} data-testid={`button-delete-group-${group.id}`}><Trash2 className="h-3 w-3" /></Button>
-                  </>
-                )}
-                <span className="text-xs text-muted-foreground ml-1">({group.rowIndices.length} components)</span>
+      {payGroups.map(group => (
+        <div key={group.id} className="border rounded-md overflow-hidden">
+          <div className="flex items-center gap-2 px-3 py-2 bg-amber-50/60 dark:bg-amber-950/20 border-b">
+            <Folder className="h-4 w-4 text-amber-500 shrink-0" />
+            {editingGroupId === group.id ? (
+              <>
+                <Input autoFocus value={editingGroupName} onChange={e => setEditingGroupName(e.target.value)}
+                  className="h-6 text-xs flex-1" onKeyDown={e => { if (e.key === "Enter") saveGroupName(group.id); if (e.key === "Escape") setEditingGroupId(null); }}
+                  data-testid={`input-group-name-${group.id}`} />
+                <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600" onClick={() => saveGroupName(group.id)}><Check className="h-3.5 w-3.5" /></Button>
+                <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setEditingGroupId(null)}><X className="h-3.5 w-3.5" /></Button>
+              </>
+            ) : (
+              <>
+                <span className="text-sm font-medium flex-1">{group.name}</span>
+                <span className="text-xs text-muted-foreground">({group.rowIndices.length})</span>
+                <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600" onClick={() => { setEditingGroupId(group.id); setEditingGroupName(group.name); }}><Pencil className="h-3 w-3" /></Button>
+                <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600" onClick={() => deleteGroup(group.id)}><Trash2 className="h-3 w-3" /></Button>
+              </>
+            )}
+          </div>
+          {group.rowIndices.length === 0 ? (
+            <div className="text-center py-4 text-xs text-muted-foreground">No components — use the folder icon on a row to assign</div>
+          ) : (
+            <>
+              <div className="bg-muted/30 flex border-b">
+                {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0">{f.label}</div>)}
+                <div className="w-36 px-2 py-1.5 text-[11px] font-medium text-muted-foreground shrink-0 border-l">Actions</div>
               </div>
-              {/* Group rows */}
-              {group.rowIndices.length === 0 ? (
-                <div className="text-center py-4 text-xs text-muted-foreground">No components in this group — use the folder icon on a row to add</div>
-              ) : (
-                <>
-                  <div className="bg-muted/30 flex">
-                    {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0">{f.label}</div>)}
-                    <div className="w-32 px-2 py-1.5 text-[11px] font-medium text-muted-foreground shrink-0 border-l">Actions</div>
-                  </div>
-                  {group.rowIndices.map(ri => renderRow(ri))}
-                </>
-              )}
-            </div>
-          ))}
+              {group.rowIndices.map(ri => renderRow(ri))}
+            </>
+          )}
         </div>
-      )}
+      ))}
 
-      {/* Main table (ungrouped rows) */}
+      {/* Main ungrouped table */}
       <div className="border rounded-md overflow-hidden">
-        {/* Header */}
         <div className="bg-muted/50 flex">
-          {fields.map(f => (
-            <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-medium border-r last:border-r-0">{f.label}</div>
-          ))}
-          <div className="w-32 px-2 py-2 text-[11px] font-medium shrink-0 border-l">Actions</div>
+          {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0">{f.label}</div>)}
+          <div className="w-36 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
         </div>
-
         {ungroupedIndices.length === 0 && rows.length > 0 ? (
-          <div className="text-center py-6 text-xs text-muted-foreground">All components are in groups</div>
+          <div className="text-center py-6 text-xs text-muted-foreground">All components are in groups above</div>
         ) : (
           ungroupedIndices.map(ri => renderRow(ri))
         )}
       </div>
+
+      {/* AI Insights Dialog */}
+      {activityObserverAgentId && (
+        <InsightsDialog
+          agentId={activityObserverAgentId}
+          open={insightsOpen}
+          onClose={() => setInsightsOpen(false)}
+        />
+      )}
     </div>
   );
 }

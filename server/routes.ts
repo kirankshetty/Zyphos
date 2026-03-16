@@ -2856,6 +2856,24 @@ Be concise and practical. Format responses clearly with bullet points when listi
     }
   });
 
+  // Fetch observations logged by ActivityObserver_Agent (or any agent) for review
+  app.get("/api/ai-agents/:id/observations", requireAdmin, async (req, res) => {
+    const agent = await storage.getAiAgent(req.params.id);
+    if (!agent) return res.status(404).json({ message: "Agent not found" });
+    const allLogs = await storage.getAiExecutionLogs();
+    const observations = allLogs
+      .filter(l => l.agentId === agent.id && l.action === "observe-change")
+      .slice(0, 50)
+      .map(l => ({
+        id: l.id,
+        startedAt: l.startedAt,
+        input: l.input,
+        output: l.output,
+        triggeredBy: l.triggeredBy,
+      }));
+    res.json(observations);
+  });
+
   // ActivityObserver_Agent — log and learn from user edits
   app.post("/api/ai-agents/:id/observe-change", requireAdmin, async (req, res) => {
     const agent = await storage.getAiAgent(req.params.id);
