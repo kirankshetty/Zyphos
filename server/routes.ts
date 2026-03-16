@@ -2863,11 +2863,16 @@ Be concise and practical. Format responses clearly with bullet points when listi
 
   // AI Table Assistant — natural language modifications to a section's rows/groups
   app.post("/api/custom-pages/:pageId/ai-table-assist", requireAdmin, async (req, res) => {
-    const { prompt, rows, fields, groups, sectionId } = req.body;
-    if (!prompt || !Array.isArray(rows)) return res.status(400).json({ message: "prompt and rows[] are required" });
+    try {
+      const { prompt, rows, fields, groups, sectionId } = req.body;
+      if (!prompt || !Array.isArray(rows)) return res.status(400).json({ message: "prompt and rows[] are required" });
 
-    const fieldList = (fields || []).map((f: any) => `${f.label} (${f.type}${f.options ? ": " + f.options.map((o: any) => o.label).join(", ") : ""})`).join("; ");
-    const systemPrompt = `You are an AI assistant for HR payroll configuration. You help administrators modify pay component tables using natural language.
+      const fieldList = (fields || []).map((f: any) => {
+        const optionsStr = Array.isArray(f.options) ? ": " + f.options.map((o: any) => (o && o.label) || o).join(", ") : "";
+        return `${f.label} (${f.type}${optionsStr})`;
+      }).join("; ");
+
+      const systemPrompt = `You are an AI assistant for HR payroll configuration. You help administrators modify pay component tables using natural language.
 
 FIELDS IN THIS TABLE: ${fieldList}
 
@@ -2891,7 +2896,6 @@ Rules:
 - If nothing changes for a field, keep the original value
 - If no groups, return groups: []`;
 
-    try {
       const openai = getOpenAIClient();
       const response = await openai.chat.completions.create({
         model: "gpt-4o",
@@ -2899,22 +2903,31 @@ Rules:
           { role: "system", content: systemPrompt },
           { role: "user", content: `Current rows: ${JSON.stringify(rows)}\n\nCurrent groups: ${JSON.stringify(groups || [])}\n\nInstruction: ${prompt}` },
         ],
-        max_tokens: 4000,
+        max_tokens: 6000,
+        response_format: { type: "json_object" },
       });
       const content = response.choices[0]?.message?.content || "";
       let result: any;
-      try { result = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "")); }
-      catch { return res.status(422).json({ message: "AI returned malformed data. Please rephrase your instruction." }); }
+      try {
+        result = JSON.parse(content);
+      } catch {
+        return res.status(422).json({ message: "AI returned malformed data. Please rephrase your instruction." });
+      }
+
+      if (!Array.isArray(result.rows)) {
+        return res.status(422).json({ message: "AI did not return a valid rows array. Please rephrase your instruction." });
+      }
 
       // Persist updated rows to DB
-      if (Array.isArray(result.rows) && sectionId) {
-        const companyId = (req as any).companyId;
+      if (sectionId) {
+        const companyId = await getSessionCompanyId(req);
         await storage.upsertPageSectionData(req.params.pageId, sectionId, companyId, result.rows);
       }
 
-      res.json({ rows: result.rows || rows, groups: result.groups || groups || [], summary: result.summary || "Changes applied" });
+      res.json({ rows: result.rows, groups: result.groups || groups || [], summary: result.summary || "Changes applied" });
     } catch (err: any) {
-      res.status(500).json({ message: err.message });
+      console.error("[ai-table-assist] error:", err);
+      res.status(500).json({ message: err.message || "Internal server error" });
     }
   });
 

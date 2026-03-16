@@ -200,7 +200,11 @@ function AiAssistPanel({
         credentials: "include",
         body: JSON.stringify({ prompt: prompt.trim(), rows, fields, groups, sectionId }),
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: any;
+      try { data = JSON.parse(text); } catch {
+        throw new Error("Server returned an unexpected response. Please try again.");
+      }
       if (!res.ok) throw new Error(data.message || "AI assistant failed");
       onApply(data.rows, data.groups, data.summary);
       toast({ title: "AI applied changes", description: data.summary });
