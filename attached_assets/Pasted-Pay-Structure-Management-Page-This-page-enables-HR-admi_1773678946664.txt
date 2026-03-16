@@ -1,0 +1,33 @@
+Pay Structure Management Page
+
+This page enables HR administrators to build a Pay Structure by importing a reference paysheet and configuring individual pay components.
+
+Section 1 — Import Reference Pay Structure (actions section)
+Include a single button labelled "Import Reference Pay Structure". When clicked, it opens an agent file-upload dialog that uses the PayStructureParsing_Agent to parse the uploaded Excel spreadsheet and identify all pay components. Once parsing is complete, the results are shown in the modal. The modal includes a Confirm button. On Confirm, the ListingPagePopulator_Agent is called to populate the Pay Components Listing below.
+
+Section 2 — Pay Components Listing (table section, shown below Section 1, full width)
+Columns (in order):
+1. Pay Component Name (text)
+2. Component Type (dropdown: Earnings, Deductions, Others)
+3. Calculation Type (dropdown: Fixed, Variable, Formulated)
+4. LOP Applicable (dropdown: Yes, No)
+5. Arrear Applicable (dropdown: Yes, No)
+6. Prorata Applicable (dropdown: Yes, No)
+7. RoundOff Type (dropdown: Nearest, Highest, Lowest)
+8. RoundOff Value (number)
+9. Order of Execution (number)
+
+Each row has an Edit button. Clicking Edit makes all dropdown and text fields in that row editable inline. On Save, validate inputs, persist changes, and call the ActivityObserver_Agent to self-learn the correction. Clicking Cancel reverts the row to read-only. Unidentified or blank values from the import remain editable.
+
+Pay Group feature
+Provide an option to group pay components into a named Pay Group. Users can set or update the Pay Group name, and reorder components within the group. Each Pay Group should have an Edit and Delete option. User should be able to save a Paygroup by clicking a Save button.
+
+Use AI Assistant feature
+User should be able to modify the pay components, map column values, reorder components, delete, define formulae for a pay component, etc within the group, using a single prompt.
+
+Event Bindings
+- Import Reference Pay Structure button: PayStructureParsing_Agent (file upload and parse)
+- Confirm in modal: ListingPagePopulator_Agent (populate listing rows)
+- Edit row Save: ActivityObserver_Agent (observe and learn changes)
+
+Use a two-column layout for the page with the listing section always spanning full width below the import section.

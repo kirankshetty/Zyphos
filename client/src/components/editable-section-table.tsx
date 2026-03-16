@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -9,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Pencil, Trash2, Check, X, ChevronUp, ChevronDown,
   Plus, FolderPlus, Folder, Loader2, Brain, ArrowRight,
-  Lightbulb, Clock, RefreshCw,
+  Lightbulb, Clock, RefreshCw, Save, Sparkles, Send, ChevronDown as Collapse,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -37,18 +38,16 @@ interface Props {
   activityObserverAgentId?: string;
 }
 
+// ── helpers ──────────────────────────────────────────────────────────────────
 function normalize(s: string): string {
   return s.toLowerCase().replace(/[\s_\-\.]+/g, "");
 }
 
 function resolveValue(row: Record<string, any>, field: FieldDef): string {
-  // 1. Exact matches by id or label
   const exact = row[field.id] ?? row[field.label] ??
     row[field.label?.toLowerCase().replace(/\s+/g, "_")] ??
     row[field.label?.toLowerCase().replace(/[\s-]+/g, "_")];
   if (exact !== undefined && exact !== null && exact !== "") return String(exact);
-
-  // 2. Normalized fuzzy match — handles "Component_type" ↔ "Component Type", etc.
   const normId = normalize(field.id);
   const normLabel = normalize(field.label || "");
   for (const key of Object.keys(row)) {
@@ -58,7 +57,6 @@ function resolveValue(row: Record<string, any>, field: FieldDef): string {
       if (v !== undefined && v !== null) return String(v);
     }
   }
-
   return "";
 }
 
@@ -74,7 +72,7 @@ function formatRelativeTime(date: string | Date | null | undefined): string {
   return d.toLocaleDateString();
 }
 
-// ── AI Insights Dialog ────────────────────────────────────────────────────────
+// ── AI Insights Dialog ───────────────────────────────────────────────────────
 function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boolean; onClose: () => void }) {
   const { data: observations = [], isLoading, refetch, isFetching } = useQuery<any[]>({
     queryKey: ["/api/ai-agents", agentId, "observations"],
@@ -103,10 +101,8 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
           </div>
           <p className="text-xs text-muted-foreground mt-1">
             What the AI has observed and learned from your edits to pay components.
-            This knowledge is used to improve future pay structure suggestions across all organisations.
           </p>
         </DialogHeader>
-
         <div className="flex-1 overflow-y-auto space-y-3 pr-1 min-h-0">
           {isLoading ? (
             <div className="flex items-center justify-center py-12">
@@ -125,7 +121,6 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
               const context: string = (obs.input as any)?.context || "Pay structure edit";
               return (
                 <div key={obs.id || i} className="rounded-lg border bg-card p-4 space-y-3">
-                  {/* Header row */}
                   <div className="flex items-center gap-2 justify-between">
                     <div className="flex items-center gap-2">
                       <div className="h-7 w-7 rounded-full bg-purple-100 dark:bg-purple-950/40 flex items-center justify-center shrink-0">
@@ -138,8 +133,6 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
                       {formatRelativeTime(obs.startedAt)}
                     </span>
                   </div>
-
-                  {/* Changes */}
                   {changes.length > 0 && (
                     <div className="space-y-1">
                       <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Changes observed</p>
@@ -155,8 +148,6 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
                       </div>
                     </div>
                   )}
-
-                  {/* AI's understanding */}
                   {learned && (
                     <div className="rounded-md bg-purple-50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900 p-3 space-y-1.5">
                       <div className="flex items-center gap-1.5">
@@ -171,7 +162,6 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
             })
           )}
         </div>
-
         {observations.length > 0 && (
           <div className="pt-2 border-t">
             <p className="text-[11px] text-muted-foreground text-center">
@@ -184,9 +174,100 @@ function InsightsDialog({ agentId, open, onClose }: { agentId: string; open: boo
   );
 }
 
+// ── AI Assistant Panel ───────────────────────────────────────────────────────
+function AiAssistPanel({
+  pageId, sectionId, fields, rows, groups, onApply,
+}: {
+  pageId: string;
+  sectionId: string;
+  fields: FieldDef[];
+  rows: Record<string, any>[];
+  groups: PayGroup[];
+  onApply: (rows: Record<string, any>[], groups: PayGroup[], summary: string) => void;
+}) {
+  const { toast } = useToast();
+  const [prompt, setPrompt] = useState("");
+  const [running, setRunning] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const run = async () => {
+    if (!prompt.trim() || running) return;
+    setRunning(true);
+    try {
+      const res = await fetch(`/api/custom-pages/${pageId}/ai-table-assist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ prompt: prompt.trim(), rows, fields, groups, sectionId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "AI assistant failed");
+      onApply(data.rows, data.groups, data.summary);
+      toast({ title: "AI applied changes", description: data.summary });
+      setPrompt("");
+    } catch (err: any) {
+      toast({ title: "AI assistant failed", description: err.message, variant: "destructive" });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const examples = [
+    "Set LOP Applicable to Yes for all Earnings",
+    "Move Basic Salary to Order of Execution 1",
+    "Set HRA formula to 40% of Basic",
+    "Delete all rows with blank Component Type",
+    "Rename all 'Fixed' Calculation Types to 'Flat Amount'",
+  ];
+
+  return (
+    <div className="border rounded-lg bg-gradient-to-br from-violet-50/60 to-indigo-50/40 dark:from-violet-950/20 dark:to-indigo-950/10 p-3 space-y-2">
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-violet-600 shrink-0" />
+        <span className="text-xs font-semibold text-violet-800 dark:text-violet-300">AI Assistant</span>
+        <span className="text-[11px] text-muted-foreground ml-1">— describe a change and let AI do it</span>
+      </div>
+      <div className="flex gap-2">
+        <Textarea
+          ref={textareaRef}
+          value={prompt}
+          onChange={e => setPrompt(e.target.value)}
+          placeholder="e.g. Set all Earnings components to LOP Applicable = Yes, or move Basic Salary to position 1"
+          className="text-xs min-h-[56px] resize-none flex-1 bg-white/80 dark:bg-background/60 border-violet-200 dark:border-violet-800 focus-visible:ring-violet-400"
+          onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run(); }}
+          data-testid="input-ai-assist-prompt"
+        />
+        <Button
+          size="sm"
+          className="h-auto self-stretch bg-violet-600 hover:bg-violet-700 text-white px-3"
+          onClick={run}
+          disabled={!prompt.trim() || running}
+          data-testid="button-ai-assist-run"
+        >
+          {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {examples.map((ex, i) => (
+          <button
+            key={i}
+            onClick={() => { setPrompt(ex); textareaRef.current?.focus(); }}
+            className="text-[10px] px-2 py-0.5 rounded-full border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-colors"
+          >
+            {ex}
+          </button>
+        ))}
+      </div>
+      <p className="text-[10px] text-muted-foreground">Tip: Press Ctrl+Enter to run. Changes are auto-saved.</p>
+    </div>
+  );
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsChange, onSaveToDb, activityObserverAgentId }: Props) {
   const { toast } = useToast();
+  const groupsSectionId = `${sectionId}__groups`;
+
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -194,7 +275,45 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState("");
   const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
+  const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [aiAssistOpen, setAiAssistOpen] = useState(false);
+
+  // Load saved groups from DB on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`/api/custom-pages/${pageId}/section-data`, { credentials: "include" });
+        if (!res.ok) return;
+        const all: any[] = await res.json();
+        const groupRec = all.find((r: any) => r.sectionId === groupsSectionId);
+        if (groupRec && Array.isArray(groupRec.data) && groupRec.data.length > 0) {
+          setPayGroups(groupRec.data as PayGroup[]);
+        }
+      } catch {}
+    })();
+  }, [pageId, groupsSectionId]);
+
+  const persistGroups = async (groups: PayGroup[]) => {
+    await fetch(`/api/custom-pages/${pageId}/section-data`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ sectionId: groupsSectionId, data: groups }),
+    });
+  };
+
+  const saveGroup = async (gid: string) => {
+    setSavingGroupId(gid);
+    try {
+      await persistGroups(payGroups);
+      toast({ title: "Pay Group saved" });
+    } catch {
+      toast({ title: "Failed to save Pay Group", variant: "destructive" });
+    } finally {
+      setSavingGroupId(null);
+    }
+  };
 
   const startEdit = (idx: number) => {
     const row = rows[idx];
@@ -226,7 +345,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
       await onSaveToDb(updated);
       if (activityObserverAgentId) {
         const changes = Object.entries(editValues)
-          .filter(([k, v]) => String(before[k] ?? "") !== String(v))
+          .filter(([k, v]) => String(before[k] ?? resolveValue(before, fields.find(f => f.id === k)!)) !== String(v))
           .map(([k, v]) => ({ field: k, from: before[k], to: v }));
         if (changes.length > 0) {
           await apiRequest("POST", `/api/ai-agents/${activityObserverAgentId}/observe-change`, {
@@ -247,13 +366,16 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   const deleteRow = async (idx: number) => {
     const updated = rows.filter((_, i) => i !== idx);
-    setPayGroups(prev => prev.map(g => ({
+    const newGroups = payGroups.map(g => ({
       ...g,
       rowIndices: g.rowIndices.filter(i => i !== idx).map(i => i > idx ? i - 1 : i),
-    })));
+    }));
+    setPayGroups(newGroups);
     onRowsChange(updated);
-    try { await onSaveToDb(updated); toast({ title: "Component removed" }); }
-    catch { toast({ title: "Failed to remove", variant: "destructive" }); }
+    try {
+      await onSaveToDb(updated);
+      toast({ title: "Component removed" });
+    } catch { toast({ title: "Failed to remove", variant: "destructive" }); }
   };
 
   const moveRow = async (idx: number, dir: -1 | 1) => {
@@ -283,7 +405,8 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   const addPayGroup = () => {
     const id = `group-${Date.now()}`;
-    setPayGroups(prev => [...prev, { id, name: "New Pay Group", rowIndices: [] }]);
+    const newGroups = [...payGroups, { id, name: "New Pay Group", rowIndices: [] }];
+    setPayGroups(newGroups);
     setEditingGroupId(id);
     setEditingGroupName("New Pay Group");
   };
@@ -293,7 +416,12 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
     setEditingGroupId(null);
   };
 
-  const deleteGroup = (gid: string) => setPayGroups(prev => prev.filter(g => g.id !== gid));
+  const deleteGroup = async (gid: string) => {
+    const newGroups = payGroups.filter(g => g.id !== gid);
+    setPayGroups(newGroups);
+    try { await persistGroups(newGroups); }
+    catch {}
+  };
 
   const assignRowToGroup = (rowIdx: number, gid: string) => {
     setPayGroups(prev => prev.map(g => ({
@@ -310,11 +438,18 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   const getRowGroup = (rowIdx: number) => payGroups.find(g => g.rowIndices.includes(rowIdx));
 
+  const handleAiApply = (newRows: Record<string, any>[], newGroups: PayGroup[], summary: string) => {
+    onRowsChange(newRows);
+    setPayGroups(newGroups);
+    onSaveToDb(newRows).catch(() => {});
+    if (newGroups.length > 0) persistGroups(newGroups).catch(() => {});
+  };
+
   const renderCell = (field: FieldDef, rowIdx: number, isEditing: boolean) => {
     if (!isEditing) {
       const raw = resolveValue(rows[rowIdx], field);
       const display = field.type === "select"
-        ? (field.options?.find(o => o.value === raw)?.label ?? raw)
+        ? (field.options?.find(o => o.value === raw || o.label.toLowerCase() === raw.toLowerCase())?.label ?? raw)
         : raw;
       return (
         <div className="px-2 py-1.5 text-xs truncate" title={display}>
@@ -399,7 +534,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
 
   if (rows.length === 0) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-3">
         <div className="border rounded-md text-center py-10 text-sm text-muted-foreground bg-muted/10">
           No data available — import a paysheet or add components manually.
         </div>
@@ -413,13 +548,23 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
   return (
     <div className="space-y-3">
       {/* Toolbar */}
-      <div className="flex items-center gap-2 justify-between">
+      <div className="flex items-center gap-2 justify-between flex-wrap">
         <div className="flex gap-2 flex-wrap">
           <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
             <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
           </Button>
           <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
             <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className={`text-xs h-7 transition-colors ${aiAssistOpen ? "border-violet-400 bg-violet-50 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300" : "border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-800 dark:text-violet-300"}`}
+            onClick={() => setAiAssistOpen(v => !v)}
+            data-testid="button-toggle-ai-assist"
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-1" />
+            AI Assistant
           </Button>
           {activityObserverAgentId && (
             <Button
@@ -437,6 +582,18 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
         <p className="text-xs text-muted-foreground shrink-0">{rows.length} component{rows.length !== 1 ? "s" : ""}</p>
       </div>
 
+      {/* AI Assistant Panel */}
+      {aiAssistOpen && (
+        <AiAssistPanel
+          pageId={pageId}
+          sectionId={sectionId}
+          fields={fields}
+          rows={rows}
+          groups={payGroups}
+          onApply={handleAiApply}
+        />
+      )}
+
       {/* Pay Groups */}
       {payGroups.map(group => (
         <div key={group.id} className="border rounded-md overflow-hidden">
@@ -444,28 +601,64 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows, onRowsCh
             <Folder className="h-4 w-4 text-amber-500 shrink-0" />
             {editingGroupId === group.id ? (
               <>
-                <Input autoFocus value={editingGroupName} onChange={e => setEditingGroupName(e.target.value)}
-                  className="h-6 text-xs flex-1" onKeyDown={e => { if (e.key === "Enter") saveGroupName(group.id); if (e.key === "Escape") setEditingGroupId(null); }}
-                  data-testid={`input-group-name-${group.id}`} />
+                <Input
+                  autoFocus
+                  value={editingGroupName}
+                  onChange={e => setEditingGroupName(e.target.value)}
+                  className="h-6 text-xs flex-1"
+                  onKeyDown={e => { if (e.key === "Enter") saveGroupName(group.id); if (e.key === "Escape") setEditingGroupId(null); }}
+                  data-testid={`input-group-name-${group.id}`}
+                />
                 <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600" onClick={() => saveGroupName(group.id)}><Check className="h-3.5 w-3.5" /></Button>
                 <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setEditingGroupId(null)}><X className="h-3.5 w-3.5" /></Button>
               </>
             ) : (
               <>
                 <span className="text-sm font-medium flex-1">{group.name}</span>
-                <span className="text-xs text-muted-foreground">({group.rowIndices.length})</span>
-                <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600" onClick={() => { setEditingGroupId(group.id); setEditingGroupName(group.name); }}><Pencil className="h-3 w-3" /></Button>
-                <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600" onClick={() => deleteGroup(group.id)}><Trash2 className="h-3 w-3" /></Button>
+                <span className="text-xs text-muted-foreground mr-1">({group.rowIndices.length} components)</span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-blue-600 hover:bg-blue-50"
+                  onClick={() => { setEditingGroupId(group.id); setEditingGroupName(group.name); }}
+                  title="Edit group name"
+                >
+                  <Pencil className="h-3 w-3" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs gap-1 border-green-300 text-green-700 hover:bg-green-50 dark:border-green-800 dark:text-green-400"
+                  onClick={() => saveGroup(group.id)}
+                  disabled={savingGroupId === group.id}
+                  data-testid={`button-save-group-${group.id}`}
+                  title="Save Pay Group"
+                >
+                  {savingGroupId === group.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                  Save
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-red-400 hover:text-red-600 hover:bg-red-50"
+                  onClick={() => deleteGroup(group.id)}
+                  title="Delete group"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </Button>
               </>
             )}
           </div>
+
           {group.rowIndices.length === 0 ? (
-            <div className="text-center py-4 text-xs text-muted-foreground">No components — use the folder icon on a row to assign</div>
+            <div className="text-center py-4 text-xs text-muted-foreground">
+              No components assigned — use the <Folder className="h-3 w-3 inline" /> icon on a row to assign it here
+            </div>
           ) : (
             <>
               <div className="bg-muted/30 flex border-b">
                 {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0">{f.label}</div>)}
-                <div className="w-36 px-2 py-1.5 text-[11px] font-medium text-muted-foreground shrink-0 border-l">Actions</div>
+                <div className="w-36 shrink-0 border-l px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Actions</div>
               </div>
               {group.rowIndices.map(ri => renderRow(ri))}
             </>

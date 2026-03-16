@@ -2861,6 +2861,63 @@ Be concise and practical. Format responses clearly with bullet points when listi
     }
   });
 
+  // AI Table Assistant — natural language modifications to a section's rows/groups
+  app.post("/api/custom-pages/:pageId/ai-table-assist", requireAdmin, async (req, res) => {
+    const { prompt, rows, fields, groups, sectionId } = req.body;
+    if (!prompt || !Array.isArray(rows)) return res.status(400).json({ message: "prompt and rows[] are required" });
+
+    const fieldList = (fields || []).map((f: any) => `${f.label} (${f.type}${f.options ? ": " + f.options.map((o: any) => o.label).join(", ") : ""})`).join("; ");
+    const systemPrompt = `You are an AI assistant for HR payroll configuration. You help administrators modify pay component tables using natural language.
+
+FIELDS IN THIS TABLE: ${fieldList}
+
+You will receive the current rows and groups, and a user instruction. Apply the instruction and return the result.
+
+You can:
+- Reorder rows (change Order_of_execution or physically reorder the array)
+- Update field values (e.g. change Calculation Type, LOP Applicable, etc.)
+- Delete rows matching a condition
+- Add a "formula" field to rows (for formulae instructions like "set HRA = 40% of Basic")
+- Map/rename values (e.g. "change all 'Variable' to 'Percentage of Basic'")
+- Assign rows to groups by updating group rowIndices
+- Rename groups
+
+Return ONLY a valid JSON object with this exact shape (no prose, no markdown):
+{"rows": [...updated rows...], "groups": [...updated groups...], "summary": "one-line description of what was changed"}
+
+Rules:
+- Preserve ALL existing field keys in each row — only modify what the instruction requests
+- Row indices in groups must be valid (0-based indices into the returned rows array)
+- If nothing changes for a field, keep the original value
+- If no groups, return groups: []`;
+
+    try {
+      const openai = getOpenAIClient();
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `Current rows: ${JSON.stringify(rows)}\n\nCurrent groups: ${JSON.stringify(groups || [])}\n\nInstruction: ${prompt}` },
+        ],
+        max_tokens: 4000,
+      });
+      const content = response.choices[0]?.message?.content || "";
+      let result: any;
+      try { result = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "")); }
+      catch { return res.status(422).json({ message: "AI returned malformed data. Please rephrase your instruction." }); }
+
+      // Persist updated rows to DB
+      if (Array.isArray(result.rows) && sectionId) {
+        const companyId = (req as any).companyId;
+        await storage.upsertPageSectionData(req.params.pageId, sectionId, companyId, result.rows);
+      }
+
+      res.json({ rows: result.rows || rows, groups: result.groups || groups || [], summary: result.summary || "Changes applied" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // Fetch observations logged by ActivityObserver_Agent (or any agent) for review
   app.get("/api/ai-agents/:id/observations", requireAdmin, async (req, res) => {
     const agent = await storage.getAiAgent(req.params.id);
