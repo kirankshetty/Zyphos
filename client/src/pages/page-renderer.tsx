@@ -522,7 +522,17 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "table" && (
                 isEmployeeListingPage && section.id === "employee-list" ? (
                   <EmployeeDataTable filterValues={formValues} />
-                ) : section.fields ? (() => {
+                ) : (() => {
+                  // Derive fields from section.fields OR section.columns (both schemas exist)
+                  const rawFields: any[] = section.fields || section.columns || [];
+                  if (!rawFields.length) return null;
+                  const derivedFields = rawFields.map((f: any) => ({
+                    id: f.id || (f.label ? f.label.toLowerCase().replace(/[\s\-]+/g, "_") : `field_${Math.random()}`),
+                    label: f.label || f.id || "",
+                    type: f.type || "text",
+                    options: f.options,
+                    required: f.required,
+                  }));
                   const populatedRows: any[] = sectionData[section.id] || [];
                   const eventBindings = (page?.eventBindings as any[]) || [];
                   const activityObserverBinding = eventBindings.find((b: any) =>
@@ -552,7 +562,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
                       <EditableSectionTable
                         sectionId={section.id}
                         pageId={page?.id || ""}
-                        fields={section.fields}
+                        fields={derivedFields}
                         rows={populatedRows}
                         onRowsChange={rows => setSectionData(prev => ({ ...prev, [section.id]: rows }))}
                         onSaveToDb={saveToDb}
@@ -560,7 +570,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
                       />
                     </div>
                   );
-                })() : null
+                })()
               )}
 
               {(section.type === "cards" || section.type === "stats") && section.items && (

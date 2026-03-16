@@ -37,14 +37,29 @@ interface Props {
   activityObserverAgentId?: string;
 }
 
+function normalize(s: string): string {
+  return s.toLowerCase().replace(/[\s_\-\.]+/g, "");
+}
+
 function resolveValue(row: Record<string, any>, field: FieldDef): string {
-  return String(
-    row[field.id] ??
-    row[field.label] ??
+  // 1. Exact matches by id or label
+  const exact = row[field.id] ?? row[field.label] ??
     row[field.label?.toLowerCase().replace(/\s+/g, "_")] ??
-    row[field.label?.toLowerCase().replace(/[\s-]+/g, "_")] ??
-    ""
-  );
+    row[field.label?.toLowerCase().replace(/[\s-]+/g, "_")];
+  if (exact !== undefined && exact !== null && exact !== "") return String(exact);
+
+  // 2. Normalized fuzzy match — handles "Component_type" ↔ "Component Type", etc.
+  const normId = normalize(field.id);
+  const normLabel = normalize(field.label || "");
+  for (const key of Object.keys(row)) {
+    const normKey = normalize(key);
+    if (normKey === normId || normKey === normLabel) {
+      const v = row[key];
+      if (v !== undefined && v !== null) return String(v);
+    }
+  }
+
+  return "";
 }
 
 function formatRelativeTime(date: string | Date | null | undefined): string {
