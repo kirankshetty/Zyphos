@@ -154,6 +154,28 @@ interface AgentModal {
   binding: any;
 }
 
+/** Extract a list of pay component names from an agent's markdown response. */
+function parsePayComponents(text: string): string[] {
+  const items: string[] = [];
+  const lines = text.split("\n");
+  for (const line of lines) {
+    // Match numbered list items: "1. **Basic Salary**" or "1. Basic Salary"
+    const numbered = line.match(/^\s*\d+\.\s+\*{0,2}([^*\n(–\-]+)\*{0,2}/);
+    if (numbered) {
+      const name = numbered[1].trim().replace(/\s*[–\-]\s*$/, "").trim();
+      if (name.length > 0 && name.length < 80) items.push(name);
+      continue;
+    }
+    // Also catch bold headings inside the text like "**Basic Salary**"
+    const bold = line.match(/^\*\*([^*]+)\*\*/);
+    if (bold && !line.startsWith("#")) {
+      const name = bold[1].trim();
+      if (name.length > 0 && name.length < 80) items.push(name);
+    }
+  }
+  return [...new Set(items)]; // deduplicate
+}
+
 export default function PageRenderer({ slug }: { slug: string }) {
   const { toast } = useToast();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
@@ -168,6 +190,10 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentOutput, setAgentOutput] = useState<{ response?: string; [k: string]: any } | null>(null);
   const agentFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Confirmed pay component groups
+  const [confirmedGroups, setConfirmedGroups] = useState<{ name: string; items: string[] }[]>([]);
+  const [groupNameInput, setGroupNameInput] = useState("");
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
@@ -568,6 +594,48 @@ export default function PageRenderer({ slug }: { slug: string }) {
           </Card>
         ))}
       </div>
+
+      {/* Confirmed pay component groups */}
+      {confirmedGroups.length > 0 && (
+        <div className="space-y-4">
+          {confirmedGroups.map((group, gi) => (
+            <Card key={gi} className="border-purple-200 dark:border-purple-800">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Bot className="h-4 w-4 text-purple-600" />
+                    <h3 className="text-sm font-semibold">{group.name}</h3>
+                    <span className="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
+                      {group.items.length} component{group.items.length !== 1 ? "s" : ""}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                    onClick={() => setConfirmedGroups(g => g.filter((_, i) => i !== gi))}
+                    data-testid={`button-remove-group-${gi}`}
+                  >
+                    Remove
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {group.items.map((item, ii) => (
+                    <div
+                      key={ii}
+                      className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2"
+                      data-testid={`pay-component-${gi}-${ii}`}
+                    >
+                      <div className="h-2 w-2 rounded-full bg-purple-400 flex-shrink-0" />
+                      <span className="text-xs font-medium truncate">{item}</span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
 
     {/* Agent Action Modal — file upload + execute */}
@@ -647,19 +715,53 @@ export default function PageRenderer({ slug }: { slug: string }) {
               <CheckCircle2 className="h-4 w-4" />
               Agent completed successfully
             </div>
-            <div className="border rounded-lg p-4 bg-muted/30 max-h-80 overflow-y-auto">
+            <div className="border rounded-lg p-4 bg-muted/30 max-h-64 overflow-y-auto">
               {typeof agentOutput.response === "string" ? (
                 <p className="text-sm whitespace-pre-wrap">{agentOutput.response}</p>
               ) : (
                 <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(agentOutput, null, 2)}</pre>
               )}
             </div>
+
+            {/* Group name input — shown when pay components are detected */}
+            {typeof agentOutput.response === "string" && parsePayComponents(agentOutput.response).length > 0 && (
+              <div className="space-y-1.5 border rounded-lg p-3 bg-purple-50 dark:bg-purple-950/20">
+                <Label className="text-xs font-medium text-purple-700 dark:text-purple-300">
+                  Name this pay component group
+                </Label>
+                <Input
+                  className="text-sm"
+                  placeholder="e.g. Standard Pay Structure, Executive Band..."
+                  value={groupNameInput}
+                  onChange={e => setGroupNameInput(e.target.value)}
+                  data-testid="input-group-name"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {parsePayComponents(agentOutput.response).length} pay components detected — click Confirm to add them to the page.
+                </p>
+              </div>
+            )}
+
             <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => { setAgentOutput(null); setAgentFile(null); setAgentNotes(""); }}>
+              <Button variant="outline" className="flex-1" onClick={() => { setAgentOutput(null); setAgentFile(null); setAgentNotes(""); setGroupNameInput(""); }}>
                 Run Again
               </Button>
-              <Button className="flex-1" onClick={() => setAgentModal(m => ({ ...m, open: false }))}>
-                Close
+              <Button
+                className="flex-1"
+                data-testid="button-confirm-agent"
+                onClick={() => {
+                  const responseText = typeof agentOutput?.response === "string" ? agentOutput.response : "";
+                  const items = parsePayComponents(responseText);
+                  if (items.length > 0) {
+                    const name = groupNameInput.trim() || agentModal.agentName || "Pay Components";
+                    setConfirmedGroups(g => [...g, { name, items }]);
+                  }
+                  setAgentModal(m => ({ ...m, open: false }));
+                  setAgentOutput(null);
+                  setGroupNameInput("");
+                }}
+              >
+                Confirm
               </Button>
             </div>
           </div>
