@@ -3024,18 +3024,24 @@ Rules:
       const durationMs = Date.now() - startTime;
       const content = response.choices[0]?.message?.content || "";
 
-      let rows: any[] = [];
+      let newRows: any[] = [];
       try {
         const parsed = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
-        if (Array.isArray(parsed)) rows = parsed;
-        else if (parsed.rows && Array.isArray(parsed.rows)) rows = parsed.rows;
-        else if (parsed.components && Array.isArray(parsed.components)) rows = parsed.components;
-        else if (parsed.data && Array.isArray(parsed.data)) rows = parsed.data;
-        else rows = [parsed];
-      } catch { rows = [{ response: content }]; }
+        if (Array.isArray(parsed)) newRows = parsed;
+        else if (parsed.rows && Array.isArray(parsed.rows)) newRows = parsed.rows;
+        else if (parsed.components && Array.isArray(parsed.components)) newRows = parsed.components;
+        else if (parsed.data && Array.isArray(parsed.data)) newRows = parsed.data;
+        else newRows = [parsed];
+      } catch { newRows = [{ response: content }]; }
 
+      // Fetch existing rows and APPEND — never overwrite an existing pay structure
       const companyId = (req as any).user?.companyId || null;
-      await storage.upsertPageSectionData(pageId, sectionId, companyId, rows);
+      const existingRecords = await storage.getPageSectionData(pageId);
+      const existingRecord = existingRecords.find((r: any) => r.sectionId === sectionId);
+      const existingRows: any[] = Array.isArray(existingRecord?.data) ? (existingRecord.data as any[]) : [];
+      const mergedRows = [...existingRows, ...newRows];
+
+      await storage.upsertPageSectionData(pageId, sectionId, companyId, mergedRows);
 
       const log = await storage.createAiExecutionLog({
         agentId: agent.id, agentName: agent.name, module: agent.module,
@@ -3043,9 +3049,9 @@ Rules:
         input: { pageId, sectionId, previousOutputLength: JSON.stringify(previousOutput).length },
         triggeredBy: "page-confirm",
       });
-      await storage.updateAiExecutionLog(log.id, { status: "completed", output: { rows }, durationMs, completedAt: new Date() });
+      await storage.updateAiExecutionLog(log.id, { status: "completed", output: { rows: mergedRows, newCount: newRows.length }, durationMs, completedAt: new Date() });
 
-      res.json({ rows, durationMs, agentName: agent.name });
+      res.json({ rows: mergedRows, newCount: newRows.length, existingCount: existingRows.length, durationMs, agentName: agent.name });
     } catch (error: any) {
       res.status(500).json({ status: "failed", message: error.message });
     }

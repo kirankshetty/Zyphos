@@ -270,9 +270,14 @@ export default function PageRenderer({ slug }: { slug: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Failed to populate listing");
       const rows: any[] = data.rows || [];
+      const newCount: number = data.newCount ?? rows.length;
+      const existingCount: number = data.existingCount ?? 0;
       setSectionData(prev => ({ ...prev, [targetSection.id]: rows }));
       await refetchSectionData();
-      toast({ title: `${rows.length} row${rows.length !== 1 ? "s" : ""} added to the listing` });
+      const description = existingCount > 0
+        ? `${newCount} new component${newCount !== 1 ? "s" : ""} added — ${rows.length} total`
+        : undefined;
+      toast({ title: `${newCount} pay component${newCount !== 1 ? "s" : ""} imported`, description });
       setAgentModal(m => ({ ...m, open: false }));
       setAgentOutput(null);
     } catch (err: any) {
