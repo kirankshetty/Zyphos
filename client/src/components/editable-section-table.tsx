@@ -5,11 +5,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   Pencil, Trash2, Check, X, ChevronUp, ChevronDown,
-  Plus, FolderPlus, Folder, Loader2, Brain, ArrowRight,
+  Plus, FolderPlus, Folder, Loader2, Brain, ArrowRight, Calculator,
   Lightbulb, Clock, RefreshCw, Save, Sparkles, Send, ChevronDown as Collapse,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
@@ -295,6 +295,23 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
   const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [aiAssistOpen, setAiAssistOpen] = useState(false);
+  const [formulaModal, setFormulaModal] = useState<{ rowIdx: number; componentName: string } | null>(null);
+  const [formulaModalValue, setFormulaModalValue] = useState("");
+
+  const saveFormula = async () => {
+    if (formulaModal === null) return;
+    const { rowIdx, componentName } = formulaModal;
+    const updated = [...rows];
+    updated[rowIdx] = { ...updated[rowIdx], Formula: formulaModalValue };
+    updateRows(updated);
+    setFormulaModal(null);
+    try {
+      await onSaveToDb(updated);
+      toast({ title: "Formula saved", description: formulaModalValue ? `Formula set for ${componentName}` : "Formula cleared" });
+    } catch {
+      toast({ title: "Failed to save formula", variant: "destructive" });
+    }
+  };
 
   // Load saved groups from DB on mount
   useEffect(() => {
@@ -470,6 +487,46 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
   };
 
   const renderCell = (field: FieldDef, rowIdx: number, isEditing: boolean) => {
+    // Formula columns: special rendering regardless of edit state
+    if (field.type === "formula") {
+      const calcTypeField = fields.find(f => f.label.toLowerCase().replace(/\s+/g, "") === "calculationtype");
+      const calcTypeRaw = calcTypeField ? resolveValue(rows[rowIdx], calcTypeField).toLowerCase() : "";
+      const isFormulated = calcTypeRaw.includes("formula");
+
+      if (!isFormulated) {
+        return <div className="px-2 py-1.5 text-xs text-center text-muted-foreground/30">—</div>;
+      }
+
+      const formulaValue = resolveValue(rows[rowIdx], field) || rows[rowIdx]["formula"] || rows[rowIdx]["Formula"] || "";
+      const compNameField = fields.find(f => f.label.toLowerCase().replace(/\s+/g, "").includes("componentname") || f.label.toLowerCase().replace(/\s+/g, "").includes("paycomponent"));
+      const componentName = compNameField ? resolveValue(rows[rowIdx], compNameField) : `Row ${rowIdx + 1}`;
+
+      return (
+        <div className="px-2 py-1.5 flex items-center justify-center">
+          <button
+            onClick={() => {
+              setFormulaModal({ rowIdx, componentName });
+              setFormulaModalValue(formulaValue);
+            }}
+            title={formulaValue ? `Formula: ${formulaValue}` : "Click to define formula"}
+            data-testid={`button-formula-${rowIdx}`}
+          >
+            {formulaValue ? (
+              <Badge className="text-[10px] font-mono cursor-pointer bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 hover:bg-violet-200 dark:hover:bg-violet-900/50 transition-colors px-1.5 gap-1 max-w-[140px] inline-flex items-center border-0">
+                <Calculator className="h-3 w-3 shrink-0" />
+                <span className="truncate">{formulaValue.length > 18 ? formulaValue.slice(0, 18) + "…" : formulaValue}</span>
+              </Badge>
+            ) : (
+              <span className="text-[10px] text-muted-foreground/60 border border-dashed border-muted-foreground/30 rounded px-2 py-0.5 hover:border-violet-400 hover:text-violet-600 transition-colors cursor-pointer flex items-center gap-1">
+                <Calculator className="h-3 w-3" />
+                add
+              </span>
+            )}
+          </button>
+        </div>
+      );
+    }
+
     if (!isEditing) {
       const raw = resolveValue(rows[rowIdx], field);
       const display = field.type === "select"
@@ -702,6 +759,55 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
           ungroupedIndices.map(ri => renderRow(ri))
         )}
       </div>
+
+      {/* Formula Editor Modal */}
+      {formulaModal && (
+        <Dialog open={true} onOpenChange={() => setFormulaModal(null)}>
+          <DialogContent className="sm:max-w-[560px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Calculator className="h-5 w-5 text-violet-600" />
+                {formulaModal.componentName} — Formula
+              </DialogTitle>
+              <DialogDescription>
+                Write the calculation formula for this pay component. You can reference other component names as variables.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-1">
+              <Textarea
+                value={formulaModalValue}
+                onChange={e => setFormulaModalValue(e.target.value)}
+                placeholder="e.g.  Basic * 0.40   or   (Basic + DA) * 0.12"
+                className="font-mono text-sm min-h-[120px] resize-none border-violet-200 focus-visible:ring-violet-400"
+                data-testid="input-formula-editor"
+              />
+              <div className="bg-muted/40 rounded-md p-3 space-y-2">
+                <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Lightbulb className="h-3.5 w-3.5 text-amber-500" />
+                  Formula examples
+                </p>
+                <ul className="space-y-1.5 text-[11px] text-muted-foreground font-mono">
+                  <li>• <span className="text-foreground">Basic * 0.40</span> <span className="text-muted-foreground/60 ml-1">→ 40% of Basic</span></li>
+                  <li>• <span className="text-foreground">(Basic + DA) * 0.12</span> <span className="text-muted-foreground/60 ml-1">→ 12% of Basic + DA</span></li>
+                  <li>• <span className="text-foreground">Basic * 0.0833</span> <span className="text-muted-foreground/60 ml-1">→ monthly portion of annual</span></li>
+                </ul>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setFormulaModal(null)} data-testid="button-cancel-formula">
+                Cancel
+              </Button>
+              <Button
+                onClick={saveFormula}
+                className="bg-violet-600 hover:bg-violet-700 text-white"
+                data-testid="button-save-formula"
+              >
+                Save Formula
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* AI Insights Dialog */}
       {activityObserverAgentId && (
