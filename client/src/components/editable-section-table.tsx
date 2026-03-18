@@ -502,7 +502,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
       const componentName = compNameField ? resolveValue(rows[rowIdx], compNameField) : `Row ${rowIdx + 1}`;
 
       return (
-        <div className="px-2 py-1.5 flex items-center justify-center">
+        <div className="px-1.5 py-1 flex items-center w-full min-w-0">
           <button
             onClick={() => {
               setFormulaModal({ rowIdx, componentName });
@@ -510,17 +510,20 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
             }}
             title={formulaValue ? `Formula: ${formulaValue}` : "Click to define formula"}
             data-testid={`button-formula-${rowIdx}`}
+            className="w-full min-w-0"
           >
             {formulaValue ? (
-              <Badge className="text-[10px] font-mono cursor-pointer bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 hover:bg-violet-200 dark:hover:bg-violet-900/50 transition-colors px-1.5 gap-1 max-w-[140px] inline-flex items-center border-0">
-                <Calculator className="h-3 w-3 shrink-0" />
-                <span className="truncate">{formulaValue.length > 18 ? formulaValue.slice(0, 18) + "…" : formulaValue}</span>
-              </Badge>
+              <div className="flex items-center gap-1.5 w-full min-w-0 bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-700/40 rounded px-2 py-1 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-colors cursor-pointer">
+                <Calculator className="h-3 w-3 shrink-0 text-violet-500 dark:text-violet-400" />
+                <span className="font-mono text-[10px] text-violet-700 dark:text-violet-300 truncate text-left leading-tight">
+                  {formulaValue}
+                </span>
+              </div>
             ) : (
-              <span className="text-[10px] text-muted-foreground/60 border border-dashed border-muted-foreground/30 rounded px-2 py-0.5 hover:border-violet-400 hover:text-violet-600 transition-colors cursor-pointer flex items-center gap-1">
+              <div className="flex items-center justify-center gap-1 w-full border border-dashed border-muted-foreground/20 rounded px-2 py-1 text-[10px] text-muted-foreground/40 hover:border-violet-400 hover:text-violet-500 transition-colors cursor-pointer">
                 <Calculator className="h-3 w-3" />
-                add
-              </span>
+                <span>add formula</span>
+              </div>
             )}
           </button>
         </div>
