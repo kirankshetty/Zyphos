@@ -428,13 +428,25 @@ export default function PageRenderer({ slug }: { slug: string }) {
       </div>
 
       <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
-        {sections.map((section: any, idx: number) => (
+        {sections.map((section: any, idx: number) => {
+          const isSectionActive = (() => {
+            if (!section.conditionalOn) return true;
+            const { fieldId, value } = section.conditionalOn;
+            return formValues[fieldId] === value;
+          })();
+
+          return (
           <Card key={section.id || idx} className={(content.layout === "two-column" || content.layout === "dashboard-grid") && (section.type === "table" || section.type === "listing") ? "col-span-full" : ""}>
-            <CardContent className="p-4">
+            <CardContent className={`p-4 transition-opacity ${!isSectionActive ? "opacity-50 pointer-events-none select-none" : ""}`}>
               {section.title && (
                 <div className="flex items-center gap-2 mb-3">
                   <SectionIcon type={section.type} />
                   <h3 className="text-sm font-semibold">{section.title}</h3>
+                  {!isSectionActive && section.conditionalOn && (
+                    <Badge variant="secondary" className="text-[10px] ml-auto">
+                      Requires {section.conditionalOn.value} mode
+                    </Badge>
+                  )}
                 </div>
               )}
 
@@ -689,7 +701,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
               )}
             </CardContent>
           </Card>
-        ))}
+          );
+        })}
       </div>
     </div>
 
