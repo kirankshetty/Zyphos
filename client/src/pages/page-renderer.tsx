@@ -19,7 +19,10 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -188,6 +191,10 @@ function FieldMappingTable({
   const [deletedFields, setDeletedFields] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
+  const { data: payComponents = [] } = useQuery<string[]>({
+    queryKey: ["/api/pay-components"],
+  });
+
   useEffect(() => {
     const m: Record<string, string> = {};
     for (const row of rows) if (row.extractedField) m[row.extractedField] = row.systemFieldMapping || "";
@@ -268,11 +275,27 @@ function FieldMappingTable({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__" className="text-xs text-muted-foreground">— Select system field —</SelectItem>
-                      {SYSTEM_FIELD_OPTIONS.map(opt => (
-                        <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                          {opt.label}
-                        </SelectItem>
-                      ))}
+                      <SelectGroup>
+                        <SelectLabel className="text-xs font-semibold text-muted-foreground px-2 py-1">HR System Fields</SelectLabel>
+                        {SYSTEM_FIELD_OPTIONS.map(opt => (
+                          <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                      {payComponents.length > 0 && (
+                        <>
+                          <SelectSeparator />
+                          <SelectGroup>
+                            <SelectLabel className="text-xs font-semibold text-muted-foreground px-2 py-1">Pay Components</SelectLabel>
+                            {payComponents.map(name => (
+                              <SelectItem key={`pay:${name}`} value={`pay:${name}`} className="text-xs">
+                                {name}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </>
+                      )}
                     </SelectContent>
                   </Select>
                 </td>

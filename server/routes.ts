@@ -2327,6 +2327,32 @@ Ticket Details:
     res.json({ message: "Pages assigned" });
   });
 
+  // --- Pay Components (for field mapping dropdowns) ---
+  app.get("/api/pay-components", requireAdmin, async (req, res) => {
+    const companyId = getSessionCompanyId(req);
+    if (!companyId) return res.json([]);
+    const allPages = await storage.getCustomPages();
+    const payStructurePages = allPages.filter(p =>
+      (p.name || "").toLowerCase().includes("pay structure") ||
+      (p.slug || "").toLowerCase().includes("pay-struct")
+    );
+    if (!payStructurePages.length) return res.json([]);
+    const componentNames: string[] = [];
+    for (const page of payStructurePages) {
+      const sectionDataRows = await storage.getPageSectionData(page.id);
+      for (const sdr of sectionDataRows) {
+        if (!["pay-components-listing", "listing-section"].includes(sdr.sectionId)) continue;
+        if ((sdr as any).companyId && (sdr as any).companyId !== companyId) continue;
+        const rows = (sdr.data as any[]) || [];
+        for (const row of rows) {
+          const name = row.Component_name || row["Pay Component Name"] || row.name || "";
+          if (name && !componentNames.includes(name)) componentNames.push(name);
+        }
+      }
+    }
+    res.json(componentNames);
+  });
+
   // --- Custom Pages ---
   app.get("/api/custom-pages", requireAdmin, async (_req, res) => {
     const pages = await storage.getCustomPages();
