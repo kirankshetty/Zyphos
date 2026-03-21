@@ -317,7 +317,7 @@ function FieldMappingTable({
                 <td className="px-2 py-1.5 border-b border-muted/20 text-center">
                   <button
                     onClick={() => handleDelete(row.extractedField)}
-                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                    className="p-1 rounded hover:bg-destructive/10 text-muted-foreground/50 hover:text-destructive transition-colors"
                     title={`Remove "${row.extractedField}" from mapping`}
                     data-testid={`button-delete-field-${idx}`}
                   >
