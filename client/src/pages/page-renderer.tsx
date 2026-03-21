@@ -607,11 +607,25 @@ export default function PageRenderer({ slug }: { slug: string }) {
       }).then(() => refetchSectionData()).catch(() => {});
     }
 
+    // Detect if this button lives inside a form section's actions array.
+    // Form-section action buttons (search, filter, reset) should never open the agent
+    // file-upload modal — they operate on the form's field values which are already
+    // tracked reactively in formValues. Opening a modal is always wrong here.
+    const sections: any[] = (content?.sections || []);
+    const isFormSectionAction = sections.some(
+      (s: any) => s.type === "form" && Array.isArray(s.actions) &&
+        s.actions.some((a: any) => a.id === actionId)
+    );
+
     if (binding) {
       if (binding.targetType === "agent") {
         const uploadedFile = getUploadedFile();
-        // If page already has an uploaded file → always run inline (never show the modal)
-        if (uploadedFile) {
+        // If this is a form-section button (search/filter/reset), never open the modal.
+        // The table already filters reactively through formValues — nothing more needed.
+        if (isFormSectionAction) {
+          // intentionally do nothing — live filtering is already applied
+        } else if (uploadedFile) {
+          // If page already has an uploaded file → run inline (never show the modal)
           executeAgentInline(binding, uploadedFile.file, actionId);
         } else {
           // No file on page yet — open the agent file-upload modal
@@ -633,8 +647,10 @@ export default function PageRenderer({ slug }: { slug: string }) {
         toast({ title: "Workflow triggered" });
       }
     } else {
-      // No binding — form data already saved above if submit-like; show appropriate toast
-      if (isSubmitLike && Object.keys(formValues).length > 0) {
+      // No binding — form-section buttons (search/filter) work via live formValues, no toast needed
+      if (isFormSectionAction) {
+        // intentionally silent — filtering is already live
+      } else if (isSubmitLike && Object.keys(formValues).length > 0) {
         toast({ title: "Form saved successfully" });
       } else {
         toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
