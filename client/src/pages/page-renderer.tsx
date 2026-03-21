@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { CustomPage } from "@shared/schema";
@@ -157,6 +158,7 @@ interface AgentModal {
 
 export default function PageRenderer({ slug }: { slug: string }) {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [fileState, setFileState] = useState<Record<string, File | null>>({});
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -352,6 +354,14 @@ export default function PageRenderer({ slug }: { slug: string }) {
         setAgentFile(null);
         setAgentNotes("");
         setAgentOutput(null);
+      } else if (binding.targetType === "page") {
+        // Navigate to the linked page using its slug
+        const targetPage = (pages as CustomPage[]).find((p) => p.id === binding.targetId);
+        if (targetPage?.slug) {
+          setLocation(`/pages/${targetPage.slug}`);
+        } else {
+          toast({ title: "Page not found", description: "The linked page may have been deleted or unpublished.", variant: "destructive" });
+        }
       } else {
         agentMutation.mutate({ binding });
         toast({ title: "Workflow triggered" });
