@@ -143,6 +143,7 @@ export const attendance = pgTable("attendance", {
   checkOut: text("check_out"),
   status: text("status").notNull().default("present"),
   location: text("location"),
+  shift: text("shift"),
   hoursWorked: decimal("hours_worked", { precision: 4, scale: 2 }),
   companyId: varchar("company_id"),
 });
