@@ -2461,13 +2461,14 @@ The page has these fields:
         * NEVER use 4 columns for cards with descriptive text — text will be truncated
         * When the user asks for "cleanly spaced, formatted and aligned" cards, use 2 or at most 3 columns
     - "fields": array (for form/table types) of field objects:
-      - "id": string - Unique field ID
+      - "id": string - Unique field ID (camelCase, e.g. "taxInvestmentMode")
       - "label": string - Display label
       - "type": "text" | "email" | "number" | "select" | "date" | "textarea" | "checkbox" | "file"
       - "placeholder": string
       - "required": boolean
       - "options": array of {value, label} (for select type)
       - "validation": string (optional validation rule description)
+      - "conditionalOn": object (optional) - REQUIRED when a field should only appear based on another field's value. Structure: { "fieldId": string, "value": string }. The field is shown only when the field with "fieldId" equals "value". Example: if Investment Proof dates must only show when Tax Investment Mode = Proof, set conditionalOn: { "fieldId": "taxInvestmentMode", "value": "proof" }. ALWAYS use this — never use "validation" text alone to describe visibility rules.
     - "items": array (for cards/stats types) - each item represents one card. For monitoring/command-centre pages use rich card items:
       - "id": string
       - "title": string - The process/transaction name (e.g., "New Joinee Onboarding", "Salary Revisions")
