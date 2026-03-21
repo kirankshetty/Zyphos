@@ -2842,12 +2842,30 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
         content: livePage?.content, eventBindings: livePage?.eventBindings,
       }, null, 2);
 
+      // Build live agent registry so the assistant can reference real agent IDs
+      const agentRows = await db.execute(sql`SELECT id, name, description FROM ai_agents ORDER BY name`);
+      const agentRegistry = (agentRows.rows as any[]).map(r =>
+        `- id: "${r.id}"  name: "${r.name}"  description: "${r.description || ''}"`
+      ).join("\n");
+
+      // Build live pages list so the assistant can reference page targets
+      const pageRows = await db.execute(sql`SELECT id, name, slug FROM custom_pages ORDER BY name`);
+      const pageRegistry = (pageRows.rows as any[]).map(r =>
+        `- id: "${r.id}"  name: "${r.name}"  slug: "${r.slug}"`
+      ).join("\n");
+
       const isVerification = mode === "verify";
       const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AgentHR, an HR platform.
 You understand the full runtime behavior of the page renderer — not just the JSON schema — and can identify root causes in both configuration AND code behavior.
 
 CURRENT PAGE DEFINITION (live, post-fix state):
 ${pageCtx}
+
+AVAILABLE AGENTS (use these exact IDs when creating or fixing event bindings with targetType "agent"):
+${agentRegistry || "No agents found"}
+
+AVAILABLE PAGES (use these exact IDs/slugs when creating or fixing event bindings with targetType "page"):
+${pageRegistry || "No pages found"}
 
 RENDERER RUNTIME BEHAVIOR — what actually executes when a user interacts with this page:
 
