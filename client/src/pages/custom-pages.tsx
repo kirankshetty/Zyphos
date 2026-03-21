@@ -26,8 +26,21 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Tabs,
   TabsContent,
@@ -70,6 +83,12 @@ import {
   Check,
   WrapText,
   Wrench,
+  Stethoscope,
+  Layers,
+  ScanSearch,
+  ListChecks,
+  ToggleLeft,
+  ToggleRight,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -298,6 +317,9 @@ export default function CustomPagesPage() {
   const [assistLoading, setAssistLoading] = useState(false);
   const [assistFixes, setAssistFixes] = useState<Record<number, { description: string; content: any }>>({});
   const [assistApplying, setAssistApplying] = useState<number | null>(null);
+  const [assistDiagnoseMode, setAssistDiagnoseMode] = useState(false);
+  const [assistQuickPromptsOpen, setAssistQuickPromptsOpen] = useState(false);
+  const assistTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const [bindElementId, setBindElementId] = useState("");
@@ -390,16 +412,41 @@ export default function CustomPagesPage() {
     onError: (err: Error) => toast({ title: err.message || "Failed to generate page", variant: "destructive" }),
   });
 
+  function injectQuickPrompt(prompt: string) {
+    setAssistInput(prompt);
+    setAssistQuickPromptsOpen(false);
+    setTimeout(() => assistTextareaRef.current?.focus(), 50);
+  }
+
+  function injectSectionRef(sectionTitle: string) {
+    setAssistInput(prev => prev ? `${prev.trim()} — regarding the "${sectionTitle}" section` : `Regarding the "${sectionTitle}" section: `);
+    setTimeout(() => assistTextareaRef.current?.focus(), 50);
+  }
+
+  async function runFullAudit() {
+    const auditPrompt = "Run a comprehensive audit of this page. Check all of the following and fix any issues found: (1) fields that describe conditional visibility in validation text but are missing conditionalOn, (2) event bindings whose elementId does not match any action button id, (3) required fields with no label or placeholder, (4) select fields missing options, (5) any structural problems. Return a fix if you find issues.";
+    await sendAssistMessageWith(auditPrompt);
+  }
+
   async function sendAssistMessage() {
     if (!assistInput.trim() || !selectedPage) return;
-    const userMsg = { role: "user" as const, content: assistInput.trim() };
+    await sendAssistMessageWith(assistInput.trim());
+    setAssistInput("");
+  }
+
+  async function sendAssistMessageWith(rawText: string) {
+    if (!selectedPage) return;
+    const finalText = assistDiagnoseMode
+      ? `[DIAGNOSE & FIX MODE] ${rawText}`
+      : rawText;
+    const userMsg = { role: "user" as const, content: rawText };
     const newHistory = [...assistMessages, userMsg];
     setAssistMessages(newHistory);
     setAssistInput("");
     setAssistLoading(true);
     try {
       const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/assist`, {
-        message: userMsg.content,
+        message: finalText,
         history: assistMessages,
       });
       const data = await res.json();
@@ -1143,27 +1190,139 @@ export default function CustomPagesPage() {
                     )}
                   </div>
 
-                  {/* Input row */}
-                  <div className="flex gap-2">
-                    <Input
-                      className="text-sm flex-1"
-                      placeholder="Ask about bindings, sections, simulate actions..."
-                      value={assistInput}
-                      onChange={e => setAssistInput(e.target.value)}
-                      onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAssistMessage(); } }}
-                      disabled={assistLoading}
-                      data-testid="input-page-assistant"
-                    />
-                    <Button
-                      size="icon"
-                      onClick={sendAssistMessage}
-                      disabled={!assistInput.trim() || assistLoading}
-                      data-testid="button-page-assistant-send"
-                      className="flex-shrink-0"
-                    >
-                      <SendHorizontal className="h-4 w-4" />
-                    </Button>
-                  </div>
+                  {/* Enhanced input area */}
+                  <TooltipProvider delayDuration={300}>
+                    <div className={`rounded-lg border bg-background transition-colors ${assistDiagnoseMode ? "border-purple-400 ring-1 ring-purple-300" : "border-input"}`}>
+                      <Textarea
+                        ref={assistTextareaRef}
+                        className="text-sm min-h-[64px] max-h-32 resize-none border-0 shadow-none focus-visible:ring-0 rounded-b-none"
+                        placeholder={assistDiagnoseMode ? "Describe what to diagnose and fix…" : "Ask about bindings, sections, or describe an issue…"}
+                        value={assistInput}
+                        onChange={e => setAssistInput(e.target.value)}
+                        onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAssistMessage(); } }}
+                        disabled={assistLoading}
+                        data-testid="input-page-assistant"
+                      />
+
+                      {/* Bottom toolbar */}
+                      <div className="flex items-center gap-1 px-2 py-1.5 border-t">
+                        {/* + Quick prompts */}
+                        <Popover open={assistQuickPromptsOpen} onOpenChange={setAssistQuickPromptsOpen}>
+                          <PopoverTrigger asChild>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" data-testid="button-assistant-quick-prompts">
+                                  <Plus className="h-4 w-4" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">Quick prompts</TooltipContent>
+                            </Tooltip>
+                          </PopoverTrigger>
+                          <PopoverContent side="top" align="start" className="w-72 p-1">
+                            <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground px-2 py-1">Diagnostic Questions</DropdownMenuLabel>
+                            {[
+                              { icon: <ScanSearch className="h-3.5 w-3.5" />, label: "Full page health check", prompt: "Are there any issues with this page? Check bindings, conditional fields, and structure." },
+                              { icon: <Link2 className="h-3.5 w-3.5" />, label: "Verify event bindings", prompt: "Are all event bindings configured correctly? List any that are missing or broken." },
+                              { icon: <GitBranch className="h-3.5 w-3.5" />, label: "Check conditional visibility", prompt: "Check all fields for conditional visibility rules. Are any using validation text instead of conditionalOn?" },
+                              { icon: <Layers className="h-3.5 w-3.5" />, label: "Explain page structure", prompt: "Explain each section and field on this page and what it does." },
+                              { icon: <MousePointerClick className="h-3.5 w-3.5" />, label: "Simulate all actions", prompt: "Simulate what happens when each action button is clicked, based on its event binding." },
+                              { icon: <ListChecks className="h-3.5 w-3.5" />, label: "Check required fields", prompt: "Are there any required fields missing labels, placeholders, or validation? List them." },
+                            ].map(item => (
+                              <button
+                                key={item.label}
+                                className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded hover:bg-muted text-left"
+                                onClick={() => injectQuickPrompt(item.prompt)}
+                                data-testid={`button-quick-prompt-${item.label.toLowerCase().replace(/\s+/g, "-")}`}
+                              >
+                                <span className="text-muted-foreground">{item.icon}</span>
+                                {item.label}
+                              </button>
+                            ))}
+                          </PopoverContent>
+                        </Popover>
+
+                        {/* Section picker */}
+                        {(() => {
+                          const sections = (typeof editContent === "object" && editContent !== null)
+                            ? ((editContent as any).sections || [])
+                            : [];
+                          return sections.length > 0 ? (
+                            <DropdownMenu>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" data-testid="button-assistant-section-picker">
+                                      <Layers className="h-4 w-4" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                </TooltipTrigger>
+                                <TooltipContent side="top">Focus on a section</TooltipContent>
+                              </Tooltip>
+                              <DropdownMenuContent side="top" align="start" className="w-56">
+                                <DropdownMenuLabel className="text-xs">Ask about a section</DropdownMenuLabel>
+                                <DropdownMenuSeparator />
+                                {sections.map((s: any) => (
+                                  <DropdownMenuItem key={s.id} className="text-xs" onClick={() => injectSectionRef(s.title || s.id)}>
+                                    {s.title || s.id}
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          ) : null;
+                        })()}
+
+                        {/* Diagnose mode toggle */}
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className={`h-7 px-2 text-xs gap-1 ${assistDiagnoseMode ? "text-purple-600 font-semibold" : "text-muted-foreground"}`}
+                              onClick={() => setAssistDiagnoseMode(m => !m)}
+                              data-testid="button-assistant-diagnose-mode"
+                            >
+                              {assistDiagnoseMode ? <ToggleRight className="h-3.5 w-3.5" /> : <ToggleLeft className="h-3.5 w-3.5" />}
+                              Diagnose
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top">
+                            {assistDiagnoseMode ? "Diagnose & Fix mode ON — AI will return fixable patches" : "Enable Diagnose & Fix mode"}
+                          </TooltipContent>
+                        </Tooltip>
+
+                        {/* Full audit */}
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground hover:text-purple-600"
+                              onClick={runFullAudit}
+                              disabled={assistLoading}
+                              data-testid="button-assistant-full-audit"
+                            >
+                              <Stethoscope className="h-4 w-4" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top">Run full page audit</TooltipContent>
+                        </Tooltip>
+
+                        <div className="flex-1" />
+
+                        {/* Send */}
+                        <Button
+                          size="sm"
+                          className="h-7 px-3 gap-1.5"
+                          onClick={sendAssistMessage}
+                          disabled={!assistInput.trim() || assistLoading}
+                          data-testid="button-page-assistant-send"
+                        >
+                          {assistLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SendHorizontal className="h-3.5 w-3.5" />}
+                          Send
+                        </Button>
+                      </div>
+                    </div>
+                  </TooltipProvider>
                 </CardContent>
               </Card>
             </TabsContent>
