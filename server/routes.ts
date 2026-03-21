@@ -2830,21 +2830,41 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     const page = await storage.getCustomPage(req.params.id);
     if (!page) return res.status(404).json({ message: "Page not found" });
 
-    const { message, history = [] } = req.body;
+    const { message, history = [], mode } = req.body;
     if (!message) return res.status(400).json({ message: "Message is required" });
 
     try {
       const openai = getOpenAIClient();
+      // Always re-read the live page so verification calls see the post-fix state
+      const livePage = await storage.getCustomPage(req.params.id);
       const pageCtx = JSON.stringify({
-        name: page.name, slug: page.slug, generationPrompt: (page as any).generationPrompt,
-        content: page.content, eventBindings: page.eventBindings,
+        name: livePage?.name, slug: livePage?.slug, generationPrompt: (livePage as any)?.generationPrompt,
+        content: livePage?.content, eventBindings: livePage?.eventBindings,
       }, null, 2);
 
+      const isVerification = mode === "verify";
       const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AgentHR, an HR platform.
-You have full knowledge of the page JSON schema and can identify configuration problems AND produce corrected JSON to fix them.
+You understand the full runtime behavior of the page renderer — not just the JSON schema — and can identify root causes in both configuration AND code behavior.
 
-CURRENT PAGE DEFINITION:
+CURRENT PAGE DEFINITION (live, post-fix state):
 ${pageCtx}
+
+RENDERER RUNTIME BEHAVIOR — what actually executes when a user interacts with this page:
+
+Button click flow:
+1. handleAction(actionId) is called with the button's "id" (e.g. "import-data-button")
+2. The renderer searches eventBindings for a binding where elementId === actionId (exact match). It then falls back to label-text match (case-insensitive). If NEITHER matches, the button does NOTHING — no error is shown.
+3. If a binding is found and targetType === "agent":
+   a. If the page already has a file uploaded AND binding.outputSectionId is set → INLINE EXECUTION: agent runs immediately using the uploaded file; output is parsed into rows and placed into sectionData[outputSectionId]; the target section rerenders with the data.
+   b. Otherwise → MODAL: a file-upload dialog opens; output only displays inside the modal and NEVER reaches any page section.
+4. If targetType === "page" → navigates to the linked page slug.
+5. If targetType === "workflow" → fires an async workflow trigger.
+
+File upload sections: Users upload a file via a "file" type field. The file is stored in client state keyed by the field id. getUploadedFile() returns the first uploaded file across all fields.
+
+Table sections with agent output: When sectionData[sectionId] contains rows from an agent, the table dynamically derives column headers from the row object keys (if those keys differ from the defined section fields). This means ANY valid JSON array from an agent will render correctly.
+
+Conditional fields: isFieldVisible = !field.conditionalOn || formValues[field.conditionalOn.fieldId] === field.conditionalOn.value. Missing this property means the field is ALWAYS shown regardless of other field values.
 
 PAGE SCHEMA — fields inside each section support:
 - "id": camelCase string
@@ -2883,28 +2903,32 @@ YOUR CAPABILITIES:
 - Produce a corrected version of the page's event bindings and/or content to fix detected issues
 - Recognize when a fix requires both content changes AND event binding changes — return both in the "fix" object
 
-When fixing event bindings, the "fix" object should include:
-{
-  "description": "short fix label",
-  "content": { ...updated content if changed... },
-  "eventBindings": [ ...full updated eventBindings array... ]
-}
-If only eventBindings changed (no content change), omit "content" or keep it null.
-
 RESPONSE FORMAT — always respond with a JSON object:
+
 If you are answering a question or explaining (no fix needed):
 { "response": "your explanation here" }
 
-If you detect a fixable issue AND can produce the corrected content:
+If you detect a fixable issue AND can produce the corrected content or bindings:
 {
-  "response": "Clear explanation of what the issue is, why it matters, and what you are fixing",
+  "response": "Root cause analysis: explain what is wrong, WHY it fails at runtime (reference the renderer behavior above), and what you are changing",
   "fix": {
-    "description": "Short label shown on the Apply Fix button (e.g. 'Add conditionalOn to proof date fields')",
-    "content": { ...complete corrected page content object (title, layout, sections array)... }
+    "description": "Short label for the Apply Fix button",
+    "content": { ...complete updated content if sections/fields changed... },
+    "eventBindings": [ ...full updated eventBindings array if bindings changed... ]
   }
 }
 
-IMPORTANT: When returning a fix, the "content" must be the COMPLETE updated content object, not just the changed parts. Preserve all unchanged sections and fields exactly. Respond ONLY with valid JSON — no markdown, no prose outside the JSON.`;
+If this is a VERIFICATION request (the system just applied a fix and wants to confirm it worked):
+- Re-read the CURRENT PAGE DEFINITION carefully (it reflects the post-fix state)
+- Trace through the runtime behavior for each user action this page supports
+- If everything is correct: { "response": "✓ Verified: [brief confirmation of what works and why]", "verified": true }
+- If there are still issues: { "response": "Issue still present: [what remains wrong and why]", "verified": false, "fix": { ...corrective fix... } }
+
+CRITICAL RULES:
+- When returning a fix with "content", it must be the COMPLETE updated content object — never partial. Preserve all unchanged sections exactly.
+- When returning "eventBindings", include ALL bindings (not just the changed one). Preserve unchanged bindings exactly.
+- Never claim a fix resolves an issue without tracing through the runtime behavior to confirm it actually does.
+- Respond ONLY with valid JSON — no markdown, no prose outside the JSON.`;
 
       const response = await openai.chat.completions.create({
         model: "gpt-4o",
@@ -2924,6 +2948,7 @@ IMPORTANT: When returning a fix, the "content" must be the COMPLETE updated cont
       res.json({
         response: parsed.response || "Done.",
         fix: parsed.fix || null,
+        verified: parsed.verified ?? null,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });

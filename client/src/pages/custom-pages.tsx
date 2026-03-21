@@ -312,7 +312,7 @@ export default function CustomPagesPage() {
   const [editTab, setEditTab] = useState("design");
 
   // AI Page Assistant state (Preview tab)
-  const [assistMessages, setAssistMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [assistMessages, setAssistMessages] = useState<{ role: "user" | "assistant"; content: string; verified?: boolean | null }[]>([]);
   const [assistInput, setAssistInput] = useState("");
   const [assistLoading, setAssistLoading] = useState(false);
   const [assistFixes, setAssistFixes] = useState<Record<number, { description: string; content: any }>>({});
@@ -434,12 +434,12 @@ export default function CustomPagesPage() {
     setAssistInput("");
   }
 
-  async function sendAssistMessageWith(rawText: string) {
+  async function sendAssistMessageWith(rawText: string, mode?: string) {
     if (!selectedPage) return;
-    const finalText = assistDiagnoseMode
+    const finalText = (assistDiagnoseMode && mode !== "verify")
       ? `[DIAGNOSE & FIX MODE] ${rawText}`
       : rawText;
-    const userMsg = { role: "user" as const, content: rawText };
+    const userMsg = { role: "user" as const, content: mode === "verify" ? rawText : rawText };
     const newHistory = [...assistMessages, userMsg];
     setAssistMessages(newHistory);
     setAssistInput("");
@@ -448,10 +448,13 @@ export default function CustomPagesPage() {
       const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/assist`, {
         message: finalText,
         history: assistMessages,
+        mode,
       });
       const data = await res.json();
       const assistantIdx = newHistory.length;
-      setAssistMessages([...newHistory, { role: "assistant", content: data.response }]);
+      const verifiedFlag: boolean | null = data.verified ?? null;
+      const marker = verifiedFlag === true ? "✓ " : verifiedFlag === false ? "⚠ " : "";
+      setAssistMessages([...newHistory, { role: "assistant", content: marker + data.response, verified: verifiedFlag }]);
       if (data.fix) {
         setAssistFixes(prev => ({ ...prev, [assistantIdx]: data.fix }));
       }
@@ -482,16 +485,22 @@ export default function CustomPagesPage() {
         delete next[msgIdx];
         return next;
       });
+      // Append confirmation then auto-verify
       setAssistMessages(prev => [
         ...prev,
-        { role: "assistant", content: `✓ Fix applied: ${fix.description}` },
+        { role: "assistant" as const, content: `Fix applied: ${fix.description}. Running verification…` },
       ]);
+      // Auto-verify: re-read the live page and check the fix is complete
+      setAssistApplying(null);
+      await sendAssistMessageWith(
+        `A fix was just applied to this page ("${fix.description}"). Please verify the current page definition is now fully correct. Trace through every button's runtime behavior to confirm everything works end-to-end. Report any remaining issues and provide a fix if needed.`,
+        "verify"
+      );
     } catch (err: any) {
       setAssistMessages(prev => [
         ...prev,
-        { role: "assistant", content: `Failed to apply fix: ${err.message}` },
+        { role: "assistant" as const, content: `Failed to apply fix: ${(err as Error).message}` },
       ]);
-    } finally {
       setAssistApplying(null);
     }
   }
@@ -1151,14 +1160,26 @@ export default function CustomPagesPage() {
                       assistMessages.map((msg, i) => (
                         <div key={i} className={`flex gap-2 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                           {msg.role === "assistant" && (
-                            <div className="h-6 w-6 rounded-full bg-purple-100 dark:bg-purple-950/50 flex items-center justify-center flex-shrink-0 mt-0.5">
-                              <Bot className="h-3.5 w-3.5 text-purple-600" />
+                            <div className={`h-6 w-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
+                              msg.verified === true
+                                ? "bg-green-100 dark:bg-green-950/50"
+                                : msg.verified === false
+                                ? "bg-amber-100 dark:bg-amber-950/50"
+                                : "bg-purple-100 dark:bg-purple-950/50"
+                            }`}>
+                              <Bot className={`h-3.5 w-3.5 ${
+                                msg.verified === true ? "text-green-600" : msg.verified === false ? "text-amber-600" : "text-purple-600"
+                              }`} />
                             </div>
                           )}
                           <div className="max-w-[85%] flex flex-col gap-1.5">
                             <div className={`rounded-lg px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
                               msg.role === "user"
                                 ? "bg-primary text-primary-foreground"
+                                : msg.verified === true
+                                ? "bg-green-50 dark:bg-green-950/30 border border-green-300 dark:border-green-800 text-green-900 dark:text-green-100"
+                                : msg.verified === false
+                                ? "bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100"
                                 : "bg-background border"
                             }`}>
                               {msg.content}
