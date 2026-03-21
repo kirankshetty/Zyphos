@@ -1328,6 +1328,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         onRowsChange={rows => setSectionData(prev => ({ ...prev, [section.id]: rows }))}
                         onSaveToDb={saveToDb}
                         activityObserverAgentId={activityObserverBinding?.targetId}
+                        showPayrollToolbar={slug.includes("payroll") || slug.includes("pay-structure") || slug.includes("salary")}
                       />
                     </div>
                   );

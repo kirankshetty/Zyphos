@@ -36,6 +36,7 @@ interface Props {
   onRowsChange: (rows: Record<string, any>[]) => void;
   onSaveToDb: (rows: Record<string, any>[]) => Promise<void>;
   activityObserverAgentId?: string;
+  showPayrollToolbar?: boolean;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -268,7 +269,7 @@ function AiAssistPanel({
 }
 
 // ── Main Component ────────────────────────────────────────────────────────────
-export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp, onRowsChange, onSaveToDb, activityObserverAgentId }: Props) {
+export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp, onRowsChange, onSaveToDb, activityObserverAgentId, showPayrollToolbar = false }: Props) {
   const { toast } = useToast();
   const groupsSectionId = `${sectionId}__groups`;
 
@@ -620,11 +621,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
     return (
       <div className="space-y-3">
         <div className="border rounded-md text-center py-10 text-sm text-muted-foreground bg-muted/10">
-          No data available — import a paysheet or add components manually.
+          {showPayrollToolbar ? "No data available — import a paysheet or add components manually." : "No records found."}
         </div>
-        <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
-          <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
-        </Button>
+        {showPayrollToolbar && (
+          <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
+          </Button>
+        )}
       </div>
     );
   }
@@ -634,12 +637,16 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
       {/* Toolbar */}
       <div className="flex items-center gap-2 justify-between flex-wrap">
         <div className="flex gap-2 flex-wrap">
-          <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
-            <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
-          </Button>
-          <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
-            <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
-          </Button>
+          {showPayrollToolbar && (
+            <>
+              <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
+                <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
+              </Button>
+              <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
+                <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
+              </Button>
+            </>
+          )}
           <Button
             size="sm"
             variant="outline"
