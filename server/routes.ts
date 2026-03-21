@@ -2804,6 +2804,13 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
 
       const openai = getOpenAIClient();
       const startTime = Date.now();
+      // Use json_object mode for agents that return structured JSON objects (e.g. field-mapping agents)
+      // Detect by system prompt keyword or agent name — pay-structure agents use raw array instructions and are excluded
+      const isPayStructure = agent.name.toLowerCase().includes("paystructure") || agent.name.toLowerCase().includes("pay_structure");
+      const wantsJsonObject = !isPayStructure && (
+        (agent.systemPrompt || "").toLowerCase().includes("json object") ||
+        (agent.systemPrompt || "").includes("fieldMappings")
+      );
       const response = await openai.chat.completions.create({
         model: agent.model,
         messages: [
@@ -2811,6 +2818,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
           { role: "user", content: prompt },
         ],
         max_tokens: agent.maxTokens,
+        ...(wantsJsonObject ? { response_format: { type: "json_object" as const } } : {}),
       });
       const durationMs = Date.now() - startTime;
       const content = response.choices[0]?.message?.content || "";
