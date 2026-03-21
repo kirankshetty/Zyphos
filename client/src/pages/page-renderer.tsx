@@ -646,6 +646,28 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 </div>
               )}
 
+              {/* Inline actions: render buttons for any section that has an actions array but isn't a dedicated actions section */}
+              {section.type !== "actions" && Array.isArray(section.actions) && section.actions.length > 0 && (
+                <div className={`flex gap-2 flex-wrap ${section.type !== "actions" && (section.fields || section.items || section.columns) ? "mt-3" : ""}`}>
+                  {section.actions.map((action: any) => {
+                    const isLoading = agentMutation.isPending;
+                    return (
+                      <Button
+                        key={action.id}
+                        variant={action.variant || "default"}
+                        size="sm"
+                        onClick={() => handleAction(action.id)}
+                        disabled={isLoading}
+                        data-testid={`action-${action.id}`}
+                      >
+                        {isLoading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
+                        {action.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+
               {section.type === "text" && (
                 <>
                   {section.id === "progress-section" && importResult ? (

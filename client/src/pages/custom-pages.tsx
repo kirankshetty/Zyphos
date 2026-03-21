@@ -559,15 +559,24 @@ export default function CustomPagesPage() {
   function getAllInteractiveElements(): { id: string; label: string; type: string }[] {
     const elements: { id: string; label: string; type: string }[] = [];
     const sections = editContent?.sections || [];
+    const seenIds = new Set<string>();
     for (const section of sections) {
-      if (section.type === "actions" && section.actions) {
+      // Collect buttons from ANY section's actions array (not only type==="actions")
+      if (Array.isArray(section.actions)) {
         for (const action of section.actions) {
-          elements.push({ id: action.id, label: action.label, type: "button" });
+          if (action.id && !seenIds.has(action.id)) {
+            seenIds.add(action.id);
+            elements.push({ id: action.id, label: action.label || action.id, type: "button" });
+          }
         }
       }
-      if ((section.type === "form") && section.fields) {
+      // Collect interactive fields from any section's fields array
+      if (Array.isArray(section.fields)) {
         for (const field of section.fields) {
-          elements.push({ id: field.id, label: field.label, type: "field" });
+          if (field.id && !seenIds.has(field.id)) {
+            seenIds.add(field.id);
+            elements.push({ id: field.id, label: field.label || field.id, type: "field" });
+          }
         }
       }
     }
