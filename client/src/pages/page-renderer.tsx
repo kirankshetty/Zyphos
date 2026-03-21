@@ -449,18 +449,33 @@ export default function PageRenderer({ slug }: { slug: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Agent execution failed");
 
-      // Extract rows from the output — handles array, {employees:[...]}, or raw string
+      // Extract rows from the output — handles array, {employees:[...]}, markdown-fenced JSON, or raw string
       let rawOutput = data.output;
       if (typeof rawOutput === "string") {
+        // Strip markdown code fences (```json ... ``` or ``` ... ```)
+        const fenceMatch = rawOutput.match(/```(?:json)?\s*([\s\S]*?)```/);
+        if (fenceMatch) rawOutput = fenceMatch[1].trim();
         try { rawOutput = JSON.parse(rawOutput); } catch {}
       }
       let rows: any[] = [];
       if (Array.isArray(rawOutput)) {
         rows = rawOutput;
       } else if (rawOutput && typeof rawOutput === "object") {
-        const arrayKey = Object.keys(rawOutput).find(k => Array.isArray(rawOutput[k]));
-        if (arrayKey) rows = rawOutput[arrayKey];
+        const arrayKey = Object.keys(rawOutput).find(k => Array.isArray((rawOutput as any)[k]));
+        if (arrayKey) rows = (rawOutput as any)[arrayKey];
         else rows = [rawOutput];
+      }
+
+      // Apply outputTransform if specified on the binding
+      if (binding.outputTransform === "extractFieldKeys" && rows.length > 0) {
+        // Takes keys from the first record and creates one field-mapping row per key
+        const firstRecord = rows[0];
+        if (firstRecord && typeof firstRecord === "object") {
+          rows = Object.keys(firstRecord).map(key => ({
+            extractedField: key,
+            systemFieldMapping: "",
+          }));
+        }
       }
 
       // Populate the target section
@@ -475,8 +490,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
             body: JSON.stringify({ sectionId: binding.outputSectionId, data: rows }),
           });
         }
-        const sectionLabel = binding.outputSectionId.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-        toast({ title: `${sectionLabel} populated`, description: `${rows.length} record${rows.length !== 1 ? "s" : ""} loaded from file` });
+        const sectionLabel = binding.outputSectionId.replace(/[-_]/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+        const itemLabel = binding.outputTransform === "extractFieldKeys" ? "field" : "record";
+        toast({ title: `${sectionLabel} populated`, description: `${rows.length} ${itemLabel}${rows.length !== 1 ? "s" : ""} extracted from file` });
       } else if (rows.length === 0) {
         toast({ title: "No records found", description: "The agent could not extract data from the uploaded file.", variant: "destructive" });
       }

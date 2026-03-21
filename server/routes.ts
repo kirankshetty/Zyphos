@@ -2870,13 +2870,24 @@ ${pageRegistry || "No pages found"}
 RENDERER RUNTIME BEHAVIOR — what actually executes when a user interacts with this page:
 
 Button click flow:
-1. handleAction(actionId) is called with the button's "id" (e.g. "import-data-button")
+1. handleAction(actionId) is called with the button's "id" (e.g. "importDataButton")
 2. The renderer searches eventBindings for a binding where elementId === actionId (exact match). It then falls back to label-text match (case-insensitive). If NEITHER matches, the button does NOTHING — no error is shown.
 3. If a binding is found and targetType === "agent":
    a. If the page already has a file uploaded AND binding.outputSectionId is set → INLINE EXECUTION: agent runs immediately using the uploaded file; output is parsed into rows and placed into sectionData[outputSectionId]; the target section rerenders with the data.
    b. Otherwise → MODAL: a file-upload dialog opens; output only displays inside the modal and NEVER reaches any page section.
 4. If targetType === "page" → navigates to the linked page slug.
 5. If targetType === "workflow" → fires an async workflow trigger.
+
+Agent output parsing pipeline (inline execution):
+1. Raw output string is received from the agent
+2. Markdown code fences (triple-backtick json blocks) are stripped automatically if present
+3. The result is parsed as JSON
+4. If binding.outputTransform === "extractFieldKeys": the keys of the FIRST record in the array become rows like [{extractedField: "employeeCode", systemFieldMapping: ""}, ...]. Use this when the target section is a field-mapping table that should show one row PER FIELD NAME (not one row per employee record).
+5. If no outputTransform: the parsed array is stored as-is (employee records, pay structure rows, etc.)
+
+COMMON SYMPTOM — wrong data in Field Mapping table:
+If a Field Mapping section shows a "Response" column with raw JSON text, OR shows employee records instead of field names, the binding is MISSING outputTransform: "extractFieldKeys". Fix: add "outputTransform": "extractFieldKeys" to the event binding for that button.
+If a Field Mapping section shows columns like "employeeCode", "firstName", etc. (one row per employee) instead of one row per field name, same fix applies.
 
 File upload sections: Users upload a file via a "file" type field. The file is stored in client state keyed by the field id. getUploadedFile() returns the first uploaded file across all fields.
 
@@ -2905,7 +2916,9 @@ Each event binding object has:
 - "targetId": the agent/workflow/page ID
 - "targetName": display name
 - "description": human-readable description
-- "outputSectionId": (CRITICAL for data-import flows) — when set, the renderer skips the agent modal and runs the agent INLINE using any file already uploaded on the page. The agent output is then parsed and rendered directly into the section with this id. If a button is supposed to "parse a file and show results in section X", this binding property MUST be set. Fixing the elementId alone is NOT enough — the outputSectionId is what drives the end-to-end behavior.
+- "outputSectionId": (CRITICAL for data-import flows) — when set, the renderer skips the agent modal and runs the agent INLINE using any file already uploaded on the page. The agent output is parsed and rendered directly into this section. If a button is supposed to "parse a file and show results in section X", this MUST be set. Fixing the elementId alone is NOT enough.
+- "outputTransform": (optional) how to transform agent output before storing in the section:
+  - "extractFieldKeys": use when the target is a Field Mapping table — takes keys of the first agent output record and creates one row per field name: [{extractedField: "fieldName", systemFieldMapping: ""}]. Without this, a Field Mapping table will show employee records instead of field names.
 
 KNOWN CORRECTIONS LEARNED (apply these lessons when diagnosing):
 1. Conditional field visibility MUST be implemented via "conditionalOn" on the field object — plain-English "validation" text has zero effect on the renderer. If you see a field described as "only visible when X = Y" but missing conditionalOn, that is a bug you must fix.
