@@ -89,6 +89,9 @@ import {
   ListChecks,
   ToggleLeft,
   ToggleRight,
+  RefreshCcw,
+  Wand2,
+  ArrowUpDown,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -320,6 +323,8 @@ export default function CustomPagesPage() {
   const [assistDiagnoseMode, setAssistDiagnoseMode] = useState(false);
   const [assistQuickPromptsOpen, setAssistQuickPromptsOpen] = useState(false);
   const assistTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [syncingPrompt, setSyncingPrompt] = useState(false);
+  const [syncingDesign, setSyncingDesign] = useState(false);
 
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const [bindElementId, setBindElementId] = useState("");
@@ -428,6 +433,69 @@ export default function CustomPagesPage() {
     await sendAssistMessageWith(auditPrompt);
   }
 
+  async function syncPromptFromDesign() {
+    if (!selectedPage) return;
+    setSyncingPrompt(true);
+    try {
+      const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/assist`, {
+        message: "Read the current page design carefully and write an accurate generation prompt that describes exactly what this page does — its purpose, each section (type, title, fields, action buttons), and any special behaviors. The prompt must be detailed enough to re-generate an equivalent page from scratch.",
+        history: [],
+        mode: "sync-prompt-from-design",
+      });
+      const data = await res.json();
+      const newPrompt = data.fix?.generationPrompt;
+      if (newPrompt) {
+        setEditGenerationPrompt(newPrompt);
+        // Also persist it
+        await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, { generationPrompt: newPrompt });
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+        toast({ title: "Prompt synced from design", description: "The Prompt tab now reflects the current page design." });
+        setAssistMessages(prev => [...prev,
+          { role: "assistant" as const, content: `↑ Synced prompt from design:\n\n${newPrompt}` },
+        ]);
+      } else {
+        toast({ title: "Couldn't derive prompt", description: data.response || "Try again.", variant: "destructive" });
+      }
+    } catch (err: any) {
+      toast({ title: "Sync failed", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setSyncingPrompt(false);
+    }
+  }
+
+  async function applyPromptToDesign() {
+    if (!selectedPage || !editGenerationPrompt.trim()) return;
+    setSyncingDesign(true);
+    try {
+      const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/assist`, {
+        message: `The generation prompt has been updated to:\n\n"${editGenerationPrompt}"\n\nMake targeted updates to the existing page content to align it with the new prompt. Preserve all existing section IDs where possible and do NOT touch event bindings. Only adjust what needs to change to match the prompt.`,
+        history: [],
+        mode: "apply-prompt-to-design",
+      });
+      const data = await res.json();
+      const newContent = data.fix?.content;
+      const newPrompt = data.fix?.generationPrompt || editGenerationPrompt;
+      if (newContent) {
+        setEditContent(newContent);
+        setJsonText(JSON.stringify(newContent, null, 2));
+        setJsonError(false);
+        setEditGenerationPrompt(newPrompt);
+        await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, { content: newContent, generationPrompt: newPrompt });
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+        toast({ title: "Design updated from prompt", description: "Switch to the Design tab to review the changes." });
+        setAssistMessages(prev => [...prev,
+          { role: "assistant" as const, content: `↓ Applied prompt changes to design: ${data.response}` },
+        ]);
+      } else {
+        toast({ title: "No design changes needed", description: data.response || "The design already matches the prompt.", });
+      }
+    } catch (err: any) {
+      toast({ title: "Sync failed", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setSyncingDesign(false);
+    }
+  }
+
   async function sendAssistMessage() {
     if (!assistInput.trim() || !selectedPage) return;
     await sendAssistMessageWith(assistInput.trim());
@@ -474,12 +542,18 @@ export default function CustomPagesPage() {
       const payload: Record<string, any> = {};
       if (fix.content) payload.content = fix.content;
       if (fix.eventBindings) payload.eventBindings = fix.eventBindings;
+      if (fix.generationPrompt) payload.generationPrompt = fix.generationPrompt;
       const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, payload);
       const updated = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
       setSelectedPage(updated);
-      if (updated.content) setEditContent(JSON.stringify(updated.content, null, 2));
+      if (updated.content) {
+        setEditContent(updated.content);
+        setJsonText(JSON.stringify(updated.content, null, 2));
+        setJsonError(false);
+      }
+      if (fix.generationPrompt) setEditGenerationPrompt(fix.generationPrompt);
       setAssistFixes(prev => {
         const next = { ...prev };
         delete next[msgIdx];
@@ -887,6 +961,27 @@ export default function CustomPagesPage() {
                       {jsonCopied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
                       {jsonCopied ? "Copied!" : "Copy"}
                     </Button>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-xs gap-1.5 text-purple-600 border-purple-200 hover:bg-purple-50 dark:border-purple-800 dark:hover:bg-purple-950/30"
+                            onClick={syncPromptFromDesign}
+                            disabled={syncingPrompt}
+                            data-testid="button-sync-prompt-from-design"
+                          >
+                            {syncingPrompt ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUpDown className="w-3.5 h-3.5" />}
+                            Sync Prompt
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom" className="text-xs max-w-48">
+                          AI reads the current design and rewrites the Prompt tab to accurately describe it
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   </div>
                 </div>
                 <Textarea
@@ -1077,13 +1172,14 @@ export default function CustomPagesPage() {
             </TabsContent>
 
             <TabsContent value="prompt" className="space-y-4 mt-4">
-              <div className="rounded-lg border bg-primary/5 p-4 space-y-2">
+              <div className="rounded-lg border bg-purple-50 dark:bg-purple-950/20 border-purple-200 dark:border-purple-900 p-4 space-y-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-primary" />
-                  <p className="text-sm font-medium">AI Generation Prompt</p>
+                  <ArrowUpDown className="h-4 w-4 text-purple-600" />
+                  <p className="text-sm font-medium text-purple-900 dark:text-purple-100">Two-way sync with AI</p>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  This is the prompt used to originally generate this page. Edit it and click Re-generate to rebuild the page design with AI.
+                <p className="text-xs text-purple-700 dark:text-purple-300">
+                  <strong>Design → Prompt:</strong> Use <em>Sync Prompt</em> on the Design tab to have AI derive an accurate prompt from the current design.<br />
+                  <strong>Prompt → Design:</strong> Edit the prompt below, then click <em>Apply to Design</em> for targeted AI updates — preserves event bindings. Use <em>Re-generate</em> only if you want a full rebuild.
                 </p>
               </div>
 
@@ -1105,31 +1201,52 @@ export default function CustomPagesPage() {
                 </div>
               )}
 
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    updateMutation.mutate({
-                      id: selectedPage!.id,
-                      data: { generationPrompt: editGenerationPrompt || null },
-                    });
-                  }}
-                  disabled={updateMutation.isPending}
-                  data-testid="button-save-prompt-only"
-                >
-                  Save Prompt
-                </Button>
-                <Button
-                  onClick={() => reGenerateMutation.mutate({ prompt: editGenerationPrompt, pageType: editPageType })}
-                  disabled={!editGenerationPrompt.trim() || reGenerateMutation.isPending}
-                  data-testid="button-regenerate-page"
-                >
-                  {reGenerateMutation.isPending ? (
-                    <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Re-generating...</>
-                  ) : (
-                    <><Sparkles className="h-4 w-4 mr-2" />Re-generate Page</>
-                  )}
-                </Button>
+              <div className="flex justify-between items-center gap-2">
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        onClick={applyPromptToDesign}
+                        disabled={!editGenerationPrompt.trim() || syncingDesign}
+                        className="gap-1.5 text-purple-600 border-purple-200 hover:bg-purple-50 dark:border-purple-800 dark:hover:bg-purple-950/30"
+                        data-testid="button-apply-prompt-to-design"
+                      >
+                        {syncingDesign ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+                        Apply to Design
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-xs max-w-52">
+                      AI reads the updated prompt and makes targeted changes to the Design — preserving event bindings. Use instead of Re-generate to avoid losing configurations.
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      updateMutation.mutate({
+                        id: selectedPage!.id,
+                        data: { generationPrompt: editGenerationPrompt || null },
+                      });
+                    }}
+                    disabled={updateMutation.isPending}
+                    data-testid="button-save-prompt-only"
+                  >
+                    Save Prompt
+                  </Button>
+                  <Button
+                    onClick={() => reGenerateMutation.mutate({ prompt: editGenerationPrompt, pageType: editPageType })}
+                    disabled={!editGenerationPrompt.trim() || reGenerateMutation.isPending}
+                    data-testid="button-regenerate-page"
+                  >
+                    {reGenerateMutation.isPending ? (
+                      <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Re-generating...</>
+                    ) : (
+                      <><Sparkles className="h-4 w-4 mr-2" />Re-generate Page</>
+                    )}
+                  </Button>
+                </div>
               </div>
             </TabsContent>
 

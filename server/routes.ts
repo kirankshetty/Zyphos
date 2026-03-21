@@ -2928,24 +2928,39 @@ If you are answering a question or explaining (no fix needed):
 
 If you detect a fixable issue AND can produce the corrected content or bindings:
 {
-  "response": "Root cause analysis: explain what is wrong, WHY it fails at runtime (reference the renderer behavior above), and what you are changing",
+  "response": "Root cause analysis: explain what is wrong, WHY it fails at runtime, and what you are changing",
   "fix": {
     "description": "Short label for the Apply Fix button",
     "content": { ...complete updated content if sections/fields changed... },
-    "eventBindings": [ ...full updated eventBindings array if bindings changed... ]
+    "eventBindings": [ ...full updated eventBindings array if bindings changed... ],
+    "generationPrompt": "updated prompt string if the prompt should change..."
   }
 }
 
-If this is a VERIFICATION request (the system just applied a fix and wants to confirm it worked):
+If the mode is "sync-prompt-from-design" (derive prompt from current content):
+- Read the current page content carefully
+- Write a clear, concise generation prompt that describes exactly what this page does: its title, purpose, each section (type, title, fields, actions), and any behaviors
+- The prompt must be detailed enough that re-generating from it would produce an equivalent page
+- Return: { "response": "explanation", "fix": { "description": "Sync prompt from current design", "generationPrompt": "...the new prompt text..." } }
+
+If the mode is "apply-prompt-to-design" (update design to match changed prompt):
+- Read the new prompt and compare it to the current page content
+- Make TARGETED changes to the content to align it with the new prompt (add/remove/update sections or fields as needed)
+- PRESERVE all existing event bindings — do not add or remove bindings, only adjust content
+- PRESERVE existing section IDs where possible — only change them if the section purpose fundamentally changed
+- Return: { "response": "explanation of what changed", "fix": { "description": "Apply prompt changes to design", "content": { ...updated complete content... }, "generationPrompt": "...the updated prompt..." } }
+
+If this is a VERIFICATION request:
 - Re-read the CURRENT PAGE DEFINITION carefully (it reflects the post-fix state)
 - Trace through the runtime behavior for each user action this page supports
-- If everything is correct: { "response": "✓ Verified: [brief confirmation of what works and why]", "verified": true }
-- If there are still issues: { "response": "Issue still present: [what remains wrong and why]", "verified": false, "fix": { ...corrective fix... } }
+- If everything is correct: { "response": "✓ Verified: [brief confirmation]", "verified": true }
+- If there are still issues: { "response": "Issue still present: [what remains wrong]", "verified": false, "fix": { ...corrective fix... } }
 
 CRITICAL RULES:
-- When returning a fix with "content", it must be the COMPLETE updated content object — never partial. Preserve all unchanged sections exactly.
-- When returning "eventBindings", include ALL bindings (not just the changed one). Preserve unchanged bindings exactly.
-- Never claim a fix resolves an issue without tracing through the runtime behavior to confirm it actually does.
+- When returning "content" in a fix, it must be the COMPLETE updated content object — never partial.
+- When returning "eventBindings", include ALL bindings — not just the changed one.
+- "generationPrompt" in a fix is a plain string — the new prompt text to save.
+- Never claim a fix resolves an issue without tracing through the runtime behavior to confirm it.
 - Respond ONLY with valid JSON — no markdown, no prose outside the JSON.`;
 
       const response = await openai.chat.completions.create({
@@ -2967,6 +2982,7 @@ CRITICAL RULES:
         response: parsed.response || "Done.",
         fix: parsed.fix || null,
         verified: parsed.verified ?? null,
+        generationPrompt: parsed.generationPrompt ?? null,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
