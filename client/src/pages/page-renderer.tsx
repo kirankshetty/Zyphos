@@ -1085,8 +1085,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
               )}
 
               {/* Inline actions: render buttons for any section that has an actions array but isn't a dedicated actions section.
-                  Skip for field-mapping table sections — those have their own Save/Confirm buttons inside FieldMappingTable. */}
+                  Skip for field-mapping table sections — those have their own Save button inside FieldMappingTable. */}
               {section.type !== "actions" && Array.isArray(section.actions) && section.actions.length > 0
+               && section.id !== "fieldMapping"
                && !(section.type === "table" && sectionData[section.id]?.[0]?.extractedField !== undefined) && (
                 <div className={`flex gap-2 flex-wrap ${section.type !== "actions" && (section.fields || section.items || section.columns) ? "mt-3" : ""}`}>
                   {section.actions.map((action: any) => {
