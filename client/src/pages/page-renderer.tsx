@@ -424,6 +424,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importLoading, setImportLoading] = useState(false);
 
+  // Form-search loading state (for non-employee-directory pages)
+  const [formSearchLoading, setFormSearchLoading] = useState<string | null>(null); // holds sectionId being loaded
+
   // AI Insights modal
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsData, setInsightsData] = useState<any>(null);
@@ -574,6 +577,93 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
   };
 
+  // Fetches API data for non-employee-directory pages when a form-section Search button is clicked.
+  // Determines the target table section, maps the page slug to an API endpoint, fetches all records,
+  // applies client-side filtering from the current formValues, and populates sectionData.
+  const executeFormSearch = async (binding: any, pageSections: any[]) => {
+    // Find the target table section: prefer binding.outputSectionId, else first non-special table section
+    const targetSectionId = binding?.outputSectionId ||
+      pageSections.find((s: any) =>
+        s.type === "table" &&
+        !["errorLogs", "error-log-section", "fieldMapping", "progressSection", "progress-section", "employeeListingSection", "employee-listing-section", "employee-list"].includes(s.id)
+      )?.id;
+
+    if (!targetSectionId) return;
+
+    // Map page slug keywords → API endpoint
+    const API_MAP: { keywords: string[]; api: string }[] = [
+      { keywords: ["attendance"], api: "/api/attendance" },
+      { keywords: ["leave"], api: "/api/leave-requests" },
+      { keywords: ["payroll"], api: "/api/payroll" },
+      { keywords: ["job", "recruitment", "hiring", "opening"], api: "/api/job-postings" },
+      { keywords: ["announcement"], api: "/api/announcements" },
+    ];
+    const matched = API_MAP.find(entry => entry.keywords.some(k => slug.includes(k)));
+    if (!matched) return;
+
+    setFormSearchLoading(targetSectionId);
+    try {
+      const res = await fetch(matched.api, { credentials: "include" });
+      if (!res.ok) return;
+      let data: any[] = await res.json();
+
+      // If filtering by employee name, fetch employee records to resolve IDs → names
+      const nameFilter = formValues["employeeName"] || formValues["employee-name"] || formValues["employee_name"] || "";
+      if (nameFilter) {
+        const empRes = await fetch("/api/employees", { credentials: "include" });
+        if (empRes.ok) {
+          const employees: any[] = await empRes.json();
+          const matchingIds = new Set(
+            employees
+              .filter(e => `${e.firstName} ${e.lastName}`.toLowerCase().includes(nameFilter.toLowerCase()))
+              .map(e => e.employeeId)
+          );
+          data = data.filter((r: any) => matchingIds.has(r.employeeId) || matchingIds.has(r.employeeCode));
+        }
+      }
+
+      // Apply remaining client-side filters from formValues
+      data = data.filter((row: any) => {
+        const codeFilter = formValues["employeeCode"] || formValues["employee-code"] || formValues["employee_code"] || "";
+        if (codeFilter && !(row.employeeId || row.employeeCode || "").toLowerCase().includes(codeFilter.toLowerCase())) return false;
+
+        const locationFilter = formValues["location"] || formValues["location-filter"] || "";
+        if (locationFilter && locationFilter !== "all" && row.location !== locationFilter) return false;
+
+        const statusFilter = formValues["status"] || formValues["status-filter"] || "";
+        if (statusFilter && statusFilter !== "all" && row.status !== statusFilter) return false;
+
+        const departmentFilter = formValues["department"] || formValues["department-filter"] || "";
+        if (departmentFilter && departmentFilter !== "all" && row.department !== departmentFilter) return false;
+
+        // Date range filters (attendanceFrom / attendanceTill, leaveFrom / leaveTill, etc.)
+        const fromFilter = formValues["attendanceFrom"] || formValues["leaveFrom"] || formValues["dateFrom"] || formValues["from"] || "";
+        const tillFilter = formValues["attendanceTill"] || formValues["leaveTill"] || formValues["dateTill"] || formValues["till"] || "";
+        const recordDate = row.date || row.leaveDate || row.attendanceDate || row.joinDate || "";
+        if (fromFilter && recordDate && recordDate < fromFilter) return false;
+        if (tillFilter && recordDate && recordDate > tillFilter) return false;
+
+        return true;
+      });
+
+      // Strip internal fields (id, companyId) from display rows; derive readable keys
+      const displayRows = data.map((row: any) => {
+        const { id: _id, companyId: _cid, ...rest } = row;
+        return rest;
+      });
+
+      setSectionData(prev => ({ ...prev, [targetSectionId]: displayRows }));
+
+      if (displayRows.length === 0) {
+        toast({ title: "No records found", description: "Try adjusting your filter criteria." });
+      }
+    } catch {
+      toast({ title: "Failed to fetch records", variant: "destructive" });
+    } finally {
+      setFormSearchLoading(null);
+    }
+  };
+
   const handleAction = async (actionId: string) => {
     const content = (page?.content as any);
     const eventBindings = ((page?.eventBindings as any[]) || []);
@@ -676,9 +766,13 @@ export default function PageRenderer({ slug }: { slug: string }) {
       if (binding.targetType === "agent") {
         const uploadedFile = getUploadedFile();
         // If this is a form-section button (search/filter/reset), never open the modal.
-        // The table already filters reactively through formValues — nothing more needed.
+        // For employee directory: filtering is already reactive through formValues.
+        // For all other pages: fetch data from the appropriate API and populate the table.
         if (isFormSectionAction) {
-          // intentionally do nothing — live filtering is already applied
+          if (!isEmployeeListingPage) {
+            executeFormSearch(binding, sections);
+          }
+          // intentionally no modal — live filtering (employee dir) or API fetch (other pages)
         } else if (uploadedFile) {
           // If page already has an uploaded file → run inline (never show the modal)
           executeAgentInline(binding, uploadedFile.file, actionId);
@@ -1078,7 +1172,21 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     }
                   }
 
-                  if (!derivedFields.length) return null;
+                  if (!derivedFields.length) {
+                    // Check if this page has a form-search pattern (a form section with a search button)
+                    // If so, show a placeholder instead of returning null
+                    const hasFormSearch = sections.some(
+                      (s: any) => s.type === "form" && Array.isArray(s.actions) && s.actions.length > 0
+                    );
+                    if (hasFormSearch) {
+                      return (
+                        <div className="text-center py-10 text-muted-foreground text-sm">
+                          Use the filters above and click Search to load records.
+                        </div>
+                      );
+                    }
+                    return null;
+                  }
 
                   const eventBindings = (page?.eventBindings as any[]) || [];
                   const activityObserverBinding = eventBindings.find((b: any) =>
@@ -1086,12 +1194,14 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     (b.targetId || "").toLowerCase().includes("activityobserver")
                   );
 
+                  const isFormSearching = formSearchLoading === section.id;
+
                   return (
                     <div className="relative">
-                      {isAgentTargetingThisSection && (
+                      {(isAgentTargetingThisSection || isFormSearching) && (
                         <div className="absolute inset-0 z-10 bg-background/80 backdrop-blur-sm rounded-md flex flex-col items-center justify-center gap-2">
                           <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                          <p className="text-sm text-muted-foreground">Parsing file and loading data…</p>
+                          <p className="text-sm text-muted-foreground">{isFormSearching ? "Fetching records…" : "Parsing file and loading data…"}</p>
                         </div>
                       )}
                       <div className="flex justify-end mb-2">
