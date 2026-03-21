@@ -1265,19 +1265,16 @@ export default function PageRenderer({ slug }: { slug: string }) {
                   }));
 
                   let derivedFields = definedFields;
-                  if (populatedRows.length > 0) {
+                  if (definedFields.length === 0 && populatedRows.length > 0) {
+                    // No defined fields at all — derive columns from data row keys (agent-import fallback)
                     const rowKeys = Array.from(new Set(populatedRows.flatMap(r => Object.keys(r))));
-                    const definedIds = new Set(definedFields.map(f => f.id));
-                    const hasUncoveredKeys = rowKeys.some(k => !definedIds.has(k));
-                    if (hasUncoveredKeys) {
-                      derivedFields = rowKeys.map(k => ({
-                        id: k,
-                        label: k.replace(/[_-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-                        type: "text",
-                        options: undefined,
-                        required: false,
-                      }));
-                    }
+                    derivedFields = rowKeys.map(k => ({
+                      id: k,
+                      label: k.replace(/[_-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+                      type: "text",
+                      options: undefined,
+                      required: false,
+                    }));
                   }
 
                   if (!derivedFields.length) {
