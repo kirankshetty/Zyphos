@@ -26,7 +26,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
-  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles,
+  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -137,6 +137,153 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
       <p className="text-xs text-muted-foreground mt-2 px-1">
         Showing {filtered.length} of {employees.length} employee{employees.length !== 1 ? "s" : ""}
       </p>
+    </div>
+  );
+}
+
+const SYSTEM_FIELD_OPTIONS = [
+  { value: "__skip__", label: "— Skip this field —" },
+  { value: "employeeCode", label: "Employee Code / ID" },
+  { value: "firstName", label: "First Name" },
+  { value: "lastName", label: "Last Name" },
+  { value: "fullName", label: "Full Name" },
+  { value: "email", label: "Email Address" },
+  { value: "phone", label: "Phone / Mobile" },
+  { value: "department", label: "Department" },
+  { value: "designation", label: "Designation / Job Title" },
+  { value: "joinDate", label: "Date of Joining" },
+  { value: "dateOfBirth", label: "Date of Birth" },
+  { value: "gender", label: "Gender" },
+  { value: "location", label: "Location / Office" },
+  { value: "manager", label: "Manager / Reporting To" },
+  { value: "employeeType", label: "Employee Type" },
+  { value: "pan", label: "PAN Number" },
+  { value: "aadhaar", label: "Aadhaar Number" },
+  { value: "bankAccount", label: "Bank Account Number" },
+  { value: "ifscCode", label: "IFSC Code" },
+  { value: "ctc", label: "CTC / Annual Salary" },
+  { value: "basicSalary", label: "Basic Salary" },
+  { value: "costCenter", label: "Cost Center" },
+  { value: "probationEndDate", label: "Probation End Date" },
+  { value: "nationality", label: "Nationality" },
+];
+
+function FieldMappingTable({
+  rows,
+  onSaveToDb,
+  onConfirm,
+  confirmDisabled,
+}: {
+  rows: Record<string, any>[];
+  onSaveToDb: (rows: Record<string, any>[]) => Promise<void>;
+  onConfirm: () => void;
+  confirmDisabled?: boolean;
+}) {
+  const { toast } = useToast();
+  const [mapping, setMapping] = useState<Record<string, string>>(() => {
+    const m: Record<string, string> = {};
+    for (const row of rows) if (row.extractedField) m[row.extractedField] = row.systemFieldMapping || "";
+    return m;
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const m: Record<string, string> = {};
+    for (const row of rows) if (row.extractedField) m[row.extractedField] = row.systemFieldMapping || "";
+    setMapping(m);
+  }, [rows]);
+
+  const currentRows = () => rows.map(r => ({ ...r, systemFieldMapping: mapping[r.extractedField] ?? r.systemFieldMapping ?? "" }));
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onSaveToDb(currentRows());
+      toast({ title: "Mapping saved", description: `${rows.length} field mapping${rows.length !== 1 ? "s" : ""} saved.` });
+    } catch {
+      toast({ title: "Failed to save mapping", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (rows.length === 0) {
+    return (
+      <div className="text-center py-10 text-sm text-muted-foreground">
+        No data available — import a file to see extracted fields here.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-md border overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/40">
+              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-1/2">
+                Extracted Field
+              </th>
+              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-1/2">
+                Map to System Field
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => (
+              <tr key={row.extractedField || idx} className={idx % 2 === 0 ? "bg-background" : "bg-muted/10"}>
+                <td className="px-4 py-2 border-b border-muted/20">
+                  <code className="text-xs font-mono font-medium text-foreground bg-muted/40 px-1.5 py-0.5 rounded">
+                    {row.extractedField || "—"}
+                  </code>
+                </td>
+                <td className="px-2 py-1.5 border-b border-muted/20">
+                  <Select
+                    value={mapping[row.extractedField] || ""}
+                    onValueChange={v => setMapping(prev => ({ ...prev, [row.extractedField]: v === "__none__" ? "" : v }))}
+                  >
+                    <SelectTrigger className="h-8 text-xs" data-testid={`select-system-field-${idx}`}>
+                      <SelectValue placeholder="Select system field…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__" className="text-xs text-muted-foreground">— Select system field —</SelectItem>
+                      {SYSTEM_FIELD_OPTIONS.map(opt => (
+                        <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex gap-2 justify-end pt-1">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={handleSave}
+          disabled={saving}
+          className="gap-1.5"
+          data-testid="button-save-mapping"
+        >
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          Save Mapping
+        </Button>
+        <Button
+          size="sm"
+          onClick={onConfirm}
+          disabled={confirmDisabled}
+          className="gap-1.5"
+          data-testid="button-confirm-mapping"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Confirm Mapping
+        </Button>
+      </div>
     </div>
   );
 }
@@ -462,8 +609,28 @@ export default function PageRenderer({ slug }: { slug: string }) {
         rows = rawOutput;
       } else if (rawOutput && typeof rawOutput === "object") {
         const arrayKey = Object.keys(rawOutput).find(k => Array.isArray((rawOutput as any)[k]));
-        if (arrayKey) rows = (rawOutput as any)[arrayKey];
-        else rows = [rawOutput];
+        if (arrayKey) {
+          rows = (rawOutput as any)[arrayKey];
+        } else {
+          // Try to extract a JSON array from any string value (agent may wrap result in {response: "```json\n[...]```"})
+          let foundArray: any[] | null = null;
+          for (const k of Object.keys(rawOutput)) {
+            const val = (rawOutput as any)[k];
+            if (typeof val === "string") {
+              const fenceMatch = val.match(/```(?:json)?\s*([\s\S]*?)```/);
+              const cleaned = fenceMatch ? fenceMatch[1].trim() : val.trim();
+              try {
+                const parsed = JSON.parse(cleaned);
+                if (Array.isArray(parsed) && parsed.length > 0) { foundArray = parsed; break; }
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                  const innerArrayKey = Object.keys(parsed).find(ik => Array.isArray((parsed as any)[ik]));
+                  if (innerArrayKey) { foundArray = (parsed as any)[innerArrayKey]; break; }
+                }
+              } catch {}
+            }
+          }
+          rows = foundArray || [rawOutput];
+        }
       }
 
       // Apply outputTransform if specified on the binding
@@ -669,7 +836,51 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 ) : (() => {
                   const populatedRows: any[] = sectionData[section.id] || [];
 
-                  // Derive fields from section.fields OR section.columns (both schemas exist)
+                  // Detect field-mapping sections: either by populated row structure OR by section definition
+                  const sectionFieldIds = (section.fields || []).map((f: any) => (f.id || "").toLowerCase());
+                  const isFieldMappingByDef = section.id === "fieldMapping" ||
+                    sectionFieldIds.some((id: string) => id.includes("extract") || id.includes("systemfieldmapping") || id.includes("systemmapping"));
+                  const isFieldMapping = (populatedRows.length > 0 && populatedRows[0]?.extractedField !== undefined) || isFieldMappingByDef;
+
+                  const saveToDb = async (rows: Record<string, any>[]) => {
+                    if (!page) return;
+                    await fetch(`/api/custom-pages/${page.id}/section-data`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      credentials: "include",
+                      body: JSON.stringify({ sectionId: section.id, data: rows }),
+                    });
+                    setSectionData(prev => ({ ...prev, [section.id]: rows }));
+                  };
+
+                  const isAgentTargetingThisSection = !!(page?.eventBindings as any[] || []).find(
+                    (b: any) => b.outputSectionId === section.id && inlineAgentRunning
+                  );
+
+                  // Field mapping sections get a dedicated component with inline dropdowns
+                  if (isFieldMapping) {
+                    const confirmAction = (section.actions || []).find((a: any) =>
+                      (a.label || "").toLowerCase().includes("confirm") || (a.id || "").toLowerCase().includes("confirm")
+                    );
+                    return (
+                      <div className="relative">
+                        {isAgentTargetingThisSection && (
+                          <div className="absolute inset-0 z-10 bg-background/80 backdrop-blur-sm rounded-md flex flex-col items-center justify-center gap-2">
+                            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                            <p className="text-sm text-muted-foreground">Extracting fields from file…</p>
+                          </div>
+                        )}
+                        <FieldMappingTable
+                          rows={populatedRows}
+                          onSaveToDb={saveToDb}
+                          onConfirm={() => confirmAction && handleAction(confirmAction.id)}
+                          confirmDisabled={agentMutation.isPending}
+                        />
+                      </div>
+                    );
+                  }
+
+                  // Standard table sections
                   const rawFields: any[] = section.fields || section.columns || [];
                   const definedFields = rawFields.map((f: any) => ({
                     id: f.id || (f.label ? f.label.toLowerCase().replace(/[\s\-]+/g, "_") : `field_${Math.random()}`),
@@ -679,8 +890,6 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     required: f.required,
                   }));
 
-                  // When agent output is present, check if it provides keys not covered by defined fields.
-                  // If so, derive dynamic columns from the actual row data so agent output is always visible.
                   let derivedFields = definedFields;
                   if (populatedRows.length > 0) {
                     const rowKeys = Array.from(new Set(populatedRows.flatMap(r => Object.keys(r))));
@@ -703,20 +912,6 @@ export default function PageRenderer({ slug }: { slug: string }) {
                   const activityObserverBinding = eventBindings.find((b: any) =>
                     (b.targetName || "").toLowerCase().includes("activityobserver") ||
                     (b.targetId || "").toLowerCase().includes("activityobserver")
-                  );
-                  const saveToDb = async (rows: Record<string, any>[]) => {
-                    if (!page) return;
-                    await fetch(`/api/custom-pages/${page.id}/section-data`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      credentials: "include",
-                      body: JSON.stringify({ sectionId: section.id, data: rows }),
-                    });
-                    setSectionData(prev => ({ ...prev, [section.id]: rows }));
-                  };
-                  // Check if any agent binding targets this section as its output
-                  const isAgentTargetingThisSection = !!(page?.eventBindings as any[] || []).find(
-                    (b: any) => b.outputSectionId === section.id && inlineAgentRunning
                   );
 
                   return (
@@ -793,8 +988,10 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 </div>
               )}
 
-              {/* Inline actions: render buttons for any section that has an actions array but isn't a dedicated actions section */}
-              {section.type !== "actions" && Array.isArray(section.actions) && section.actions.length > 0 && (
+              {/* Inline actions: render buttons for any section that has an actions array but isn't a dedicated actions section.
+                  Skip for field-mapping table sections — those have their own Save/Confirm buttons inside FieldMappingTable. */}
+              {section.type !== "actions" && Array.isArray(section.actions) && section.actions.length > 0
+               && !(section.type === "table" && sectionData[section.id]?.[0]?.extractedField !== undefined) && (
                 <div className={`flex gap-2 flex-wrap ${section.type !== "actions" && (section.fields || section.items || section.columns) ? "mt-3" : ""}`}>
                   {section.actions.map((action: any) => {
                     const isThisRunning = inlineAgentRunning === action.id;
