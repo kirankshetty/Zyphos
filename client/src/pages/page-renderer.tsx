@@ -30,7 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
-  Brain, TrendingUp, Users, MapPin, Briefcase,
+  Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -445,6 +445,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
   // Section data — AI-populated rows keyed by sectionId
   const [sectionData, setSectionData] = useState<Record<string, any[]>>({});
   const [populatingListing, setPopulatingListing] = useState(false);
+  const [attendanceNavDate, setAttendanceNavDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
@@ -1300,6 +1301,14 @@ export default function PageRenderer({ slug }: { slug: string }) {
                   );
 
                   const isFormSearching = formSearchLoading === section.id;
+                  const isAttendanceListing = section.id === "employee-attendance-listing";
+                  const displayRows = isAttendanceListing && populatedRows.some(r => r._rawPunchDate)
+                    ? populatedRows.filter(r => !r._rawPunchDate || r._rawPunchDate === attendanceNavDate)
+                    : populatedRows;
+
+                  const navDateObj = new Date(attendanceNavDate + "T00:00:00");
+                  const navMonthLabel = navDateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+                  const todayStr = new Date().toISOString().split("T")[0];
 
                   return (
                     <div className="relative">
@@ -1309,7 +1318,49 @@ export default function PageRenderer({ slug }: { slug: string }) {
                           <p className="text-sm text-muted-foreground">{isFormSearching ? "Fetching records…" : "Parsing file and loading data…"}</p>
                         </div>
                       )}
-                      <div className="flex justify-end mb-2">
+                      <div className="flex items-center justify-between mb-2">
+                        {isAttendanceListing ? (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="rounded-full h-8 px-4 text-sm font-normal border"
+                              onClick={() => setAttendanceNavDate(todayStr)}
+                              data-testid="button-attendance-today"
+                            >
+                              Today
+                            </Button>
+                            <div className="flex items-center">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 w-8 p-0 rounded-full text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  const d = new Date(attendanceNavDate + "T00:00:00");
+                                  d.setDate(d.getDate() - 1);
+                                  setAttendanceNavDate(d.toISOString().split("T")[0]);
+                                }}
+                                data-testid="button-attendance-prev"
+                              >
+                                <ChevronLeft className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 w-8 p-0 rounded-full text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  const d = new Date(attendanceNavDate + "T00:00:00");
+                                  d.setDate(d.getDate() + 1);
+                                  setAttendanceNavDate(d.toISOString().split("T")[0]);
+                                }}
+                                data-testid="button-attendance-next"
+                              >
+                                <ChevronRight className="h-4 w-4" />
+                            </Button>
+                            </div>
+                            <span className="text-sm font-medium text-foreground" data-testid="text-attendance-month">{navMonthLabel}</span>
+                          </div>
+                        ) : <div />}
                         {populatedRows.length > 0 && (
                           <Button variant="ghost" size="sm" className="text-xs text-muted-foreground h-7"
                             onClick={() => clearSectionData(section.id)} data-testid={`button-clear-section-${section.id}`}>
@@ -1321,7 +1372,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         sectionId={section.id}
                         pageId={page?.id || ""}
                         fields={derivedFields}
-                        rows={populatedRows}
+                        rows={displayRows}
                         onRowsChange={rows => setSectionData(prev => ({ ...prev, [section.id]: rows }))}
                         onSaveToDb={saveToDb}
                         activityObserverAgentId={activityObserverBinding?.targetId}
