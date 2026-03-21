@@ -212,11 +212,9 @@ async function runDailyUsageDeductions() {
       const platformUsers = (await storage.getPlatformUsers()).filter(
         (pu: any) => pu.companyId === company.id
       );
-      const employees = (await storage.getEmployees()).filter(
-        (e: any) => e.companyId === company.id
-      );
-      const workflows = (await storage.getAiWorkflows()).filter(
-        (w: any) => w.isActive && w.companyId === company.id
+      const employees = await storage.getEmployees(company.id);
+      const workflows = (await storage.getAiWorkflows(company.id)).filter(
+        (w: any) => w.isActive
       );
       const agents = (await storage.getAiAgents()).filter(
         (a: any) => a.isActive
@@ -926,8 +924,9 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Employees ---
-  app.get("/api/employees", requireAuth, async (_req, res) => {
-    const emps = await storage.getEmployees();
+  app.get("/api/employees", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const emps = await storage.getEmployees(companyId);
     res.json(emps);
   });
 
@@ -1127,7 +1126,7 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
         }
       }
 
-      const existingEmployees = await storage.getEmployees();
+      const existingEmployees = await storage.getEmployees(companyId);
       const baseCount = existingEmployees.length;
 
       const created: any[] = [];
@@ -1190,8 +1189,9 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   // --- Leave Requests ---
-  app.get("/api/leave-requests", requireAuth, async (_req, res) => {
-    const requests = await storage.getLeaveRequests();
+  app.get("/api/leave-requests", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const requests = await storage.getLeaveRequests(companyId);
     res.json(requests);
   });
 
@@ -1213,8 +1213,9 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   // --- Attendance ---
-  app.get("/api/attendance", requireAuth, async (_req, res) => {
-    const records = await storage.getAttendanceRecords();
+  app.get("/api/attendance", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const records = await storage.getAttendanceRecords(companyId);
     res.json(records);
   });
 
@@ -1226,8 +1227,9 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   // --- Job Postings ---
-  app.get("/api/job-postings", requireAuth, async (_req, res) => {
-    const jobs = await storage.getJobPostings();
+  app.get("/api/job-postings", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const jobs = await storage.getJobPostings(companyId);
     res.json(jobs);
   });
 
@@ -1247,19 +1249,21 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   // --- Payroll ---
-  app.get("/api/payroll", requireAuth, async (_req, res) => {
-    const records = await storage.getPayrollRecords();
+  app.get("/api/payroll", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const records = await storage.getPayrollRecords(companyId);
     res.json(records);
   });
 
   // --- Dashboard Stats ---
-  app.get("/api/dashboard/stats", requireAuth, async (_req, res) => {
+  app.get("/api/dashboard/stats", requireAuth, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
     const [emps, leaveReqs, attendanceRecs, jobs, payroll] = await Promise.all([
-      storage.getEmployees(),
-      storage.getLeaveRequests(),
-      storage.getAttendanceRecords(),
-      storage.getJobPostings(),
-      storage.getPayrollRecords(),
+      storage.getEmployees(companyId),
+      storage.getLeaveRequests(companyId),
+      storage.getAttendanceRecords(companyId),
+      storage.getJobPostings(companyId),
+      storage.getPayrollRecords(companyId),
     ]);
 
     const activeEmployees = emps.filter(e => e.status === "active").length;
@@ -1285,8 +1289,9 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   // --- Announcements ---
-  app.get("/api/announcements", requireAdmin, async (_req, res) => {
-    const list = await storage.getAnnouncements();
+  app.get("/api/announcements", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getAnnouncements(companyId);
     res.json(list);
   });
 
@@ -3434,14 +3439,15 @@ Rules:
 
   // Custom page section data — persist AI-populated rows per section
   app.get("/api/custom-pages/:pageId/section-data", requireAuth, async (req, res) => {
-    const rows = await storage.getPageSectionData(req.params.pageId);
+    const companyId = await getSessionCompanyId(req);
+    const rows = await storage.getPageSectionData(req.params.pageId, companyId);
     res.json(rows);
   });
 
   app.post("/api/custom-pages/:pageId/section-data", requireAdmin, async (req, res) => {
     const { sectionId, data } = req.body;
     if (!sectionId || !Array.isArray(data)) return res.status(400).json({ message: "sectionId and data[] are required" });
-    const companyId = (req as any).user?.companyId || null;
+    const companyId = await getSessionCompanyId(req);
     const result = await storage.upsertPageSectionData(req.params.pageId, sectionId, companyId, data);
     res.json(result);
   });
@@ -3489,8 +3495,8 @@ Rules:
       } catch { newRows = [{ response: content }]; }
 
       // Fetch existing rows and APPEND — never overwrite an existing pay structure
-      const companyId = (req as any).user?.companyId || null;
-      const existingRecords = await storage.getPageSectionData(pageId);
+      const companyId = await getSessionCompanyId(req);
+      const existingRecords = await storage.getPageSectionData(pageId, companyId);
       const existingRecord = existingRecords.find((r: any) => r.sectionId === sectionId);
       const existingRows: any[] = Array.isArray(existingRecord?.data) ? (existingRecord.data as any[]) : [];
       const mergedRows = [...existingRows, ...newRows];
@@ -3648,8 +3654,9 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
     }
   });
 
-  app.get("/api/ai-workflows", requireAdmin, async (_req, res) => {
-    const workflows = await storage.getAiWorkflows();
+  app.get("/api/ai-workflows", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const workflows = await storage.getAiWorkflows(companyId);
     res.json(workflows);
   });
 
@@ -3657,9 +3664,9 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
     const companyId = await getSessionCompanyId(req);
     const published = await storage.getPublishedWorkflows();
     if (companyId) {
-      const all = await storage.getAiWorkflows();
-      const ownWorkflows = all.filter((w: any) => w.companyId === companyId && !published.some(p => p.id === w.id));
-      res.json([...published, ...ownWorkflows]);
+      const ownWorkflows = await storage.getAiWorkflows(companyId);
+      const ownUnpublished = ownWorkflows.filter(w => !published.some(p => p.id === w.id));
+      res.json([...published, ...ownUnpublished]);
     } else {
       res.json(published);
     }
@@ -4780,16 +4787,16 @@ Provide a consolidated summary with key findings, recommendations, and any items
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const [platformUsers, employees, workflows, agents, transactions] = await Promise.all([
       storage.getPlatformUsers(),
-      storage.getEmployees(),
-      storage.getAiWorkflows(),
+      storage.getEmployees(companyId),
+      storage.getAiWorkflows(companyId),
       storage.getAiAgents(),
       storage.getAccountTransactions(companyId),
     ]);
     const companies = await storage.getCompanies();
     const totalCompanies = companies.length || 1;
     const companyUsers = platformUsers.filter((pu: any) => pu.companyId === companyId);
-    const companyEmployees = employees.filter((e: any) => e.companyId === companyId);
-    const activeWorkflows = workflows.filter((w: any) => w.isActive && w.companyId === companyId);
+    const companyEmployees = employees;
+    const activeWorkflows = workflows.filter((w: any) => w.isActive);
     const activeAgents = agents.filter((a: any) => a.isActive);
     const companyAgentCount = Math.ceil(activeAgents.length / totalCompanies);
     const dailyDeductions = transactions.filter((t: any) => t.type === "debit" && t.referenceId?.startsWith("daily-usage-"));
@@ -4853,12 +4860,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
     const [alerts, workflows, agents, logs] = await Promise.all([
       storage.getCommandCentreAlerts(companyId),
-      storage.getAiWorkflows(),
+      storage.getAiWorkflows(companyId),
       storage.getAiAgents(),
       storage.getAiExecutionLogs(),
     ]);
 
-    const companyWorkflows = workflows.filter((w: any) => w.companyId === companyId);
+    const companyWorkflows = workflows;
     const companyWorkflowIds = companyWorkflows.map((w: any) => w.id);
     const companyLogs = logs.filter((l: any) => companyWorkflowIds.includes(l.workflowId));
 

@@ -79,32 +79,32 @@ export interface IStorage {
   getHashcodeByPeriod(userId: string, payPeriod: string, year: number): Promise<UserHashcode | undefined>;
   createHashcode(hashcode: InsertUserHashcode): Promise<UserHashcode>;
 
-  getEmployees(): Promise<Employee[]>;
+  getEmployees(companyId?: string | null): Promise<Employee[]>;
   getEmployee(id: string): Promise<Employee | undefined>;
   createEmployee(emp: InsertEmployee): Promise<Employee>;
   updateEmployee(id: string, emp: Partial<InsertEmployee>): Promise<Employee | undefined>;
   deleteEmployee(id: string): Promise<void>;
   getEmployeeCount(): Promise<number>;
 
-  getLeaveRequests(): Promise<LeaveRequest[]>;
+  getLeaveRequests(companyId?: string | null): Promise<LeaveRequest[]>;
   getLeaveRequestsByEmployee(employeeId: string): Promise<LeaveRequest[]>;
   createLeaveRequest(req: InsertLeaveRequest): Promise<LeaveRequest>;
   updateLeaveRequestStatus(id: string, status: string): Promise<LeaveRequest | undefined>;
 
-  getAttendanceRecords(): Promise<Attendance[]>;
+  getAttendanceRecords(companyId?: string | null): Promise<Attendance[]>;
   getAttendanceByEmployee(employeeId: string): Promise<Attendance[]>;
   createAttendance(att: InsertAttendance): Promise<Attendance>;
 
-  getJobPostings(): Promise<JobPosting[]>;
+  getJobPostings(companyId?: string | null): Promise<JobPosting[]>;
   getJobPosting(id: string): Promise<JobPosting | undefined>;
   createJobPosting(job: InsertJobPosting): Promise<JobPosting>;
   updateJobPosting(id: string, job: Partial<InsertJobPosting>): Promise<JobPosting | undefined>;
 
-  getPayrollRecords(): Promise<PayrollRecord[]>;
+  getPayrollRecords(companyId?: string | null): Promise<PayrollRecord[]>;
   getPayrollByEmployee(employeeId: string): Promise<PayrollRecord[]>;
   createPayrollRecord(rec: InsertPayrollRecord): Promise<PayrollRecord>;
 
-  getAnnouncements(): Promise<Announcement[]>;
+  getAnnouncements(companyId?: string | null): Promise<Announcement[]>;
   getAnnouncement(id: string): Promise<Announcement | undefined>;
   createAnnouncement(ann: InsertAnnouncement): Promise<Announcement>;
   updateAnnouncement(id: string, ann: Partial<InsertAnnouncement>): Promise<Announcement | undefined>;
@@ -166,7 +166,7 @@ export interface IStorage {
   createCustomPage(page: InsertCustomPage): Promise<CustomPage>;
   updateCustomPage(id: string, page: Partial<InsertCustomPage>): Promise<CustomPage | undefined>;
   deleteCustomPage(id: string): Promise<void>;
-  getPageSectionData(pageId: string): Promise<CustomPageSectionData[]>;
+  getPageSectionData(pageId: string, companyId?: string | null): Promise<CustomPageSectionData[]>;
   upsertPageSectionData(pageId: string, sectionId: string, companyId: string | null, data: any[]): Promise<CustomPageSectionData>;
   clearPageSectionData(pageId: string, sectionId: string): Promise<void>;
 
@@ -182,7 +182,7 @@ export interface IStorage {
   updateAiAgent(id: string, agent: Partial<InsertAiAgent>): Promise<AiAgent | undefined>;
   deleteAiAgent(id: string): Promise<void>;
 
-  getAiWorkflows(): Promise<AiOrchestratorWorkflow[]>;
+  getAiWorkflows(companyId?: string | null): Promise<AiOrchestratorWorkflow[]>;
   getAiWorkflow(id: string): Promise<AiOrchestratorWorkflow | undefined>;
   createAiWorkflow(wf: InsertAiOrchestratorWorkflow): Promise<AiOrchestratorWorkflow>;
   updateAiWorkflow(id: string, wf: Partial<InsertAiOrchestratorWorkflow>): Promise<AiOrchestratorWorkflow | undefined>;
@@ -372,7 +372,8 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async getEmployees(): Promise<Employee[]> {
+  async getEmployees(companyId?: string | null): Promise<Employee[]> {
+    if (companyId) return db.select().from(employees).where(eq(employees.companyId, companyId));
     return db.select().from(employees);
   }
 
@@ -400,7 +401,8 @@ export class DatabaseStorage implements IStorage {
     return result.length;
   }
 
-  async getLeaveRequests(): Promise<LeaveRequest[]> {
+  async getLeaveRequests(companyId?: string | null): Promise<LeaveRequest[]> {
+    if (companyId) return db.select().from(leaveRequests).where(eq(leaveRequests.companyId, companyId));
     return db.select().from(leaveRequests);
   }
 
@@ -418,7 +420,8 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async getAttendanceRecords(): Promise<Attendance[]> {
+  async getAttendanceRecords(companyId?: string | null): Promise<Attendance[]> {
+    if (companyId) return db.select().from(attendance).where(eq(attendance.companyId, companyId));
     return db.select().from(attendance);
   }
 
@@ -431,7 +434,8 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async getJobPostings(): Promise<JobPosting[]> {
+  async getJobPostings(companyId?: string | null): Promise<JobPosting[]> {
+    if (companyId) return db.select().from(jobPostings).where(eq(jobPostings.companyId, companyId));
     return db.select().from(jobPostings);
   }
 
@@ -450,7 +454,8 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async getPayrollRecords(): Promise<PayrollRecord[]> {
+  async getPayrollRecords(companyId?: string | null): Promise<PayrollRecord[]> {
+    if (companyId) return db.select().from(payrollRecords).where(eq(payrollRecords.companyId, companyId));
     return db.select().from(payrollRecords);
   }
 
@@ -463,7 +468,8 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async getAnnouncements(): Promise<Announcement[]> {
+  async getAnnouncements(companyId?: string | null): Promise<Announcement[]> {
+    if (companyId) return db.select().from(announcements).where(eq(announcements.companyId, companyId)).orderBy(desc(announcements.createdAt));
     return db.select().from(announcements).orderBy(desc(announcements.createdAt));
   }
 
@@ -722,7 +728,12 @@ export class DatabaseStorage implements IStorage {
     await db.delete(customPages).where(eq(customPages.id, id));
   }
 
-  async getPageSectionData(pageId: string): Promise<CustomPageSectionData[]> {
+  async getPageSectionData(pageId: string, companyId?: string | null): Promise<CustomPageSectionData[]> {
+    if (companyId) {
+      return db.select().from(customPageSectionData).where(
+        and(eq(customPageSectionData.pageId, pageId), eq(customPageSectionData.companyId, companyId))
+      );
+    }
     return db.select().from(customPageSectionData).where(eq(customPageSectionData.pageId, pageId));
   }
 
@@ -791,7 +802,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(aiAgents).where(eq(aiAgents.id, id));
   }
 
-  async getAiWorkflows(): Promise<AiOrchestratorWorkflow[]> {
+  async getAiWorkflows(companyId?: string | null): Promise<AiOrchestratorWorkflow[]> {
+    if (companyId) return db.select().from(aiOrchestratorWorkflows).where(eq(aiOrchestratorWorkflows.companyId, companyId)).orderBy(desc(aiOrchestratorWorkflows.createdAt));
     return db.select().from(aiOrchestratorWorkflows).orderBy(desc(aiOrchestratorWorkflows.createdAt));
   }
 
