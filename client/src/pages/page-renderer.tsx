@@ -26,7 +26,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
-  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save,
+  Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -185,21 +185,29 @@ function FieldMappingTable({
     for (const row of rows) if (row.extractedField) m[row.extractedField] = row.systemFieldMapping || "";
     return m;
   });
+  const [deletedFields, setDeletedFields] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const m: Record<string, string> = {};
     for (const row of rows) if (row.extractedField) m[row.extractedField] = row.systemFieldMapping || "";
     setMapping(m);
+    setDeletedFields(new Set());
   }, [rows]);
 
-  const currentRows = () => rows.map(r => ({ ...r, systemFieldMapping: mapping[r.extractedField] ?? r.systemFieldMapping ?? "" }));
+  const visibleRows = rows.filter(r => !deletedFields.has(r.extractedField));
+  const activeRows = () => visibleRows.map(r => ({ ...r, systemFieldMapping: mapping[r.extractedField] ?? r.systemFieldMapping ?? "" }));
+
+  const handleDelete = (field: string) => {
+    setDeletedFields(prev => new Set([...prev, field]));
+  };
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSaveToDb(currentRows());
-      toast({ title: "Mapping saved", description: `${rows.length} field mapping${rows.length !== 1 ? "s" : ""} saved.` });
+      const toSave = activeRows();
+      await onSaveToDb(toSave);
+      toast({ title: "Mapping saved", description: `${toSave.length} field mapping${toSave.length !== 1 ? "s" : ""} saved.` });
     } catch {
       toast({ title: "Failed to save mapping", variant: "destructive" });
     } finally {
@@ -217,21 +225,34 @@ function FieldMappingTable({
 
   return (
     <div className="space-y-4">
+      {deletedFields.size > 0 && (
+        <div className="flex items-center justify-between text-xs text-muted-foreground bg-muted/30 rounded-md px-3 py-2">
+          <span>{deletedFields.size} field{deletedFields.size !== 1 ? "s" : ""} removed from mapping</span>
+          <button
+            className="text-primary hover:underline font-medium"
+            onClick={() => setDeletedFields(new Set())}
+            data-testid="button-undo-delete-all"
+          >
+            Undo all
+          </button>
+        </div>
+      )}
       <div className="rounded-md border overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40">
-              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-1/2">
+              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[45%]">
                 Extracted Field
               </th>
-              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-1/2">
+              <th className="text-left px-4 py-2.5 font-semibold text-xs text-muted-foreground uppercase tracking-wider w-[48%]">
                 Map to System Field
               </th>
+              <th className="px-2 py-2.5 w-[7%]" />
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, idx) => (
-              <tr key={row.extractedField || idx} className={idx % 2 === 0 ? "bg-background" : "bg-muted/10"}>
+            {visibleRows.map((row, idx) => (
+              <tr key={row.extractedField || idx} className={`group ${idx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
                 <td className="px-4 py-2 border-b border-muted/20">
                   <code className="text-xs font-mono font-medium text-foreground bg-muted/40 px-1.5 py-0.5 rounded">
                     {row.extractedField || "—"}
@@ -255,8 +276,28 @@ function FieldMappingTable({
                     </SelectContent>
                   </Select>
                 </td>
+                <td className="px-2 py-1.5 border-b border-muted/20 text-center">
+                  <button
+                    onClick={() => handleDelete(row.extractedField)}
+                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                    title={`Remove "${row.extractedField}" from mapping`}
+                    data-testid={`button-delete-field-${idx}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </td>
               </tr>
             ))}
+            {visibleRows.length === 0 && (
+              <tr>
+                <td colSpan={3} className="text-center py-6 text-sm text-muted-foreground">
+                  All fields removed.{" "}
+                  <button className="text-primary hover:underline" onClick={() => setDeletedFields(new Set())}>
+                    Restore all
+                  </button>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -276,7 +317,7 @@ function FieldMappingTable({
         <Button
           size="sm"
           onClick={onConfirm}
-          disabled={confirmDisabled}
+          disabled={confirmDisabled || visibleRows.length === 0}
           className="gap-1.5"
           data-testid="button-confirm-mapping"
         >
