@@ -2541,7 +2541,7 @@ The page has these fields:
         * NEVER use 4 columns for cards with descriptive text — text will be truncated
         * When the user asks for "cleanly spaced, formatted and aligned" cards, use 2 or at most 3 columns
     - "fields": array (for form/table types) of field objects:
-      - "id": string - Unique field ID (camelCase, e.g. "taxInvestmentMode")
+      - "id": string - Unique field ID (kebab-case with suffix, e.g. "employee-code-filter", "employee-name-filter", "status-filter")
       - "label": string - Display label
       - "type": "text" | "email" | "number" | "select" | "date" | "textarea" | "checkbox" | "file"
       - "placeholder": string
@@ -2549,6 +2549,18 @@ The page has these fields:
       - "options": array of {value, label} (for select type)
       - "validation": string (optional validation rule description)
       - "conditionalOn": object (optional) - REQUIRED when a field should only appear based on another field's value. Structure: { "fieldId": string, "value": string }. The field is shown only when the field with "fieldId" equals "value". Example: if Investment Proof dates must only show when Tax Investment Mode = Proof, set conditionalOn: { "fieldId": "taxInvestmentMode", "value": "proof" }. ALWAYS use this — never use "validation" text alone to describe visibility rules.
+    - "actions": array - buttons for THIS section. CRITICAL RULES:
+      * ANY section type (form, table, cards, stats, actions) can have an "actions" array
+      * When the user says "add a Search button in the Filter section", add it to the FILTER section's "actions" array — NOT in a separate actions section
+      * When the user asks for buttons inside a specific section, put them in THAT section's "actions" array
+      * Form sections use "actions" for submit/search/reset buttons that operate on the form's fields
+      * Example: a Filters form section with a Search button: { "id": "filter-section", "type": "form", "fields": [...], "actions": [{ "id": "search-button", "label": "Search", "variant": "default", "icon": "Search" }] }
+      * Standalone "actions" type sections are for global page-level buttons (e.g. Add, Export, Import) NOT associated with a specific form
+      Each action object has:
+      - "id": string - button ID used for event binding (e.g. "search-button", "import-employee-button")
+      - "label": string
+      - "variant": "default" | "outline" | "destructive" | "secondary"
+      - "icon": string (lucide icon name)
     - "items": array (for cards/stats types) - each item represents one card. For monitoring/command-centre pages use rich card items:
       - "id": string
       - "title": string - The process/transaction name (e.g., "New Joinee Onboarding", "Salary Revisions")
@@ -2564,11 +2576,6 @@ The page has these fields:
         * Use "blue" / status "in-progress" for active/processing tasks
         * Use "amber" / status "warning" for potential failures or warnings
         * Use "red" / status "error" for actual failures or errors
-    - "actions": array (for actions type) of button objects:
-      - "id": string
-      - "label": string
-      - "variant": "default" | "outline" | "destructive" | "secondary"
-      - "icon": string (lucide icon name)
 
 DESIGN RULES:
 - For command-centre or monitoring pages: use "single-column" layout, group all transaction cards in ONE "cards" section with 2 columns, then add a "stats" section above with key summary numbers (total transactions, in-progress count, failure count) using 3-4 columns
@@ -2605,13 +2612,13 @@ Respond ONLY with valid JSON. No markdown, no explanation.`;
       }
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: "gpt-4o",
         messages: [
           { role: "system", content: systemContent },
           { role: "user", content: userContent.length === 1 && !imageBase64 ? (prompt || "") : userContent },
         ] as any,
-        max_tokens: 4096,
-        temperature: 0.4,
+        max_tokens: 8192,
+        temperature: 0.3,
       });
 
       const raw = response.choices[0]?.message?.content || "{}";

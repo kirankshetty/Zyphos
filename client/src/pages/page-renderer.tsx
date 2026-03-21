@@ -75,18 +75,20 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
   });
 
   const filtered = employees.filter(emp => {
-    const codeVal = filterValues["employee-code-filter"] || filterValues.employee_code || "";
+    const codeVal = filterValues["employeeCode"] || filterValues["employee-code-filter"] || filterValues.employee_code || "";
     if (codeVal && !emp.employeeId?.toLowerCase().includes(codeVal.toLowerCase())) return false;
-    const nameVal = filterValues["employee-name-filter"] || filterValues.employee_name || "";
+    const nameVal = filterValues["employeeName"] || filterValues["employee-name-filter"] || filterValues.employee_name || "";
     if (nameVal) {
       const name = `${emp.firstName} ${emp.lastName}`.toLowerCase();
       if (!name.includes(nameVal.toLowerCase())) return false;
     }
-    const deptVal = filterValues["designation-filter"] || filterValues.department || "";
-    if (deptVal && deptVal !== "all" && emp.designation !== deptVal && emp.department !== deptVal) return false;
-    const statusVal = filterValues["status-filter"] || filterValues.status || "";
+    const designationVal = filterValues["designation"] || filterValues["designation-filter"] || "";
+    if (designationVal && designationVal !== "all" && emp.designation !== designationVal) return false;
+    const deptVal = filterValues["department"] || filterValues["department-filter"] || "";
+    if (deptVal && deptVal !== "all" && emp.department !== deptVal) return false;
+    const statusVal = filterValues["status"] || filterValues["status-filter"] || filterValues.status || "";
     if (statusVal && statusVal !== "all" && emp.status !== statusVal) return false;
-    const locationVal = filterValues["location-filter"] || filterValues.location || "";
+    const locationVal = filterValues["location"] || filterValues["location-filter"] || filterValues.location || "";
     if (locationVal && locationVal !== "all" && emp.location !== locationVal) return false;
     return true;
   });
@@ -789,7 +791,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
   const content = page.content as any;
   const sections = content?.sections || [];
-  const isEmployeeListingPage = slug.includes("employee") && sections.some((s: any) => s.id === "employee-list" || s.id === "employee-listing-section");
+  const isEmployeeListingPage = slug.includes("employee") && sections.some((s: any) =>
+    s.id === "employee-list" || s.id === "employee-listing-section" || s.id === "employeeListingSection"
+  );
   const pageHasFileField = hasFileField(sections);
 
   if (!content || sections.length === 0) {
@@ -928,7 +932,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
               {section.type === "table" &&
                section.id !== "errorLogs" && section.id !== "error-log-section" && (
-                isEmployeeListingPage && (section.id === "employee-list" || section.id === "employee-listing-section") ? (
+                isEmployeeListingPage && (section.id === "employee-list" || section.id === "employee-listing-section" || section.id === "employeeListingSection") ? (
                   <EmployeeDataTable filterValues={formValues} />
                 ) : (() => {
                   const populatedRows: any[] = sectionData[section.id] || [];
