@@ -194,13 +194,20 @@ export default function PageRenderer({ slug }: { slug: string }) {
     enabled: !!page?.id,
   });
 
-  // Merge DB section data into sectionData state (preserve any in-progress local changes)
+  // Merge DB section data into sectionData state; also hydrate formValues from saved __form_state__
   useEffect(() => {
     if (pageSectionDataRows.length > 0) {
       setSectionData(prev => {
         const merged: Record<string, any[]> = { ...prev };
         for (const row of pageSectionDataRows) {
-          merged[row.sectionId] = Array.isArray(row.data) ? row.data : [];
+          if (row.sectionId === "__form_state__") {
+            // Restore form field values saved on last Submit
+            if (Array.isArray(row.data) && row.data[0] && typeof row.data[0] === "object") {
+              setFormValues(v => ({ ...row.data[0], ...v })); // don't overwrite in-progress edits
+            }
+          } else {
+            merged[row.sectionId] = Array.isArray(row.data) ? row.data : [];
+          }
         }
         return merged;
       });
@@ -356,6 +363,17 @@ export default function PageRenderer({ slug }: { slug: string }) {
       return;
     }
 
+    // Always persist form values to DB when a submit/save/confirm button is clicked
+    const isSubmitLike = ["submit", "save", "confirm"].some(k => actionId.toLowerCase().includes(k));
+    if (isSubmitLike && Object.keys(formValues).length > 0 && page?.id) {
+      fetch(`/api/custom-pages/${page.id}/section-data`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ sectionId: "__form_state__", data: [formValues] }),
+      }).then(() => refetchSectionData()).catch(() => {});
+    }
+
     if (binding) {
       if (binding.targetType === "agent") {
         // Open the agent file-upload & execution modal
@@ -376,7 +394,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
         toast({ title: "Workflow triggered" });
       }
     } else {
-      toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
+      // No binding — form data already saved above if submit-like; show appropriate toast
+      if (isSubmitLike && Object.keys(formValues).length > 0) {
+        toast({ title: "Form saved successfully" });
+      } else {
+        toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
+      }
     }
   };
 
