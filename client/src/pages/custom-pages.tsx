@@ -66,6 +66,9 @@ import {
   ChevronDown,
   SendHorizontal,
   MessageSquare,
+  Copy,
+  Check,
+  WrapText,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -281,6 +284,9 @@ export default function CustomPagesPage() {
   const [editMenuIcon, setEditMenuIcon] = useState("FileText");
   const [editSectionId, setEditSectionId] = useState("");
   const [editContent, setEditContent] = useState<any>({});
+  const [jsonText, setJsonText] = useState("");
+  const [jsonError, setJsonError] = useState(false);
+  const [jsonCopied, setJsonCopied] = useState(false);
   const [editEventBindings, setEditEventBindings] = useState<any[]>([]);
   const [editGenerationPrompt, setEditGenerationPrompt] = useState("");
   const [editTab, setEditTab] = useState("design");
@@ -413,7 +419,10 @@ export default function CustomPagesPage() {
     setEditMenuSection(page.menuSection);
     setEditMenuIcon(page.menuIcon || "FileText");
     setEditSectionId((page as any).sectionId || "");
-    setEditContent(page.content || {});
+    const content = page.content || {};
+    setEditContent(content);
+    setJsonText(JSON.stringify(content, null, 2));
+    setJsonError(false);
     setEditEventBindings((page.eventBindings as any[]) || []);
     setEditGenerationPrompt((page as any).generationPrompt || "");
     setEditTab("design");
@@ -463,7 +472,10 @@ export default function CustomPagesPage() {
       return res.json();
     },
     onSuccess: (data) => {
-      setEditContent(data.content || {});
+      const content = data.content || {};
+      setEditContent(content);
+      setJsonText(JSON.stringify(content, null, 2));
+      setJsonError(false);
       setEditEventBindings(data.eventBindings || []);
       toast({ title: "Page regenerated", description: "Review the updated design in the Design and Preview tabs before saving." });
       setEditTab("design");
@@ -686,16 +698,74 @@ export default function CustomPagesPage() {
 
             <TabsContent value="design" className="space-y-4 mt-4">
               <div className="space-y-2">
-                <Label>Page Content (JSON)</Label>
+                <div className="flex items-center justify-between">
+                  <Label>Page Content (JSON)</Label>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs gap-1.5"
+                      onClick={() => {
+                        try {
+                          const parsed = JSON.parse(jsonText);
+                          const pretty = JSON.stringify(parsed, null, 2);
+                          setJsonText(pretty);
+                          setJsonError(false);
+                        } catch {
+                          setJsonError(true);
+                        }
+                      }}
+                      data-testid="button-format-json"
+                    >
+                      <WrapText className="w-3.5 h-3.5" />
+                      Format
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs gap-1.5"
+                      onClick={() => {
+                        navigator.clipboard.writeText(jsonText).then(() => {
+                          setJsonCopied(true);
+                          setTimeout(() => setJsonCopied(false), 2000);
+                        });
+                      }}
+                      data-testid="button-copy-json"
+                    >
+                      {jsonCopied ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {jsonCopied ? "Copied!" : "Copy"}
+                    </Button>
+                  </div>
+                </div>
                 <Textarea
-                  value={JSON.stringify(editContent, null, 2)}
+                  value={jsonText}
                   onChange={(e) => {
-                    try { setEditContent(JSON.parse(e.target.value)); } catch {}
+                    const raw = e.target.value;
+                    setJsonText(raw);
+                    try {
+                      const parsed = JSON.parse(raw);
+                      setEditContent(parsed);
+                      setJsonError(false);
+                    } catch {
+                      setJsonError(true);
+                    }
                   }}
-                  className="font-mono text-xs min-h-[300px]"
+                  className={`font-mono text-xs min-h-[480px] resize-y leading-relaxed ${jsonError ? "border-red-400 focus-visible:ring-red-400" : ""}`}
+                  spellCheck={false}
                   data-testid="input-content-json"
                 />
-                <p className="text-xs text-muted-foreground">Edit the page layout and sections directly in JSON format.</p>
+                {jsonError ? (
+                  <p className="text-xs text-red-500 flex items-center gap-1">
+                    <XCircle className="w-3.5 h-3.5" />
+                    Invalid JSON — fix errors before saving. Changes will not be applied until valid.
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Edit the page layout and sections directly. Select, copy, and paste freely. Use Format to re-indent.
+                  </p>
+                )}
               </div>
             </TabsContent>
 
