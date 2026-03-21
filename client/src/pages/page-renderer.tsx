@@ -303,7 +303,16 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const handleAction = async (actionId: string) => {
     const content = (page?.content as any);
     const eventBindings = ((page?.eventBindings as any[]) || []);
-    const binding = eventBindings.find(b => b.elementId === actionId);
+    // Try exact ID match first, then fall back to label-based match
+    // (bindings created from prompt-extracted names use the label text as elementId)
+    let binding = eventBindings.find((b: any) => b.elementId === actionId);
+    if (!binding) {
+      const allActions = (content?.sections || []).flatMap((s: any) => Array.isArray(s.actions) ? s.actions : []);
+      const actionDef = allActions.find((a: any) => a.id === actionId);
+      if (actionDef?.label) {
+        binding = eventBindings.find((b: any) => b.elementId.toLowerCase() === actionDef.label.toLowerCase());
+      }
+    }
 
     const uploadedFile = getUploadedFile();
 

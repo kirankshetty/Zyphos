@@ -556,25 +556,63 @@ export default function CustomPagesPage() {
     setEditEventBindings(updated);
   }
 
+  function extractPromptButtonNames(prompt: string): { id: string; label: string; type: string }[] {
+    if (!prompt) return [];
+    const names: string[] = [];
+    const seen = new Set<string>();
+    function addName(raw: string) {
+      const n = raw.trim();
+      const key = n.toLowerCase();
+      if (n.length >= 2 && n.length <= 40 && !seen.has(key)) {
+        seen.add(key);
+        names.push(n);
+      }
+    }
+    // 1. Text within double quotes (user's most explicit intent)
+    for (const m of prompt.matchAll(/"([^"]{2,40})"/g)) addName(m[1]);
+    // 2. 1-3 words immediately before the word "button" (capitalised or not)
+    for (const m of prompt.matchAll(/\b((?:[A-Za-z]+\s+){0,2}[A-Za-z]+)\s+button\b/gi)) {
+      const name = m[1].trim();
+      // Skip generic fillers
+      if (!["a", "an", "the", "this", "that", "each", "two", "three", "one"].includes(name.toLowerCase())) {
+        addName(name.charAt(0).toUpperCase() + name.slice(1));
+      }
+    }
+    // 3. After "click the X" or "click X"
+    for (const m of prompt.matchAll(/click\s+(?:the\s+)?([A-Za-z][a-zA-Z\s]{1,30}?)\s+button/gi)) addName(m[1].trim());
+    return names.map(n => ({ id: n, label: n, type: "button" }));
+  }
+
   function getAllInteractiveElements(): { id: string; label: string; type: string }[] {
     const elements: { id: string; label: string; type: string }[] = [];
+    const seenLabels = new Set<string>();
+
+    // 1. Prompt-derived names first — these are the user's exact intent
+    for (const btn of extractPromptButtonNames(editGenerationPrompt)) {
+      const key = btn.label.toLowerCase();
+      if (!seenLabels.has(key)) {
+        seenLabels.add(key);
+        elements.push(btn);
+      }
+    }
+
+    // 2. JSON content buttons/fields — add any not already covered by the prompt
     const sections = editContent?.sections || [];
-    const seenIds = new Set<string>();
     for (const section of sections) {
-      // Collect buttons from ANY section's actions array (not only type==="actions")
       if (Array.isArray(section.actions)) {
         for (const action of section.actions) {
-          if (action.id && !seenIds.has(action.id)) {
-            seenIds.add(action.id);
+          const key = (action.label || action.id || "").toLowerCase();
+          if (action.id && !seenLabels.has(key)) {
+            seenLabels.add(key);
             elements.push({ id: action.id, label: action.label || action.id, type: "button" });
           }
         }
       }
-      // Collect interactive fields from any section's fields array
       if (Array.isArray(section.fields)) {
         for (const field of section.fields) {
-          if (field.id && !seenIds.has(field.id)) {
-            seenIds.add(field.id);
+          const key = (field.label || field.id || "").toLowerCase();
+          if (field.id && !seenLabels.has(key)) {
+            seenLabels.add(key);
             elements.push({ id: field.id, label: field.label || field.id, type: "field" });
           }
         }
