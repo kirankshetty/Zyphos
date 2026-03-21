@@ -2780,7 +2780,14 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
       }
 
       const notes = req.body.notes || "";
-      const taskInstruction = `Please analyse the following payroll/HR spreadsheet data and extract all pay components. Return ONLY a JSON array of pay components with the required fields (name, type, calculationType, lopApplicable, arrearApplicable, prorataApplicable, roundOffType, roundOffValue, orderOfExecution).`;
+      // Task instruction is agent-specific — never use a hardcoded pay-structure instruction for all agents
+      let taskInstruction: string;
+      if (agent.name.toLowerCase().includes("paystructure") || agent.name.toLowerCase().includes("pay_structure")) {
+        taskInstruction = `Please analyse the following payroll/HR spreadsheet data and extract all pay components. Return ONLY a JSON array of pay components with the required fields (name, type, calculationType, lopApplicable, arrearApplicable, prorataApplicable, roundOffType, roundOffValue, orderOfExecution).`;
+      } else {
+        // Generic instruction — the agent's system_prompt defines exactly what to extract and how
+        taskInstruction = `Analyse the uploaded file data provided below and return your findings as described in your role. Return ONLY valid JSON (an array or object as appropriate for the data).`;
+      }
       const prompt = [
         taskInstruction,
         notes && `Additional context from user: ${notes}`,
