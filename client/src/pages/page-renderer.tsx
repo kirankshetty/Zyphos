@@ -30,6 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
+  Brain, TrendingUp, Users, MapPin, Briefcase,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -423,6 +424,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importLoading, setImportLoading] = useState(false);
 
+  // AI Insights modal
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsData, setInsightsData] = useState<any>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+
   // Agent file-upload modal
   const [agentModal, setAgentModal] = useState<AgentModal>({ open: false, agentId: "", agentName: "", binding: null });
   const [agentFile, setAgentFile] = useState<File | null>(null);
@@ -641,6 +647,19 @@ export default function PageRenderer({ slug }: { slug: string }) {
         credentials: "include",
         body: JSON.stringify({ sectionId: "__form_state__", data: [formValues] }),
       }).then(() => refetchSectionData()).catch(() => {});
+    }
+
+    // View AI Insights — fetch and show the insights modal
+    if (actionId === "viewAiInsights") {
+      setInsightsOpen(true);
+      setInsightsData(null);
+      setInsightsLoading(true);
+      fetch("/api/employees/ai-insights", { credentials: "include" })
+        .then(r => r.json())
+        .then(d => setInsightsData(d))
+        .catch(() => setInsightsData({ insights: [], summary: "Failed to load insights." }))
+        .finally(() => setInsightsLoading(false));
+      return;
     }
 
     // Detect if this button lives inside a form section's actions array.
@@ -1115,12 +1134,31 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "actions" && section.actions && (
                 <div className="flex gap-2 flex-wrap">
                   {section.actions.map((action: any) => {
+                    const isInsights = action.id === "viewAiInsights";
                     const isImportAction = action.id === "confirm-button" || action.id === "confirmImport" ||
                       (action.id || "").toLowerCase().includes("confirmi");
                     const isLoading = isImportAction
                       ? importLoading || agentMutation.isPending
                       : agentMutation.isPending;
                     const needsFile = isImportAction && pageHasFileField && !getUploadedFile();
+                    if (isInsights) {
+                      return (
+                        <Button
+                          key={action.id}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleAction(action.id)}
+                          disabled={insightsLoading}
+                          data-testid="action-viewAiInsights"
+                          className="border-purple-300 text-purple-700 hover:bg-purple-50 hover:text-purple-800 dark:border-purple-700 dark:text-purple-400 dark:hover:bg-purple-950/30"
+                        >
+                          {insightsLoading
+                            ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin text-purple-600" />
+                            : <Brain className="h-3.5 w-3.5 mr-1.5 text-purple-600" />}
+                          {action.label}
+                        </Button>
+                      );
+                    }
                     return (
                       <Button
                         key={action.id}
@@ -1245,6 +1283,95 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
     {/* Agent Action Modal — file upload + execute */}
     
+    {/* AI Insights Modal */}
+    <Dialog open={insightsOpen} onOpenChange={setInsightsOpen}>
+      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-purple-700 dark:text-purple-400">
+            <Brain className="h-5 w-5" />
+            AI Insights
+          </DialogTitle>
+        </DialogHeader>
+
+        {insightsLoading && (
+          <div className="flex flex-col items-center justify-center py-12 gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-purple-500" />
+            <p className="text-sm text-muted-foreground">Analyzing employee data…</p>
+          </div>
+        )}
+
+        {!insightsLoading && insightsData && (
+          <div className="space-y-5">
+            {insightsData.summary && (
+              <p className="text-sm text-muted-foreground leading-relaxed border-l-2 border-purple-300 pl-3">
+                {insightsData.summary}
+              </p>
+            )}
+
+            {Array.isArray(insightsData.insights) && insightsData.insights.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {insightsData.insights.map((ins: any, i: number) => {
+                  const iconMap: Record<string, any> = {
+                    TrendingUp, Users, MapPin, Briefcase, AlertCircle, CheckCircle2, Brain,
+                  };
+                  const Icon = iconMap[ins.icon] || Brain;
+                  const colorClass =
+                    ins.type === "positive" ? "border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/20"
+                    : ins.type === "warning" ? "border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/20"
+                    : "border-purple-200 bg-purple-50 dark:border-purple-900 dark:bg-purple-950/20";
+                  const iconColor =
+                    ins.type === "positive" ? "text-green-600"
+                    : ins.type === "warning" ? "text-amber-600"
+                    : "text-purple-600";
+                  return (
+                    <div key={i} className={`rounded-lg border p-4 space-y-1.5 ${colorClass}`}>
+                      <div className="flex items-center gap-2">
+                        <Icon className={`h-4 w-4 flex-shrink-0 ${iconColor}`} />
+                        <span className="text-sm font-semibold">{ins.title}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed">{ins.description}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {insightsData.snapshot && (
+              <div className="border rounded-lg p-4 bg-muted/20 space-y-3">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Workforce Snapshot</p>
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div>
+                    <p className="text-2xl font-bold text-purple-700 dark:text-purple-400">{insightsData.snapshot.totalEmployees}</p>
+                    <p className="text-xs text-muted-foreground">Total</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-bold text-green-600">{insightsData.snapshot.activeEmployees}</p>
+                    <p className="text-xs text-muted-foreground">Active</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-bold text-amber-600">{insightsData.snapshot.inactiveEmployees}</p>
+                    <p className="text-xs text-muted-foreground">Inactive</p>
+                  </div>
+                </div>
+                {Object.keys(insightsData.snapshot.departments || {}).length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground">By Department</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(insightsData.snapshot.departments).sort((a: any, b: any) => b[1] - a[1]).slice(0, 8).map(([dept, count]: any) => (
+                        <span key={dept} className="inline-flex items-center gap-1 text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-800 dark:text-purple-300 rounded-full px-2 py-0.5">
+                          {dept} <span className="font-semibold">{count}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+
     <Dialog open={agentModal.open} onOpenChange={(open) => { if (!open) { setAgentModal(m => ({ ...m, open: false })); setAgentOutput(null); } }}>
       <DialogContent className="max-w-lg">
         <DialogHeader>

@@ -930,6 +930,71 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     res.json(emps);
   });
 
+  // AI Insights for employee data
+  app.get("/api/employees/ai-insights", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const employees = await storage.getEmployees(companyId);
+      if (employees.length === 0) return res.json({ insights: [], summary: "No employee data available yet." });
+
+      const deptCounts: Record<string, number> = {};
+      const statusCounts: Record<string, number> = {};
+      const designationCounts: Record<string, number> = {};
+      const locationCounts: Record<string, number> = {};
+      const recentJoiners: any[] = [];
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+      for (const emp of employees) {
+        if (emp.department) deptCounts[emp.department] = (deptCounts[emp.department] || 0) + 1;
+        if (emp.status) statusCounts[emp.status] = (statusCounts[emp.status] || 0) + 1;
+        if (emp.designation) designationCounts[emp.designation] = (designationCounts[emp.designation] || 0) + 1;
+        if (emp.location) locationCounts[emp.location] = (locationCounts[emp.location] || 0) + 1;
+        if (emp.joinDate && new Date(emp.joinDate) >= thirtyDaysAgo) {
+          recentJoiners.push({ name: `${emp.firstName} ${emp.lastName}`, department: emp.department, designation: emp.designation });
+        }
+      }
+
+      const openai = getOpenAIClient();
+      const snapshot = {
+        totalEmployees: employees.length,
+        activeEmployees: statusCounts["active"] || 0,
+        inactiveEmployees: statusCounts["inactive"] || 0,
+        departments: deptCounts,
+        topDesignations: Object.entries(designationCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
+        topLocations: Object.entries(locationCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
+        recentJoiners: recentJoiners.slice(0, 5),
+      };
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        temperature: 0.4,
+        max_tokens: 800,
+        messages: [
+          {
+            role: "system",
+            content: "You are an HR analytics expert. Analyze employee data and return exactly 4 concise, actionable insights in JSON. Each insight has: title (short), description (1-2 sentences, specific to the numbers), type ('positive'|'warning'|'info'), and icon ('TrendingUp'|'Users'|'MapPin'|'Briefcase'|'AlertCircle'|'CheckCircle'). Return ONLY valid JSON: { \"insights\": [...], \"summary\": \"one-sentence overall summary\" }",
+          },
+          {
+            role: "user",
+            content: `Analyze this HR snapshot and return 4 actionable insights:\n${JSON.stringify(snapshot, null, 2)}`,
+          },
+        ],
+      });
+
+      const raw = response.choices[0]?.message?.content?.trim() || "{}";
+      let parsed: any = {};
+      try {
+        const clean = raw.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```\s*$/, "").trim();
+        parsed = JSON.parse(clean);
+      } catch { parsed = { insights: [], summary: "Could not parse AI response." }; }
+
+      res.json({ ...parsed, snapshot });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/employees/:id", requireAuth, async (req, res) => {
     const emp = await storage.getEmployee(req.params.id);
     if (!emp) return res.status(404).json({ message: "Employee not found" });
