@@ -664,6 +664,20 @@ export default function PageRenderer({ slug }: { slug: string }) {
   // Inline agent execution: runs without a modal and routes output to a target section
   const executeAgentInline = async (binding: any, file: File, actionId: string) => {
     setInlineAgentRunning(actionId);
+
+    // Clear any previously extracted data from this section so stale results are never shown
+    if (binding.outputSectionId) {
+      setSectionData(prev => ({ ...prev, [binding.outputSectionId]: [] }));
+      if (page?.id) {
+        fetch(`/api/custom-pages/${page.id}/section-data`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ sectionId: binding.outputSectionId, data: [] }),
+        }).catch(() => {});
+      }
+    }
+
     try {
       const fd = new FormData();
       fd.append("file", file);
