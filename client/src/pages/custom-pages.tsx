@@ -568,18 +568,20 @@ export default function CustomPagesPage() {
         names.push(n);
       }
     }
-    // 1. Text within double quotes (user's most explicit intent)
+    // 1. Text within double quotes — user's most explicit intent
     for (const m of prompt.matchAll(/"([^"]{2,40})"/g)) addName(m[1]);
-    // 2. 1-3 words immediately before the word "button" (capitalised or not)
-    for (const m of prompt.matchAll(/\b((?:[A-Za-z]+\s+){0,2}[A-Za-z]+)\s+button\b/gi)) {
-      const name = m[1].trim();
-      // Skip generic fillers
-      if (!["a", "an", "the", "this", "that", "each", "two", "three", "one"].includes(name.toLowerCase())) {
-        addName(name.charAt(0).toUpperCase() + name.slice(1));
+    // 2. One or more consecutive Title-Cased words immediately before "button"
+    //    e.g. "Import button" → "Import", "Cancel Import button" → "Cancel Import"
+    //    Strips leading articles/conjunctions that are capitalised at sentence start (A, An, The, And, Or)
+    const LEADING_STOPWORDS = new Set(["a", "an", "the", "and", "or", "but", "to", "at", "in", "of"]);
+    for (const m of prompt.matchAll(/\b([A-Z][a-zA-Z]*(?:\s+[A-Z][a-zA-Z]*)*)\s+button\b/g)) {
+      const words = m[1].split(/\s+/);
+      // Drop leading stopwords (e.g. "The", "A", "An" at sentence start)
+      while (words.length > 1 && LEADING_STOPWORDS.has(words[0].toLowerCase())) words.shift();
+      if (words.length > 0 && !LEADING_STOPWORDS.has(words[0].toLowerCase())) {
+        addName(words.join(" "));
       }
     }
-    // 3. After "click the X" or "click X"
-    for (const m of prompt.matchAll(/click\s+(?:the\s+)?([A-Za-z][a-zA-Z\s]{1,30}?)\s+button/gi)) addName(m[1].trim());
     return names.map(n => ({ id: n, label: n, type: "button" }));
   }
 
