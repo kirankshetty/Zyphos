@@ -494,7 +494,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
               {section.type === "form" && section.fields && (
                 <div className="grid grid-cols-2 gap-3">
-                  {section.fields.map((field: any) => (
+                  {section.fields.map((field: any) => {
+                    // Field-level conditional: hide field if its conditionalOn predicate isn't met
+                    const isFieldVisible = !field.conditionalOn ||
+                      formValues[field.conditionalOn.fieldId] === field.conditionalOn.value;
+                    if (!isFieldVisible) return null;
+                    return (
                     <div key={field.id} className={`space-y-1 ${field.type === "file" ? "col-span-2" : ""}`}>
                       <Label className="text-xs">
                         {field.label} {field.required && <span className="text-red-500">*</span>}
@@ -576,7 +581,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         />
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
