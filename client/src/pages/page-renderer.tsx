@@ -379,11 +379,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
     if (binding) {
       if (binding.targetType === "agent") {
         const uploadedFile = getUploadedFile();
-        // If page already has an uploaded file AND binding specifies an output section → run inline
-        if (uploadedFile && binding.outputSectionId) {
+        // If page already has an uploaded file → always run inline (never show the modal)
+        if (uploadedFile) {
           executeAgentInline(binding, uploadedFile.file, actionId);
         } else {
-          // Fall back to the agent file-upload modal
+          // No file on page yet — open the agent file-upload modal
           setAgentModal({ open: true, agentId: binding.targetId, agentName: binding.targetName, binding });
           setAgentFile(null);
           setAgentNotes("");
