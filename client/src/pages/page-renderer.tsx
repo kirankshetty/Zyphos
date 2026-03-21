@@ -607,48 +607,60 @@ export default function PageRenderer({ slug }: { slug: string }) {
       if (!res.ok) return;
       let data: any[] = await res.json();
 
-      // If filtering by employee name, fetch employee records to resolve IDs → names
-      const nameFilter = formValues["employeeName"] || formValues["employee-name"] || formValues["employee_name"] || "";
-      if (nameFilter) {
+      // Always fetch employees to enrich rows with names/codes and enable name/code filtering
+      let employeeList: any[] = [];
+      try {
         const empRes = await fetch("/api/employees", { credentials: "include" });
-        if (empRes.ok) {
-          const employees: any[] = await empRes.json();
-          const matchingIds = new Set(
-            employees
-              .filter(e => `${e.firstName} ${e.lastName}`.toLowerCase().includes(nameFilter.toLowerCase()))
-              .map(e => e.employeeId)
-          );
-          data = data.filter((r: any) => matchingIds.has(r.employeeId) || matchingIds.has(r.employeeCode));
+        if (empRes.ok) employeeList = await empRes.json();
+      } catch { /* ignore */ }
+
+      // Build UUID→employee lookup
+      const empById = new Map(employeeList.map((e: any) => [e.id, e]));
+
+      // Enrich each row: replace raw employeeId UUID with human-readable name + code
+      data = data.map((row: any) => {
+        const emp = empById.get(row.employeeId);
+        if (emp) {
+          return {
+            ...row,
+            employeeName: `${emp.firstName} ${emp.lastName}`,
+            employeeCode: emp.employeeId,   // employee_id column = code like EMP001
+            department: row.department || emp.department,
+            location: row.location || emp.location,
+          };
         }
-      }
+        return row;
+      });
 
-      // Apply remaining client-side filters from formValues
+      // Apply client-side filters
+      const nameFilter = formValues["employeeName"] || formValues["employee-name"] || formValues["employee_name"] || "";
+      const codeFilter = formValues["employeeCode"] || formValues["employee-code"] || formValues["employee_code"] || "";
+      const locationFilter = formValues["location"] || formValues["location-filter"] || "";
+      const statusFilter = formValues["status"] || formValues["status-filter"] || "";
+      const departmentFilter = formValues["department"] || formValues["department-filter"] || "";
+      const fromFilter = formValues["attendanceFrom"] || formValues["leaveFrom"] || formValues["dateFrom"] || formValues["from"] || "";
+      const tillFilter = formValues["attendanceTill"] || formValues["leaveTill"] || formValues["dateTill"] || formValues["till"] || "";
+
       data = data.filter((row: any) => {
-        const codeFilter = formValues["employeeCode"] || formValues["employee-code"] || formValues["employee_code"] || "";
-        if (codeFilter && !(row.employeeId || row.employeeCode || "").toLowerCase().includes(codeFilter.toLowerCase())) return false;
-
-        const locationFilter = formValues["location"] || formValues["location-filter"] || "";
+        if (nameFilter && !(row.employeeName || "").toLowerCase().includes(nameFilter.toLowerCase())) return false;
+        if (codeFilter && !(row.employeeCode || "").toLowerCase().includes(codeFilter.toLowerCase())) return false;
         if (locationFilter && locationFilter !== "all" && row.location !== locationFilter) return false;
-
-        const statusFilter = formValues["status"] || formValues["status-filter"] || "";
         if (statusFilter && statusFilter !== "all" && row.status !== statusFilter) return false;
-
-        const departmentFilter = formValues["department"] || formValues["department-filter"] || "";
         if (departmentFilter && departmentFilter !== "all" && row.department !== departmentFilter) return false;
 
-        // Date range filters (attendanceFrom / attendanceTill, leaveFrom / leaveTill, etc.)
-        const fromFilter = formValues["attendanceFrom"] || formValues["leaveFrom"] || formValues["dateFrom"] || formValues["from"] || "";
-        const tillFilter = formValues["attendanceTill"] || formValues["leaveTill"] || formValues["dateTill"] || formValues["till"] || "";
-        const recordDate = row.date || row.leaveDate || row.attendanceDate || row.joinDate || "";
-        if (fromFilter && recordDate && recordDate < fromFilter) return false;
-        if (tillFilter && recordDate && recordDate > tillFilter) return false;
+        // Date range filters
+        const recordDate = (row.date || row.startDate || row.leaveDate || row.attendanceDate || "");
+        const dateStr = typeof recordDate === "string" ? recordDate.slice(0, 10) : "";
+        if (fromFilter && dateStr && dateStr < fromFilter) return false;
+        if (tillFilter && dateStr && dateStr > tillFilter) return false;
 
         return true;
       });
 
-      // Strip internal fields (id, companyId) from display rows; derive readable keys
+      // Strip internal fields (id, companyId, raw employeeId UUID) from display rows
       const displayRows = data.map((row: any) => {
-        const { id: _id, companyId: _cid, ...rest } = row;
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { id: _id, companyId: _cid, employeeId: _eid, managerId: _mid, avatarUrl: _av, ...rest } = row;
         return rest;
       });
 
