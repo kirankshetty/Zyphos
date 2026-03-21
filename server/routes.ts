@@ -2825,7 +2825,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     }
   });
 
-  // Page Assistant — chat with AI about a custom page
+  // Page Assistant — diagnose, explain, and auto-fix custom page definitions
   app.post("/api/custom-pages/:id/assist", requireAdmin, async (req, res) => {
     const page = await storage.getCustomPage(req.params.id);
     if (!page) return res.status(404).json({ message: "Page not found" });
@@ -2836,34 +2836,74 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     try {
       const openai = getOpenAIClient();
       const pageCtx = JSON.stringify({
-        name: page.name, slug: page.slug, description: page.description,
+        name: page.name, slug: page.slug, generationPrompt: (page as any).generationPrompt,
         content: page.content, eventBindings: page.eventBindings,
       }, null, 2);
 
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: `You are an AI Page Assistant for AgentHR, an HR platform. Help administrators understand, simulate, and improve custom pages.
+      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AgentHR, an HR platform.
+You have full knowledge of the page JSON schema and can identify configuration problems AND produce corrected JSON to fix them.
 
-Current page definition:
+CURRENT PAGE DEFINITION:
 ${pageCtx}
 
-You can:
+PAGE SCHEMA — fields inside each section support:
+- "id": camelCase string
+- "label": display label
+- "type": "text" | "email" | "number" | "select" | "date" | "textarea" | "checkbox" | "file"
+- "placeholder": string
+- "required": boolean
+- "options": [{value, label}] for select fields
+- "conditionalOn": { "fieldId": string, "value": string } — CRITICAL: this is the ONLY way to make a field appear/disappear based on another field's value. When a field should only be visible when another field has a specific value, it MUST have this property. Do NOT use "validation" text to describe visibility rules — that is just decorative text that the renderer ignores.
+
+SECTION-LEVEL conditionalOn: sections can also have conditionalOn: { fieldId, value } to hide/show the entire section card.
+
+EVENT BINDINGS: each binding has { elementId, eventType, targetType, targetId, targetName, description }.
+
+KNOWN CORRECTIONS LEARNED (apply these lessons when diagnosing):
+1. Conditional field visibility MUST be implemented via "conditionalOn" on the field object — plain-English "validation" text has zero effect on the renderer. If you see a field described as "only visible when X = Y" but missing conditionalOn, that is a bug you must fix.
+2. Buttons outside a dedicated "actions" section type (e.g. inside a "form" or "text" section) must be in the section's "actions" array, not in fields.
+3. Event bindings use "elementId" matching the button's "id" in the actions array. If an event binding's elementId doesn't match any action id, it will never fire.
+
+YOUR CAPABILITIES:
 - Explain what each section, field, or button does
-- Simulate what happens when a button is clicked (based on its event binding)
-- Identify missing bindings or configuration issues
-- Suggest improvements or additions to the page
-- Verify that the page structure is correct for its intended purpose
-Be concise and practical. Format responses clearly with bullet points when listing items.`,
-          },
+- Identify any configuration issues (missing conditionalOn, broken bindings, wrong field types, etc.)
+- Simulate what happens when a button is clicked
+- Produce a corrected version of the page content to fix detected issues
+
+RESPONSE FORMAT — always respond with a JSON object:
+If you are answering a question or explaining (no fix needed):
+{ "response": "your explanation here" }
+
+If you detect a fixable issue AND can produce the corrected content:
+{
+  "response": "Clear explanation of what the issue is, why it matters, and what you are fixing",
+  "fix": {
+    "description": "Short label shown on the Apply Fix button (e.g. 'Add conditionalOn to proof date fields')",
+    "content": { ...complete corrected page content object (title, layout, sections array)... }
+  }
+}
+
+IMPORTANT: When returning a fix, the "content" must be the COMPLETE updated content object, not just the changed parts. Preserve all unchanged sections and fields exactly. Respond ONLY with valid JSON — no markdown, no prose outside the JSON.`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemContent },
           ...history.map((h: any) => ({ role: h.role as "user" | "assistant", content: h.content })),
           { role: "user", content: message },
         ],
+        response_format: { type: "json_object" },
+        max_tokens: 4096,
       });
 
-      res.json({ response: response.choices[0]?.message?.content || "No response" });
+      const raw = response.choices[0]?.message?.content || "{}";
+      let parsed: any = {};
+      try { parsed = JSON.parse(raw); } catch { parsed = { response: raw }; }
+
+      res.json({
+        response: parsed.response || "Done.",
+        fix: parsed.fix || null,
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

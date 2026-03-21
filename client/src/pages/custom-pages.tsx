@@ -69,6 +69,7 @@ import {
   Copy,
   Check,
   WrapText,
+  Wrench,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -295,6 +296,8 @@ export default function CustomPagesPage() {
   const [assistMessages, setAssistMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [assistInput, setAssistInput] = useState("");
   const [assistLoading, setAssistLoading] = useState(false);
+  const [assistFixes, setAssistFixes] = useState<Record<number, { description: string; content: any }>>({});
+  const [assistApplying, setAssistApplying] = useState<number | null>(null);
 
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const [bindElementId, setBindElementId] = useState("");
@@ -400,7 +403,11 @@ export default function CustomPagesPage() {
         history: assistMessages,
       });
       const data = await res.json();
+      const assistantIdx = newHistory.length;
       setAssistMessages([...newHistory, { role: "assistant", content: data.response }]);
+      if (data.fix) {
+        setAssistFixes(prev => ({ ...prev, [assistantIdx]: data.fix }));
+      }
     } catch {
       setAssistMessages([...newHistory, { role: "assistant", content: "Sorry, I couldn't process that request. Please try again." }]);
     } finally {
@@ -408,10 +415,43 @@ export default function CustomPagesPage() {
     }
   }
 
+  async function applyAssistFix(msgIdx: number) {
+    if (!selectedPage) return;
+    const fix = assistFixes[msgIdx];
+    if (!fix) return;
+    setAssistApplying(msgIdx);
+    try {
+      const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, { content: fix.content });
+      const updated = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setSelectedPage(updated);
+      setEditContent(updated.content ? JSON.stringify(updated.content, null, 2) : "{}");
+      setAssistFixes(prev => {
+        const next = { ...prev };
+        delete next[msgIdx];
+        return next;
+      });
+      setAssistMessages(prev => [
+        ...prev,
+        { role: "assistant", content: `✓ Fix applied: ${fix.description}` },
+      ]);
+    } catch (err: any) {
+      setAssistMessages(prev => [
+        ...prev,
+        { role: "assistant", content: `Failed to apply fix: ${err.message}` },
+      ]);
+    } finally {
+      setAssistApplying(null);
+    }
+  }
+
   function openEditor(page: CustomPage) {
     setSelectedPage(page);
     setAssistMessages([]);
     setAssistInput("");
+    setAssistFixes({});
+    setAssistApplying(null);
     setEditName(page.name);
     setEditSlug(page.slug);
     setEditDescription(page.description || "");
@@ -1055,7 +1095,7 @@ export default function CustomPagesPage() {
                     {assistMessages.length === 0 ? (
                       <div className="text-center text-xs text-muted-foreground py-4">
                         <MessageSquare className="h-6 w-6 mx-auto mb-1.5 opacity-40" />
-                        Try: "What does the Import button do?" · "Are all bindings configured?" · "Simulate clicking the confirm button"
+                        Try: "Are there any issues with this page?" · "Are all bindings configured?" · "Fix conditional field visibility"
                       </div>
                     ) : (
                       assistMessages.map((msg, i) => (
@@ -1065,12 +1105,30 @@ export default function CustomPagesPage() {
                               <Bot className="h-3.5 w-3.5 text-purple-600" />
                             </div>
                           )}
-                          <div className={`max-w-[85%] rounded-lg px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
-                            msg.role === "user"
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-background border"
-                          }`}>
-                            {msg.content}
+                          <div className="max-w-[85%] flex flex-col gap-1.5">
+                            <div className={`rounded-lg px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+                              msg.role === "user"
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-background border"
+                            }`}>
+                              {msg.content}
+                            </div>
+                            {msg.role === "assistant" && assistFixes[i] && (
+                              <Button
+                                size="sm"
+                                variant="default"
+                                className="self-start text-xs h-7 px-2.5 bg-purple-600 hover:bg-purple-700 text-white gap-1.5"
+                                onClick={() => applyAssistFix(i)}
+                                disabled={assistApplying === i}
+                                data-testid={`button-apply-fix-${i}`}
+                              >
+                                {assistApplying === i ? (
+                                  <><Loader2 className="h-3 w-3 animate-spin" /> Applying…</>
+                                ) : (
+                                  <><Wrench className="h-3 w-3" /> Apply Fix: {assistFixes[i].description}</>
+                                )}
+                              </Button>
+                            )}
                           </div>
                         </div>
                       ))
