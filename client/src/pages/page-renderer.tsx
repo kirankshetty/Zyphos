@@ -808,9 +808,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
         toast({ title: "Workflow triggered" });
       }
     } else {
-      // No binding — form-section buttons (search/filter) work via live formValues, no toast needed
+      // No binding — for form-section search buttons, still fetch data from the API
       if (isFormSectionAction) {
-        // intentionally silent — filtering is already live
+        if (!isEmployeeListingPage) {
+          executeFormSearch(null, sections);
+        }
+        // Employee directory: filtering is already live via formValues — no action needed
       } else if (isSubmitLike && Object.keys(formValues).length > 0) {
         toast({ title: "Form saved successfully" });
       } else {
