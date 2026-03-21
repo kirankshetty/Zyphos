@@ -572,13 +572,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
     const isEditing = editingIdx === rowIdx;
     const rowGroup = getRowGroup(rowIdx);
     return (
-      <div key={rowIdx} className={`flex border-t items-stretch ${isEditing ? "bg-blue-50/60 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
+      <div key={rowIdx} className={`flex border-t items-stretch min-w-max ${isEditing ? "bg-blue-50/60 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
         {fields.map(field => (
-          <div key={field.id} className="flex-1 border-r last:border-r-0 min-w-0">
+          <div key={field.id} className="flex-1 border-r last:border-r-0 min-w-[90px]">
             {renderCell(field, rowIdx, isEditing)}
           </div>
         ))}
-        <div className="flex items-center gap-0.5 px-1.5 shrink-0 border-l">
+        <div className="flex items-center gap-0.5 px-1.5 shrink-0 border-l w-24">
           {isEditing ? (
             <>
               <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600 hover:bg-green-50" onClick={saveEdit} disabled={saving} data-testid={`button-save-row-${rowIdx}`}>
@@ -607,7 +607,6 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
                   </div>
                 )
               )}
-              <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600 hover:bg-red-50" onClick={() => deleteRow(rowIdx)} title="Delete" data-testid={`button-delete-row-${rowIdx}`}><Trash2 className="h-3 w-3" /></Button>
             </>
           )}
         </div>
@@ -758,10 +757,10 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
       ))}
 
       {/* Main ungrouped table */}
-      <div className="border rounded-md overflow-hidden">
-        <div className="bg-muted/50 flex">
-          {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0">{f.label}</div>)}
-          <div className="w-36 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+      <div className="border rounded-md overflow-x-auto">
+        <div className="bg-muted/50 flex min-w-max">
+          {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
+          <div className="w-24 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
         </div>
         {ungroupedIndices.length === 0 && rows.length > 0 ? (
           <div className="text-center py-6 text-xs text-muted-foreground">All components are in groups above</div>
