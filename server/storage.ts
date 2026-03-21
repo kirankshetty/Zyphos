@@ -94,6 +94,7 @@ export interface IStorage {
   getAttendanceRecords(companyId?: string | null): Promise<Attendance[]>;
   getAttendanceByEmployee(employeeId: string): Promise<Attendance[]>;
   createAttendance(att: InsertAttendance): Promise<Attendance>;
+  updateAttendance(id: string, data: Partial<InsertAttendance>): Promise<Attendance | undefined>;
 
   getJobPostings(companyId?: string | null): Promise<JobPosting[]>;
   getJobPosting(id: string): Promise<JobPosting | undefined>;
@@ -432,6 +433,11 @@ export class DatabaseStorage implements IStorage {
   async createAttendance(att: InsertAttendance): Promise<Attendance> {
     const [created] = await db.insert(attendance).values(att).returning();
     return created;
+  }
+
+  async updateAttendance(id: string, data: Partial<InsertAttendance>): Promise<Attendance | undefined> {
+    const [updated] = await db.update(attendance).set(data).where(eq(attendance.id, id)).returning();
+    return updated;
   }
 
   async getJobPostings(companyId?: string | null): Promise<JobPosting[]> {

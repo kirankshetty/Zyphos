@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -30,9 +31,148 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
-  Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight,
+  Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight, CalendarDays,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
+
+// ── Monthly Attendance Modal ──────────────────────────────────────────────────
+function MonthlyAttendanceModal({ employeeId, employeeName, initialMonth, open, onClose }: {
+  employeeId: string;
+  employeeName: string;
+  initialMonth: Date;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { toast } = useToast();
+  const [modalMonth, setModalMonth] = useState<Date>(initialMonth);
+  const [changes, setChanges] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  const { data: allAttendance = [], refetch } = useQuery<any[]>({
+    queryKey: ["/api/attendance"],
+    enabled: open,
+  });
+
+  // Reset state when a different employee's modal opens
+  useEffect(() => {
+    if (open) { setChanges({}); setModalMonth(initialMonth); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, employeeId]);
+
+  const empRecords = allAttendance.filter((a: any) => a.employeeId === employeeId);
+  const normalizeDate = (d: string) => (d ? String(d).slice(0, 10) : d);
+  const attendanceMap = new Map(empRecords.map((a: any) => [normalizeDate(a.date), a]));
+
+  const year = modalMonth.getFullYear();
+  const month = modalMonth.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDow = new Date(year, month, 1).getDay();
+  const startOffset = firstDow === 0 ? 6 : firstDow - 1;
+
+  const allDays: (number | null)[] = [];
+  for (let i = 0; i < startOffset; i++) allDays.push(null);
+  for (let d = 1; d <= daysInMonth; d++) allDays.push(d);
+
+  const dateStr = (d: number) =>
+    `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+  const getStatus = (d: number): string | null => changes[dateStr(d)] ?? attendanceMap.get(dateStr(d))?.status ?? null;
+  const isWeekend = (d: number) => { const dow = new Date(year, month, d).getDay(); return dow === 0 || dow === 6; };
+
+  const toggleDay = (d: number) => {
+    if (isWeekend(d)) return;
+    const cur = getStatus(d) ?? "absent";
+    setChanges(prev => ({ ...prev, [dateStr(d)]: cur === "present" ? "absent" : "present" }));
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      for (const [ds, status] of Object.entries(changes)) {
+        const existing = attendanceMap.get(ds);
+        if (existing) {
+          await apiRequest("PATCH", `/api/attendance/${existing.id}`, { status });
+        } else {
+          await apiRequest("POST", "/api/attendance", { employeeId, date: ds, status });
+        }
+      }
+      await refetch();
+      setChanges({});
+      toast({ title: "Attendance saved" });
+    } catch {
+      toast({ title: "Failed to save", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <CalendarDays className="h-5 w-5 text-indigo-500" />
+            Monthly Attendance — {employeeName}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="flex items-center justify-between mb-1">
+          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-full"
+            onClick={() => setModalMonth(new Date(year, month - 1, 1))}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <span className="text-sm font-medium">
+            {modalMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+          </span>
+          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-full"
+            onClick={() => setModalMonth(new Date(year, month + 1, 1))}>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 text-center">
+          {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => (
+            <div key={d} className="text-[11px] font-medium text-muted-foreground py-1">{d}</div>
+          ))}
+          {allDays.map((day, i) => {
+            if (!day) return <div key={`e-${i}`} />;
+            const status = getStatus(day);
+            const weekend = isWeekend(day);
+            const changed = changes[dateStr(day)] !== undefined;
+            return (
+              <div key={day} onClick={() => toggleDay(day)}
+                className={[
+                  "rounded py-1.5 text-xs select-none transition-colors",
+                  weekend ? "text-muted-foreground/50 cursor-default" :
+                  status === "present" ? "bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-300 cursor-pointer" :
+                  status === "absent"  ? "bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 cursor-pointer" :
+                  "hover:bg-muted/40 cursor-pointer",
+                  changed ? "ring-1 ring-blue-400 ring-offset-1" : "",
+                ].join(" ")}
+              >
+                {day}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
+          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-green-200 dark:bg-green-900 inline-block" />Present</span>
+          <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-red-200 dark:bg-red-900 inline-block" />Absent</span>
+          <span className="flex items-center gap-1.5 ml-auto text-[11px]">{Object.keys(changes).length} change{Object.keys(changes).length !== 1 ? "s" : ""}</span>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+          <Button size="sm" onClick={handleSave} disabled={saving || Object.keys(changes).length === 0}>
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 const colorMap: Record<string, string> = {
   blue: "bg-blue-50 dark:bg-blue-950/30",
@@ -446,6 +586,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [sectionData, setSectionData] = useState<Record<string, any[]>>({});
   const [populatingListing, setPopulatingListing] = useState(false);
   const [attendanceNavDate, setAttendanceNavDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
+  const [monthlyModal, setMonthlyModal] = useState<{ employeeId: string; employeeName: string } | null>(null);
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
@@ -717,7 +858,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
       // and remap keys to match the table's predefined field IDs where possible
       const displayRows = data.map((row: any) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { id: _id, companyId: _cid, employeeId: _eid, managerId: _mid, avatarUrl: _av, _rawPunchDate: _rpd, _rawDoj: _rdoj, ...rest } = row;
+        const { id: _id, companyId: _cid, employeeId, managerId: _mid, avatarUrl: _av, _rawPunchDate, _rawDoj, ...rest } = row;
 
         if (tableFields.length === 0) return rest; // No predefined fields — return as-is
 
@@ -755,6 +896,10 @@ export default function PageRenderer({ slug }: { slug: string }) {
           }
           if (!matched) remapped[key] = val; // keep as extra column
         }
+        // Preserve internal fields for downstream use (not displayed as columns)
+        if (employeeId) remapped._employeeId = employeeId;
+        if (_rawPunchDate) remapped._rawPunchDate = _rawPunchDate;
+        if (_rawDoj) remapped._rawDoj = _rawDoj;
         return remapped;
       });
 
@@ -1377,6 +1522,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         onSaveToDb={saveToDb}
                         activityObserverAgentId={activityObserverBinding?.targetId}
                         showPayrollToolbar={slug.includes("payroll") || slug.includes("pay-structure") || slug.includes("salary")}
+                        onViewMonthly={isAttendanceListing ? (row) => {
+                          const eid = row._employeeId;
+                          const ename = row["employee-name"] || row.employeeName || "Employee";
+                          if (eid) setMonthlyModal({ employeeId: eid, employeeName: ename });
+                        } : undefined}
                       />
                     </div>
                   );
@@ -1638,6 +1788,18 @@ export default function PageRenderer({ slug }: { slug: string }) {
         )}
       </DialogContent>
     </Dialog>
+
+    {/* Monthly Attendance Modal */}
+    {monthlyModal && (
+      <MonthlyAttendanceModal
+        key={monthlyModal.employeeId}
+        employeeId={monthlyModal.employeeId}
+        employeeName={monthlyModal.employeeName}
+        initialMonth={new Date(attendanceNavDate + "T00:00:00")}
+        open={monthlyModal !== null}
+        onClose={() => setMonthlyModal(null)}
+      />
+    )}
 
     <Dialog open={agentModal.open} onOpenChange={(open) => { if (!open) { setAgentModal(m => ({ ...m, open: false })); setAgentOutput(null); } }}>
       <DialogContent className="max-w-lg">

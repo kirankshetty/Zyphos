@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Pencil, Trash2, Check, X, ChevronUp, ChevronDown,
   Plus, FolderPlus, Folder, Loader2, Brain, ArrowRight, Calculator,
-  Lightbulb, Clock, RefreshCw, Save, Sparkles, Send, ChevronDown as Collapse,
+  Lightbulb, Clock, RefreshCw, Save, Sparkles, Send, ChevronDown as Collapse, CalendarDays,
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -37,6 +37,7 @@ interface Props {
   onSaveToDb: (rows: Record<string, any>[]) => Promise<void>;
   activityObserverAgentId?: string;
   showPayrollToolbar?: boolean;
+  onViewMonthly?: (row: Record<string, any>) => void;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -269,7 +270,7 @@ function AiAssistPanel({
 }
 
 // ── Main Component ────────────────────────────────────────────────────────────
-export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp, onRowsChange, onSaveToDb, activityObserverAgentId, showPayrollToolbar = false }: Props) {
+export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp, onRowsChange, onSaveToDb, activityObserverAgentId, showPayrollToolbar = false, onViewMonthly }: Props) {
   const { toast } = useToast();
   const groupsSectionId = `${sectionId}__groups`;
 
@@ -578,7 +579,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
             {renderCell(field, rowIdx, isEditing)}
           </div>
         ))}
-        <div className="flex items-center gap-0.5 px-1.5 shrink-0 border-l w-24">
+        <div className="flex items-center gap-0.5 px-1.5 shrink-0 border-l w-28">
           {isEditing ? (
             <>
               <Button size="icon" variant="ghost" className="h-6 w-6 text-green-600 hover:bg-green-50" onClick={saveEdit} disabled={saving} data-testid={`button-save-row-${rowIdx}`}>
@@ -589,6 +590,9 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
           ) : (
             <>
               <Button size="icon" variant="ghost" className="h-6 w-6 text-blue-600 hover:bg-blue-50" onClick={() => startEdit(rowIdx)} data-testid={`button-edit-row-${rowIdx}`} title="Edit"><Pencil className="h-3 w-3" /></Button>
+              {onViewMonthly && (
+                <Button size="icon" variant="ghost" className="h-6 w-6 text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-950/30" onClick={() => onViewMonthly(rows[rowIdx])} data-testid={`button-monthly-${rowIdx}`} title="View Monthly Attendance"><CalendarDays className="h-3.5 w-3.5" /></Button>
+              )}
               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, -1)} disabled={rowIdx === 0} title="Move up"><ChevronUp className="h-3.5 w-3.5" /></Button>
               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, 1)} disabled={rowIdx === rows.length - 1} title="Move down"><ChevronDown className="h-3.5 w-3.5" /></Button>
               {payGroups.length > 0 && (
@@ -760,7 +764,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
       <div className="border rounded-md overflow-x-auto">
         <div className="bg-muted/50 flex min-w-max">
           {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
-          <div className="w-24 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+          <div className="w-28 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
         </div>
         {ungroupedIndices.length === 0 && rows.length > 0 ? (
           <div className="text-center py-6 text-xs text-muted-foreground">All components are in groups above</div>

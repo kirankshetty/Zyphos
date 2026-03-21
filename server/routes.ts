@@ -1285,10 +1285,19 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   });
 
   app.post("/api/attendance", requireAuth, async (req, res) => {
-    const parsed = insertAttendanceSchema.safeParse(req.body);
+    const companyId = await getSessionCompanyId(req);
+    const parsed = insertAttendanceSchema.safeParse({ ...req.body, companyId: req.body.companyId || companyId });
     if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
     const record = await storage.createAttendance(parsed.data);
     res.status(201).json(record);
+  });
+
+  app.patch("/api/attendance/:id", requireAuth, async (req, res) => {
+    const parsed = insertAttendanceSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
+    const record = await storage.updateAttendance(req.params.id, parsed.data);
+    if (!record) return res.status(404).json({ message: "Record not found" });
+    res.json(record);
   });
 
   // --- Job Postings ---
