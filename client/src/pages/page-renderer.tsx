@@ -635,9 +635,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
       // Apply outputTransform if specified on the binding
       if (binding.outputTransform === "extractFieldKeys" && rows.length > 0) {
-        // Takes keys from the first record and creates one field-mapping row per key
         const firstRecord = rows[0];
-        if (firstRecord && typeof firstRecord === "object") {
+        // Skip transform if agent already returned field-mapping rows ({extractedField, systemFieldMapping})
+        if (firstRecord && typeof firstRecord === "object" && !("extractedField" in firstRecord)) {
           rows = Object.keys(firstRecord).map(key => ({
             extractedField: key,
             systemFieldMapping: "",

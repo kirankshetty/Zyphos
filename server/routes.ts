@@ -2815,7 +2815,9 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
       const durationMs = Date.now() - startTime;
       const content = response.choices[0]?.message?.content || "";
       let output: any;
-      try { output = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "")); }
+      // Strip markdown code fences robustly before parsing
+      const stripped = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+      try { output = JSON.parse(stripped); }
       catch { output = { response: content }; }
 
       await storage.updateAiExecutionLog(log.id, { status: "completed", output, durationMs, completedAt: new Date() });
