@@ -632,24 +632,45 @@ export default function PageRenderer({ slug }: { slug: string }) {
         return row;
       });
 
-      // Apply client-side filters
-      const nameFilter = formValues["employeeName"] || formValues["employee-name"] || formValues["employee_name"] || "";
-      const codeFilter = formValues["employeeCode"] || formValues["employee-code"] || formValues["employee_code"] || "";
-      const locationFilter = formValues["location"] || formValues["location-filter"] || "";
-      const statusFilter = formValues["status"] || formValues["status-filter"] || "";
-      const departmentFilter = formValues["department"] || formValues["department-filter"] || "";
-      const fromFilter = formValues["attendanceFrom"] || formValues["leaveFrom"] || formValues["dateFrom"] || formValues["from"] || "";
-      const tillFilter = formValues["attendanceTill"] || formValues["leaveTill"] || formValues["dateTill"] || formValues["till"] || "";
+      // Build a label/id-based field value lookup so we handle any field ID the AI generates
+      const formSection = pageSections.find((s: any) => s.type === "form");
+      const formFields: any[] = formSection?.fields || [];
+      const norm = (s: string) => s.toLowerCase().replace(/[-_\s]/g, "");
+      const getFieldValue = (...patterns: string[]): string => {
+        const normPatterns = patterns.map(norm);
+        for (const field of formFields) {
+          const nId = norm(field.id || "");
+          const nLabel = norm(field.label || "");
+          if (normPatterns.some(p => nId.includes(p) || nLabel.includes(p))) {
+            const val = formValues[field.id];
+            if (val && val !== "all") return String(val);
+          }
+        }
+        // Fallback: scan all formValues keys directly
+        for (const [k, v] of Object.entries(formValues)) {
+          const nk = norm(k);
+          if (normPatterns.some(p => nk.includes(p)) && v && v !== "all") return String(v);
+        }
+        return "";
+      };
+
+      const nameFilter = getFieldValue("employeename", "empname", "name");
+      const codeFilter = getFieldValue("employeecode", "empcode", "code");
+      const locationFilter = getFieldValue("location");
+      const statusFilter = getFieldValue("status");
+      const departmentFilter = getFieldValue("department");
+      const fromFilter = getFieldValue("from", "attendancefrom", "leavefrom", "datefrom", "startdate");
+      const tillFilter = getFieldValue("till", "attendancetill", "leavetill", "datetill", "enddate");
 
       data = data.filter((row: any) => {
         if (nameFilter && !(row.employeeName || "").toLowerCase().includes(nameFilter.toLowerCase())) return false;
         if (codeFilter && !(row.employeeCode || "").toLowerCase().includes(codeFilter.toLowerCase())) return false;
-        if (locationFilter && locationFilter !== "all" && row.location !== locationFilter) return false;
-        if (statusFilter && statusFilter !== "all" && row.status !== statusFilter) return false;
-        if (departmentFilter && departmentFilter !== "all" && row.department !== departmentFilter) return false;
+        if (locationFilter && row.location !== locationFilter) return false;
+        if (statusFilter && row.status !== statusFilter) return false;
+        if (departmentFilter && row.department !== departmentFilter) return false;
 
         // Date range filters
-        const recordDate = (row.date || row.startDate || row.leaveDate || row.attendanceDate || "");
+        const recordDate = row.date || row.startDate || row.leaveDate || row.attendanceDate || "";
         const dateStr = typeof recordDate === "string" ? recordDate.slice(0, 10) : "";
         if (fromFilter && dateStr && dateStr < fromFilter) return false;
         if (tillFilter && dateStr && dateStr > tillFilter) return false;
@@ -657,11 +678,68 @@ export default function PageRenderer({ slug }: { slug: string }) {
         return true;
       });
 
+      // Semantic aliases: normalized API key → list of normalized table field ID patterns it could map to
+      const SEMANTIC_ALIASES: Record<string, string[]> = {
+        checkin:       ["punchintime", "checkintime", "timein", "clockin", "starttime", "in"],
+        checkout:      ["punchouttime", "checkouttime", "timeout", "clockout", "endtime", "out"],
+        hoursworked:   ["hoursclocked", "totalhours", "duration", "hourslogged", "workedhours"],
+        employeename:  ["empname", "fullname", "staffname", "name"],
+        employeecode:  ["empcode", "staffid", "empid"],
+        startdate:     ["from", "leavefrom", "startfrom"],
+        enddate:       ["to", "leavetill", "endtill"],
+        leavetype:     ["type", "category"],
+        appliedat:     ["applieddate", "appliedon", "requestdate"],
+      };
+
+      // Get the target table section's field IDs for remapping
+      const tableSection = pageSections.find((s: any) => s.id === targetSectionId);
+      const tableFields: any[] = (tableSection?.fields || []).filter((f: any) => f.type !== "action");
+      // Map normalized field ID → original field ID
+      const normToFieldId = new Map(tableFields.map((f: any) => [norm(f.id), f.id]));
+
       // Strip internal fields (id, companyId, raw employeeId UUID) from display rows
+      // and remap keys to match the table's predefined field IDs where possible
       const displayRows = data.map((row: any) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { id: _id, companyId: _cid, employeeId: _eid, managerId: _mid, avatarUrl: _av, ...rest } = row;
-        return rest;
+
+        if (tableFields.length === 0) return rest; // No predefined fields — return as-is
+
+        const remapped: any = {};
+        for (const [key, val] of Object.entries(rest)) {
+          const nk = norm(key);
+          // 1. Exact normalized match
+          if (normToFieldId.has(nk)) {
+            remapped[normToFieldId.get(nk)!] = val;
+            continue;
+          }
+          // 2. Check if any table field ID contains this key or vice versa
+          let matched = false;
+          for (const [nfId, fId] of normToFieldId.entries()) {
+            if (nfId.includes(nk) || nk.includes(nfId)) {
+              remapped[fId] = val;
+              matched = true;
+              break;
+            }
+          }
+          if (matched) continue;
+          // 3. Semantic alias lookup
+          const aliases = SEMANTIC_ALIASES[nk];
+          if (aliases) {
+            for (const alias of aliases) {
+              for (const [nfId, fId] of normToFieldId.entries()) {
+                if (nfId.includes(alias) || alias.includes(nfId)) {
+                  remapped[fId] = val;
+                  matched = true;
+                  break;
+                }
+              }
+              if (matched) break;
+            }
+          }
+          if (!matched) remapped[key] = val; // keep as extra column
+        }
+        return remapped;
       });
 
       setSectionData(prev => ({ ...prev, [targetSectionId]: displayRows }));
