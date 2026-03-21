@@ -468,12 +468,15 @@ export default function CustomPagesPage() {
     if (!fix) return;
     setAssistApplying(msgIdx);
     try {
-      const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, { content: fix.content });
+      const payload: Record<string, any> = {};
+      if (fix.content) payload.content = fix.content;
+      if (fix.eventBindings) payload.eventBindings = fix.eventBindings;
+      const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, payload);
       const updated = await res.json();
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
       queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
       setSelectedPage(updated);
-      setEditContent(updated.content ? JSON.stringify(updated.content, null, 2) : "{}");
+      if (updated.content) setEditContent(JSON.stringify(updated.content, null, 2));
       setAssistFixes(prev => {
         const next = { ...prev };
         delete next[msgIdx];

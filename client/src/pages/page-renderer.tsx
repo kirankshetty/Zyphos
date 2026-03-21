@@ -171,6 +171,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentOutput, setAgentOutput] = useState<{ response?: string; [k: string]: any } | null>(null);
   const agentFileInputRef = useRef<HTMLInputElement>(null);
+  // Inline agent execution (bypasses modal when file already uploaded on the page)
+  const [inlineAgentRunning, setInlineAgentRunning] = useState<string | null>(null);
 
   // Section data — AI-populated rows keyed by sectionId
   const [sectionData, setSectionData] = useState<Record<string, any[]>>({});
@@ -376,11 +378,17 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
     if (binding) {
       if (binding.targetType === "agent") {
-        // Open the agent file-upload & execution modal
-        setAgentModal({ open: true, agentId: binding.targetId, agentName: binding.targetName, binding });
-        setAgentFile(null);
-        setAgentNotes("");
-        setAgentOutput(null);
+        const uploadedFile = getUploadedFile();
+        // If page already has an uploaded file AND binding specifies an output section → run inline
+        if (uploadedFile && binding.outputSectionId) {
+          executeAgentInline(binding, uploadedFile.file, actionId);
+        } else {
+          // Fall back to the agent file-upload modal
+          setAgentModal({ open: true, agentId: binding.targetId, agentName: binding.targetName, binding });
+          setAgentFile(null);
+          setAgentNotes("");
+          setAgentOutput(null);
+        }
       } else if (binding.targetType === "page") {
         // Navigate to the linked page using its slug
         const targetPage = (pages as CustomPage[]).find((p) => p.id === binding.targetId);
@@ -419,12 +427,65 @@ export default function PageRenderer({ slug }: { slug: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Agent execution failed");
       setAgentOutput(data.output || { response: "Agent completed with no output." });
-      // Also log the binding execution
       agentMutation.mutate({ binding: agentModal.binding, extraInput: { fileName: agentFile?.name, notes: agentNotes } });
     } catch (err: any) {
       toast({ title: "Agent execution failed", description: err.message, variant: "destructive" });
     } finally {
       setAgentRunning(false);
+    }
+  };
+
+  // Inline agent execution: runs without a modal and routes output to a target section
+  const executeAgentInline = async (binding: any, file: File, actionId: string) => {
+    setInlineAgentRunning(actionId);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`/api/ai-agents/${binding.targetId}/execute-file`, {
+        method: "POST",
+        body: fd,
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Agent execution failed");
+
+      // Extract rows from the output — handles array, {employees:[...]}, or raw string
+      let rawOutput = data.output;
+      if (typeof rawOutput === "string") {
+        try { rawOutput = JSON.parse(rawOutput); } catch {}
+      }
+      let rows: any[] = [];
+      if (Array.isArray(rawOutput)) {
+        rows = rawOutput;
+      } else if (rawOutput && typeof rawOutput === "object") {
+        const arrayKey = Object.keys(rawOutput).find(k => Array.isArray(rawOutput[k]));
+        if (arrayKey) rows = rawOutput[arrayKey];
+        else rows = [rawOutput];
+      }
+
+      // Populate the target section
+      if (binding.outputSectionId && rows.length > 0) {
+        setSectionData(prev => ({ ...prev, [binding.outputSectionId]: rows }));
+        // Persist to DB so data survives navigation
+        if (page?.id) {
+          await fetch(`/api/custom-pages/${page.id}/section-data`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ sectionId: binding.outputSectionId, data: rows }),
+          });
+        }
+        const sectionLabel = binding.outputSectionId.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
+        toast({ title: `${sectionLabel} populated`, description: `${rows.length} record${rows.length !== 1 ? "s" : ""} loaded from file` });
+      } else if (rows.length === 0) {
+        toast({ title: "No records found", description: "The agent could not extract data from the uploaded file.", variant: "destructive" });
+      }
+
+      agentMutation.mutate({ binding, extraInput: { fileName: file.name, rowCount: rows.length } });
+    } catch (err: any) {
+      toast({ title: "Agent execution failed", description: err.message, variant: "destructive" });
+    } finally {
+      setInlineAgentRunning(null);
     }
   };
 
@@ -590,17 +651,38 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 isEmployeeListingPage && section.id === "employee-list" ? (
                   <EmployeeDataTable filterValues={formValues} />
                 ) : (() => {
+                  const populatedRows: any[] = sectionData[section.id] || [];
+
                   // Derive fields from section.fields OR section.columns (both schemas exist)
                   const rawFields: any[] = section.fields || section.columns || [];
-                  if (!rawFields.length) return null;
-                  const derivedFields = rawFields.map((f: any) => ({
+                  const definedFields = rawFields.map((f: any) => ({
                     id: f.id || (f.label ? f.label.toLowerCase().replace(/[\s\-]+/g, "_") : `field_${Math.random()}`),
                     label: f.label || f.id || "",
                     type: f.type || "text",
                     options: f.options,
                     required: f.required,
                   }));
-                  const populatedRows: any[] = sectionData[section.id] || [];
+
+                  // When agent output is present, check if it provides keys not covered by defined fields.
+                  // If so, derive dynamic columns from the actual row data so agent output is always visible.
+                  let derivedFields = definedFields;
+                  if (populatedRows.length > 0) {
+                    const rowKeys = Array.from(new Set(populatedRows.flatMap(r => Object.keys(r))));
+                    const definedIds = new Set(definedFields.map(f => f.id));
+                    const hasUncoveredKeys = rowKeys.some(k => !definedIds.has(k));
+                    if (hasUncoveredKeys) {
+                      derivedFields = rowKeys.map(k => ({
+                        id: k,
+                        label: k.replace(/[_-]/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+                        type: "text",
+                        options: undefined,
+                        required: false,
+                      }));
+                    }
+                  }
+
+                  if (!derivedFields.length) return null;
+
                   const eventBindings = (page?.eventBindings as any[]) || [];
                   const activityObserverBinding = eventBindings.find((b: any) =>
                     (b.targetName || "").toLowerCase().includes("activityobserver") ||
@@ -616,8 +698,19 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     });
                     setSectionData(prev => ({ ...prev, [section.id]: rows }));
                   };
+                  // Check if any agent binding targets this section as its output
+                  const isAgentTargetingThisSection = !!(page?.eventBindings as any[] || []).find(
+                    (b: any) => b.outputSectionId === section.id && inlineAgentRunning
+                  );
+
                   return (
-                    <div>
+                    <div className="relative">
+                      {isAgentTargetingThisSection && (
+                        <div className="absolute inset-0 z-10 bg-background/80 backdrop-blur-sm rounded-md flex flex-col items-center justify-center gap-2">
+                          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                          <p className="text-sm text-muted-foreground">Parsing file and loading data…</p>
+                        </div>
+                      )}
                       <div className="flex justify-end mb-2">
                         {populatedRows.length > 0 && (
                           <Button variant="ghost" size="sm" className="text-xs text-muted-foreground h-7"
@@ -688,18 +781,18 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type !== "actions" && Array.isArray(section.actions) && section.actions.length > 0 && (
                 <div className={`flex gap-2 flex-wrap ${section.type !== "actions" && (section.fields || section.items || section.columns) ? "mt-3" : ""}`}>
                   {section.actions.map((action: any) => {
-                    const isLoading = agentMutation.isPending;
+                    const isThisRunning = inlineAgentRunning === action.id;
+                    const isLoading = isThisRunning || agentMutation.isPending;
                     return (
                       <Button
                         key={action.id}
                         variant={action.variant || "default"}
                         size="sm"
                         onClick={() => handleAction(action.id)}
-                        disabled={isLoading}
+                        disabled={isLoading || !!inlineAgentRunning}
                         data-testid={`action-${action.id}`}
                       >
-                        {isLoading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
-                        {action.label}
+                        {isThisRunning ? <><Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />Processing…</> : action.label}
                       </Button>
                     );
                   })}
