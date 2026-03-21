@@ -617,19 +617,34 @@ export default function PageRenderer({ slug }: { slug: string }) {
       // Build UUID→employee lookup
       const empById = new Map(employeeList.map((e: any) => [e.id, e]));
 
-      // Enrich each row: replace raw employeeId UUID with human-readable name + code
+      // Helper: format ISO date string → DD/MM/YYYY for display
+      const fmtDate = (v: string | null | undefined) => {
+        if (!v) return "";
+        const d = new Date(v);
+        if (isNaN(d.getTime())) return v;
+        return d.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
+      };
+
+      // Enrich each row: replace raw employeeId UUID with human-readable name, code, doj.
+      // Keep _rawPunchDate (ISO) for date-range filtering; punchDate is the formatted display value.
       data = data.map((row: any) => {
+        const { date: rawDate, startDate: rawStartDate, ...restRow } = row;
+        const rawPunch = rawDate || rawStartDate || "";
         const emp = empById.get(row.employeeId);
         if (emp) {
           return {
-            ...row,
+            ...restRow,
             employeeName: `${emp.firstName} ${emp.lastName}`,
-            employeeCode: emp.employeeId,   // employee_id column = code like EMP001
-            department: row.department || emp.department,
-            location: row.location || emp.location,
+            employeeCode: emp.employeeId,          // code like EMP001
+            _rawDoj: emp.joinDate || "",           // raw ISO — for filtering only
+            doj: fmtDate(emp.joinDate),            // formatted display
+            _rawPunchDate: rawPunch,               // raw ISO — for date-range filtering
+            punchDate: fmtDate(rawPunch),          // formatted display
+            department: restRow.department || emp.department,
+            location: restRow.location || emp.location,
           };
         }
-        return row;
+        return { ...restRow, _rawPunchDate: rawPunch, punchDate: fmtDate(rawPunch) };
       });
 
       // Build a label/id-based field value lookup so we handle any field ID the AI generates
@@ -669,8 +684,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
         if (statusFilter && row.status !== statusFilter) return false;
         if (departmentFilter && row.department !== departmentFilter) return false;
 
-        // Date range filters
-        const recordDate = row.date || row.startDate || row.leaveDate || row.attendanceDate || "";
+        // Date range filters — use raw ISO date for correct string comparison
+        const recordDate = row._rawPunchDate || row.date || row.startDate || row.leaveDate || row.attendanceDate || "";
         const dateStr = typeof recordDate === "string" ? recordDate.slice(0, 10) : "";
         if (fromFilter && dateStr && dateStr < fromFilter) return false;
         if (tillFilter && dateStr && dateStr > tillFilter) return false;
@@ -701,7 +716,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
       // and remap keys to match the table's predefined field IDs where possible
       const displayRows = data.map((row: any) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { id: _id, companyId: _cid, employeeId: _eid, managerId: _mid, avatarUrl: _av, ...rest } = row;
+        const { id: _id, companyId: _cid, employeeId: _eid, managerId: _mid, avatarUrl: _av, _rawPunchDate: _rpd, _rawDoj: _rdoj, ...rest } = row;
 
         if (tableFields.length === 0) return rest; // No predefined fields — return as-is
 
