@@ -58,18 +58,36 @@ function SectionIcon({ type }: { type: string }) {
   }
 }
 
-const EMPLOYEE_TABLE_COLUMNS = [
-  { key: "employeeId", label: "Employee ID" },
-  { key: "firstName", label: "First Name" },
-  { key: "lastName", label: "Last Name" },
-  { key: "email", label: "Email" },
-  { key: "department", label: "Department" },
-  { key: "designation", label: "Designation" },
-  { key: "status", label: "Status" },
-  { key: "joinDate", label: "Join Date" },
-];
+// Maps section field IDs → actual employee record keys (+ optional render hint)
+const FIELD_ID_TO_EMP_KEY: Record<string, { empKey: string; render?: "fullName" | "status" | "date" }> = {
+  employeeCode:   { empKey: "employeeId" },
+  employeeId:     { empKey: "employeeId" },
+  employeeName:   { empKey: "firstName", render: "fullName" },
+  firstName:      { empKey: "firstName" },
+  lastName:       { empKey: "lastName" },
+  email:          { empKey: "email" },
+  department:     { empKey: "department" },
+  designation:    { empKey: "designation" },
+  status:         { empKey: "status", render: "status" },
+  doj:            { empKey: "joinDate", render: "date" },
+  joinDate:       { empKey: "joinDate", render: "date" },
+  dateOfJoining:  { empKey: "joinDate", render: "date" },
+  location:       { empKey: "location" },
+  mobileNumber:   { empKey: "phone" },
+  mobile:         { empKey: "phone" },
+  phone:          { empKey: "phone" },
+  grade:          { empKey: "grade" },
+  manager:        { empKey: "manager" },
+  employeeType:   { empKey: "employeeType" },
+};
 
-function EmployeeDataTable({ filterValues }: { filterValues: Record<string, string> }) {
+function EmployeeDataTable({
+  filterValues,
+  sectionFields,
+}: {
+  filterValues: Record<string, string>;
+  sectionFields?: { id: string; label: string }[];
+}) {
   const { data: employees = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/employees"],
   });
@@ -92,6 +110,33 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
     if (locationVal && locationVal !== "all" && emp.location !== locationVal) return false;
     return true;
   });
+
+  // Build column list from section fields (if provided) or fall back to sensible defaults
+  const columns: { fieldId: string; empKey: string; label: string; render?: "fullName" | "status" | "date" }[] =
+    sectionFields && sectionFields.length > 0
+      ? sectionFields
+          .filter(f => FIELD_ID_TO_EMP_KEY[f.id])
+          .map(f => ({ fieldId: f.id, label: f.label, ...FIELD_ID_TO_EMP_KEY[f.id] }))
+      : [
+          { fieldId: "employeeId", empKey: "employeeId", label: "Employee ID" },
+          { fieldId: "employeeName", empKey: "firstName", label: "Name", render: "fullName" },
+          { fieldId: "designation", empKey: "designation", label: "Designation" },
+          { fieldId: "status", empKey: "status", label: "Status", render: "status" },
+        ];
+
+  const renderCell = (emp: any, col: typeof columns[0]) => {
+    if (col.render === "fullName") return `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "—";
+    if (col.render === "status") return (
+      <Badge variant={emp.status === "active" ? "default" : "secondary"} className="text-[10px]">
+        {emp[col.empKey] || "—"}
+      </Badge>
+    );
+    if (col.render === "date") {
+      const val = emp[col.empKey];
+      return val ? new Date(val).toLocaleDateString() : "—";
+    }
+    return emp[col.empKey] || "—";
+  };
 
   if (isLoading) {
     return (
@@ -116,8 +161,8 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b bg-muted/30">
-            {EMPLOYEE_TABLE_COLUMNS.map(col => (
-              <th key={col.key} className="text-left px-3 py-2.5 font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap">
+            {columns.map(col => (
+              <th key={col.fieldId} className="text-left px-3 py-2.5 font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap">
                 {col.label}
               </th>
             ))}
@@ -126,18 +171,9 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
         <tbody>
           {filtered.map((emp: any, idx: number) => (
             <tr key={emp.id} className={idx % 2 === 0 ? "bg-background" : "bg-muted/10"}>
-              {EMPLOYEE_TABLE_COLUMNS.map(col => (
-                <td key={col.key} className="px-3 py-2 border-b border-muted/30 whitespace-nowrap">
-                  {col.key === "status" ? (
-                    <Badge
-                      variant={emp.status === "active" ? "default" : "secondary"}
-                      className="text-[10px]"
-                    >
-                      {emp[col.key] || "—"}
-                    </Badge>
-                  ) : (
-                    <span>{emp[col.key] || "—"}</span>
-                  )}
+              {columns.map(col => (
+                <td key={col.fieldId} className="px-3 py-2 border-b border-muted/30 whitespace-nowrap">
+                  {renderCell(emp, col)}
                 </td>
               ))}
             </tr>
@@ -949,7 +985,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "table" &&
                section.id !== "errorLogs" && section.id !== "error-log-section" && (
                 isEmployeeListingPage && (section.id === "employee-list" || section.id === "employee-listing-section" || section.id === "employeeListingSection") ? (
-                  <EmployeeDataTable filterValues={formValues} />
+                  <EmployeeDataTable filterValues={formValues} sectionFields={section.fields} />
                 ) : (() => {
                   const populatedRows: any[] = sectionData[section.id] || [];
 
