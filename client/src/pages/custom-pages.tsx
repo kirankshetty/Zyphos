@@ -326,6 +326,19 @@ export default function CustomPagesPage() {
   const [syncingPrompt, setSyncingPrompt] = useState(false);
   const [syncingDesign, setSyncingDesign] = useState(false);
 
+  // Page scanner
+  type ScanIssue = {
+    id: string; severity: "error" | "warning";
+    title: string; description: string; section?: string;
+    fix?: { description: string; content?: any; eventBindings?: any[]; generationPrompt?: string };
+  };
+  const [scanResults, setScanResults] = useState<ScanIssue[]>([]);
+  const [scanSummary, setScanSummary] = useState("");
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanDone, setScanDone] = useState(false);
+  const [scanFixes, setScanFixes] = useState<Record<string, boolean>>({}); // issueId → applying
+  const [fixedIssues, setFixedIssues] = useState<Set<string>>(new Set());
+
   const [bindDialogOpen, setBindDialogOpen] = useState(false);
   const [bindElementId, setBindElementId] = useState("");
   const [bindEventType, setBindEventType] = useState("click");
@@ -432,6 +445,60 @@ export default function CustomPagesPage() {
     const auditPrompt = "Run a comprehensive audit of this page. Check all of the following and fix any issues found: (1) fields that describe conditional visibility in validation text but are missing conditionalOn, (2) event bindings whose elementId does not match any action button id, (3) required fields with no label or placeholder, (4) select fields missing options, (5) any structural problems. Return a fix if you find issues.";
     await sendAssistMessageWith(auditPrompt);
   }
+
+  async function runScan() {
+    if (!selectedPage || scanLoading) return;
+    setScanLoading(true);
+    setScanDone(false);
+    setScanResults([]);
+    setScanSummary("");
+    setFixedIssues(new Set());
+    try {
+      const res = await apiRequest("POST", `/api/custom-pages/${selectedPage.id}/scan`, {});
+      const data = await res.json();
+      setScanResults(data.issues || []);
+      setScanSummary(data.summary || "");
+      setScanDone(true);
+    } catch {
+      setScanSummary("Scan failed — please try again.");
+      setScanDone(true);
+    } finally {
+      setScanLoading(false);
+    }
+  }
+
+  async function applyIssueFix(issue: ScanIssue) {
+    if (!selectedPage || !issue.fix) return;
+    setScanFixes(prev => ({ ...prev, [issue.id]: true }));
+    try {
+      const payload: Record<string, any> = {};
+      if (issue.fix.content) payload.content = issue.fix.content;
+      if (issue.fix.eventBindings) payload.eventBindings = issue.fix.eventBindings;
+      if (issue.fix.generationPrompt) payload.generationPrompt = issue.fix.generationPrompt;
+      const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, payload);
+      const updated = await res.json();
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+      setSelectedPage(updated);
+      if (updated.content) { setEditContent(updated.content); setJsonText(JSON.stringify(updated.content, null, 2)); setJsonError(false); }
+      if (issue.fix.eventBindings) setEditEventBindings(issue.fix.eventBindings);
+      if (issue.fix.generationPrompt) setEditGenerationPrompt(issue.fix.generationPrompt);
+      setFixedIssues(prev => new Set([...prev, issue.id]));
+      toast({ title: `Fixed: ${issue.fix.description}` });
+    } catch (err: any) {
+      toast({ title: "Fix failed", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setScanFixes(prev => ({ ...prev, [issue.id]: false }));
+    }
+  }
+
+  // Auto-scan when the Preview tab is opened (once per page selection)
+  useEffect(() => {
+    if (editTab === "preview" && selectedPage && !scanDone && !scanLoading) {
+      runScan();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editTab, selectedPage?.id]);
 
   async function syncPromptFromDesign() {
     if (!selectedPage) return;
@@ -582,6 +649,10 @@ export default function CustomPagesPage() {
   function openEditor(page: CustomPage) {
     setSelectedPage(page);
     setAssistMessages([]);
+    setScanResults([]);
+    setScanSummary("");
+    setScanDone(false);
+    setFixedIssues(new Set());
     setAssistInput("");
     setAssistFixes({});
     setAssistApplying(null);
@@ -1259,19 +1330,111 @@ export default function CustomPagesPage() {
 
               {/* AI Page Assistant */}
               <Card className="border-purple-200 dark:border-purple-900">
-                <CardContent className="p-4">
-                  <div className="flex items-center gap-2 mb-3">
-                    <Bot className="h-4 w-4 text-purple-600" />
-                    <h3 className="text-sm font-semibold">AI Page Assistant</h3>
-                    <span className="text-xs text-muted-foreground ml-auto">Ask anything about this page's structure, bindings, or behaviour</span>
+                <CardContent className="p-4 space-y-4">
+                  {/* Scanner Section */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-3">
+                      <ScanSearch className="h-4 w-4 text-purple-600" />
+                      <h3 className="text-sm font-semibold">Page Health Check</h3>
+                      <div className="ml-auto flex items-center gap-2">
+                        {scanDone && (
+                          <span className={`text-xs font-medium ${scanResults.filter(i => i.severity === "error" && !fixedIssues.has(i.id)).length > 0 ? "text-red-600" : "text-green-600"}`}>
+                            {scanResults.filter(i => !fixedIssues.has(i.id)).length === 0 ? "✓ All clear" : scanSummary}
+                          </span>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2.5 text-xs gap-1.5"
+                          onClick={runScan}
+                          disabled={scanLoading}
+                          data-testid="button-run-scan"
+                        >
+                          {scanLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCcw className="h-3 w-3" />}
+                          {scanLoading ? "Scanning…" : "Re-scan"}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Scan results */}
+                    {scanLoading && (
+                      <div className="rounded-lg border bg-muted/20 p-4 flex items-center gap-3 text-xs text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin text-purple-600 flex-shrink-0" />
+                        Scanning page configuration for issues…
+                      </div>
+                    )}
+
+                    {scanDone && !scanLoading && (
+                      <div className="space-y-2">
+                        {scanResults.filter(i => !fixedIssues.has(i.id)).length === 0 ? (
+                          <div className="rounded-lg border border-green-200 bg-green-50 dark:bg-green-950/20 dark:border-green-900 p-3 flex items-center gap-2.5 text-xs text-green-800 dark:text-green-200">
+                            <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-green-600" />
+                            No issues found — this page is fully configured correctly.
+                          </div>
+                        ) : (
+                          scanResults.filter(i => !fixedIssues.has(i.id)).map(issue => (
+                            <div key={issue.id} className={`rounded-lg border p-3 space-y-1.5 ${
+                              issue.severity === "error"
+                                ? "border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-900"
+                                : "border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-900"
+                            }`} data-testid={`issue-card-${issue.id}`}>
+                              <div className="flex items-start gap-2">
+                                <Badge variant="outline" className={`text-[10px] px-1.5 py-0 mt-0.5 flex-shrink-0 ${
+                                  issue.severity === "error" ? "border-red-400 text-red-700 bg-red-100 dark:bg-red-900/40 dark:text-red-300" : "border-amber-400 text-amber-700 bg-amber-100 dark:bg-amber-900/40 dark:text-amber-300"
+                                }`}>
+                                  {issue.severity === "error" ? "Error" : "Warning"}
+                                </Badge>
+                                <span className="text-xs font-medium leading-tight">{issue.title}</span>
+                              </div>
+                              {issue.section && (
+                                <p className="text-[10px] text-muted-foreground ml-8">Affects: {issue.section}</p>
+                              )}
+                              <p className="text-xs text-muted-foreground leading-relaxed ml-8">{issue.description}</p>
+                              {issue.fix && (
+                                <div className="ml-8 pt-0.5">
+                                  <Button
+                                    size="sm"
+                                    className={`h-6 px-2.5 text-[11px] gap-1 ${
+                                      issue.severity === "error"
+                                        ? "bg-red-600 hover:bg-red-700 text-white"
+                                        : "bg-amber-600 hover:bg-amber-700 text-white"
+                                    }`}
+                                    onClick={() => applyIssueFix(issue)}
+                                    disabled={!!scanFixes[issue.id]}
+                                    data-testid={`button-fix-issue-${issue.id}`}
+                                  >
+                                    {scanFixes[issue.id] ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Wrench className="h-2.5 w-2.5" />}
+                                    {scanFixes[issue.id] ? "Fixing…" : `Fix: ${issue.fix.description}`}
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
 
+                  {/* Divider */}
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-px bg-border" />
+                    <span className="text-[10px] text-muted-foreground">Ask the assistant</span>
+                    <div className="flex-1 h-px bg-border" />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center gap-2 mb-3">
+                      <Bot className="h-4 w-4 text-purple-600" />
+                      <h3 className="text-sm font-semibold">AI Assistant</h3>
+                      <span className="text-xs text-muted-foreground ml-auto">Follow-up questions or custom fixes</span>
+                    </div>
+
                   {/* Message history */}
-                  <div className="rounded-lg border bg-muted/20 p-3 mb-3 min-h-[80px] max-h-60 overflow-y-auto space-y-3">
+                  <div className="rounded-lg border bg-muted/20 p-3 mb-3 min-h-[60px] max-h-48 overflow-y-auto space-y-3">
                     {assistMessages.length === 0 ? (
-                      <div className="text-center text-xs text-muted-foreground py-4">
-                        <MessageSquare className="h-6 w-6 mx-auto mb-1.5 opacity-40" />
-                        Try: "Are there any issues with this page?" · "Are all bindings configured?" · "Fix conditional field visibility"
+                      <div className="text-center text-xs text-muted-foreground py-3">
+                        <MessageSquare className="h-5 w-5 mx-auto mb-1.5 opacity-40" />
+                        Ask about a specific section, binding, or behaviour
                       </div>
                     ) : (
                       assistMessages.map((msg, i) => (
@@ -1464,6 +1627,7 @@ export default function CustomPagesPage() {
                       </div>
                     </div>
                   </TooltipProvider>
+                  </div>{/* end Ask the assistant section */}
                 </CardContent>
               </Card>
             </TabsContent>

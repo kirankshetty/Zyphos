@@ -2825,6 +2825,80 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     }
   });
 
+  // Page Scanner — structured issue detection with auto-fix payloads
+  app.post("/api/custom-pages/:id/scan", requireAdmin, async (req, res) => {
+    const page = await storage.getCustomPage(req.params.id);
+    if (!page) return res.status(404).json({ message: "Page not found" });
+    try {
+      const openai = getOpenAIClient();
+      const agentRows = await db.execute(sql`SELECT id, name FROM ai_agents ORDER BY name`);
+      const pageRows = await db.execute(sql`SELECT id, name, slug FROM custom_pages ORDER BY name`);
+      const agentRegistry = (agentRows.rows as any[]).map(r => `id:"${r.id}" name:"${r.name}"`).join("\n");
+      const pageCtx = JSON.stringify({ content: page.content, eventBindings: page.eventBindings }, null, 2);
+
+      const systemPrompt = `You are a page configuration auditor for AgentHR. Scan the page definition below and return ONLY a JSON object listing every issue found. Be thorough — check every binding, every field, every section.
+
+PAGE DEFINITION:
+${pageCtx}
+
+AVAILABLE AGENTS:
+${agentRegistry}
+
+RULES TO CHECK — for each rule, find all violations:
+
+BINDING CHECKS:
+1. elementId mismatch: every binding's elementId must exactly match a button "id" in the page content actions arrays. If it matches only the label text (e.g. "Import Data") but not the id (e.g. "importDataButton"), it silently never fires. → severity: "error"
+2. Missing outputSectionId: if a button is described as importing/parsing a file to populate a table/section, its binding MUST have outputSectionId set. Without it, clicking opens a modal and data never reaches the page. → severity: "error"  
+3. Missing outputTransform: if a binding has outputSectionId pointing to a Field Mapping table (fields like extractedField + systemFieldMapping), it MUST have outputTransform: "extractFieldKeys". Without it, the table shows raw employee records instead of field names. → severity: "error"
+4. Wrong targetId: if the targetId doesn't match any known agent id (from the AVAILABLE AGENTS list), the binding references a non-existent agent. → severity: "error"
+5. Missing binding: if a button exists in the content with no event binding at all, list it. → severity: "warning"
+
+FIELD CHECKS:
+6. Conditional visibility in validation text: if a field has text in its validation/placeholder/description describing when it should appear ("only visible when X = Y"), but is MISSING conditionalOn, that is a bug. → severity: "error"
+7. Required fields with no label: any field marked required: true with no label. → severity: "warning"
+8. Select fields with empty options: any field type "select" with options: [] or missing options. → severity: "warning"
+
+SECTION CHECKS:
+9. Empty sections: sections with no fields and no items. → severity: "warning"
+
+For each issue, provide a ready-to-apply fix in the "fix" object if possible. The fix can include "content" (full updated content), "eventBindings" (full updated array), or both. Each fix must be complete (not partial).
+
+RESPOND ONLY with this JSON (no prose, no markdown):
+{
+  "issues": [
+    {
+      "id": "unique-kebab-id",
+      "severity": "error" | "warning",
+      "title": "Short title (max 8 words)",
+      "description": "One sentence: what is wrong, why it matters",
+      "section": "which section/button this affects",
+      "fix": {
+        "description": "Short fix label",
+        "content": { ...complete content if changed... },
+        "eventBindings": [ ...complete bindings array if changed... ]
+      }
+    }
+  ],
+  "summary": "X errors, Y warnings found" | "No issues found"
+}
+
+If no issues are found, return { "issues": [], "summary": "No issues found" }`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: systemPrompt }],
+        response_format: { type: "json_object" },
+        max_tokens: 4096,
+      });
+      const raw = response.choices[0]?.message?.content || "{}";
+      let parsed: any = {};
+      try { parsed = JSON.parse(raw); } catch { parsed = { issues: [], summary: "Scan failed" }; }
+      res.json({ issues: parsed.issues || [], summary: parsed.summary || "" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // Page Assistant — diagnose, explain, and auto-fix custom page definitions
   app.post("/api/custom-pages/:id/assist", requireAdmin, async (req, res) => {
     const page = await storage.getCustomPage(req.params.id);
