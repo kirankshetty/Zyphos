@@ -352,16 +352,6 @@ function FieldMappingTable({
           {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
           Save Mapping
         </Button>
-        <Button
-          size="sm"
-          onClick={onConfirm}
-          disabled={confirmDisabled || visibleRows.length === 0}
-          className="gap-1.5"
-          data-testid="button-confirm-mapping"
-        >
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Confirm Mapping
-        </Button>
       </div>
     </div>
   );
@@ -931,7 +921,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 </div>
               )}
 
-              {section.type === "table" && (
+              {section.type === "table" &&
+               section.id !== "errorLogs" && section.id !== "error-log-section" && (
                 isEmployeeListingPage && section.id === "employee-list" ? (
                   <EmployeeDataTable filterValues={formValues} />
                 ) : (() => {
@@ -1045,7 +1036,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 })()
               )}
 
-              {(section.type === "cards" || section.type === "stats") && section.items && (
+              {(section.type === "cards" || section.type === "stats") && section.items &&
+               section.id !== "progressSection" && section.id !== "progress-section" && (
                 <div className={`grid gap-3 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
                   {section.items.map((item: any) => {
                     const bg = colorMap[item.color] || colorMap.blue;
@@ -1062,9 +1054,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
               {section.type === "actions" && section.actions && (
                 <div className="flex gap-2 flex-wrap">
                   {section.actions.map((action: any) => {
-                    const isConfirm = action.id === "confirm-button";
-                    const isLoading = isConfirm ? importLoading || agentMutation.isPending : agentMutation.isPending;
-                    const needsFile = isConfirm && pageHasFileField && !getUploadedFile();
+                    const isImportAction = action.id === "confirm-button" || action.id === "confirmImport" ||
+                      (action.id || "").toLowerCase().includes("confirmi");
+                    const isLoading = isImportAction
+                      ? importLoading || agentMutation.isPending
+                      : agentMutation.isPending;
+                    const needsFile = isImportAction && pageHasFileField && !getUploadedFile();
                     return (
                       <Button
                         key={action.id}
@@ -1113,68 +1108,71 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 </div>
               )}
 
-              {section.type === "text" && (
-                <>
-                  {section.id === "progress-section" && importResult ? (
-                    <div className="space-y-2">
+              {/* Import Progress section — rendered by ID regardless of declared type */}
+              {(() => {
+                const isProgressSec = section.id === "progressSection" || section.id === "progress-section";
+                const isErrorSec = section.id === "errorLogs" || section.id === "error-log-section";
+                if (!isProgressSec && !isErrorSec) return null;
+
+                if (isProgressSec) {
+                  if (importLoading) return (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Importing employees, please wait…
+                    </div>
+                  );
+                  if (importResult) return (
+                    <div className="space-y-1 py-1">
                       <div className={`flex items-center gap-2 text-sm font-medium ${importResult.failed === 0 ? "text-green-600 dark:text-green-400" : "text-amber-600 dark:text-amber-400"}`}>
                         <CheckCircle2 className="w-4 h-4" />
                         {importResult.created} of {importResult.total} employee{importResult.total !== 1 ? "s" : ""} imported successfully
                       </div>
                       {importResult.failed > 0 && (
-                        <p className="text-xs text-muted-foreground">{importResult.failed} row{importResult.failed !== 1 ? "s" : ""} skipped due to errors</p>
+                        <p className="text-xs text-muted-foreground">{importResult.failed} row{importResult.failed !== 1 ? "s" : ""} skipped due to errors — see Error Logs below</p>
                       )}
                     </div>
-                  ) : section.id === "progress-section" && importLoading ? (
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Importing employees...
+                  );
+                  return (
+                    <p className="text-sm text-muted-foreground py-1">Import progress will appear here after you click Confirm Import.</p>
+                  );
+                }
+
+                if (isErrorSec) {
+                  if (!importResult) return (
+                    <p className="text-sm text-muted-foreground py-1">Error logs will appear here after import completes.</p>
+                  );
+                  if (importResult.errors.length === 0) return (
+                    <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400 py-1">
+                      <CheckCircle2 className="w-4 h-4" />
+                      No errors — all rows imported successfully
                     </div>
-                  ) : section.id === "error-log-section" && importResult ? (
-                    importResult.errors.length > 0 ? (
-                      <div className="space-y-3">
-                        <div className="flex items-center gap-2 text-sm font-medium text-destructive">
-                          <XCircle className="w-4 h-4" />
-                          {importResult.errors.length} error{importResult.errors.length !== 1 ? "s" : ""} found
-                        </div>
-                        <div className="max-h-36 overflow-y-auto space-y-1">
-                          {importResult.errors.slice(0, 20).map((err, i) => (
-                            <p key={i} className="text-xs text-destructive/80 bg-destructive/5 rounded px-2 py-1">{err}</p>
-                          ))}
-                          {importResult.errors.length > 20 && (
-                            <p className="text-xs text-muted-foreground px-2">...and {importResult.errors.length - 20} more</p>
-                          )}
-                        </div>
-                        {importResult.headerMapping && (
-                          <div className="border rounded-md overflow-hidden text-xs">
-                            <div className="bg-muted/50 px-3 py-1.5 font-medium text-muted-foreground">
-                              Column Mapping (detected by DataPicker Agent)
-                            </div>
-                            <div className="divide-y max-h-32 overflow-y-auto">
-                              {Object.entries(importResult.headerMapping).map(([col, field]) => (
-                                <div key={col} className="flex items-center justify-between px-3 py-1.5">
-                                  <span className="text-muted-foreground truncate">{col}</span>
-                                  {field ? (
-                                    <span className="text-green-600 dark:text-green-400 font-mono">{field}</span>
-                                  ) : (
-                                    <span className="text-amber-500">unmapped</span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
+                  );
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2 text-sm font-medium text-destructive">
+                        <XCircle className="w-4 h-4" />
+                        {importResult.errors.length} error{importResult.errors.length !== 1 ? "s" : ""} found
+                      </div>
+                      <div className="max-h-48 overflow-y-auto space-y-1">
+                        {importResult.errors.slice(0, 30).map((err, i) => (
+                          <p key={i} className="text-xs text-destructive/80 bg-destructive/5 rounded px-2 py-1">{err}</p>
+                        ))}
+                        {importResult.errors.length > 30 && (
+                          <p className="text-xs text-muted-foreground px-2">…and {importResult.errors.length - 30} more</p>
                         )}
                       </div>
-                    ) : (
-                      <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
-                        <CheckCircle2 className="w-4 h-4" />
-                        No errors — all rows imported successfully
-                      </div>
-                    )
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{section.content || section.text || (pageHasFileField ? "Upload a file and click Confirm to see results here." : section.title || "")}</p>
-                  )}
-                </>
+                    </div>
+                  );
+                }
+
+                return null;
+              })()}
+
+              {/* Skip default rendering for progress/error sections — handled above */}
+              {section.id !== "progressSection" && section.id !== "progress-section" &&
+               section.id !== "errorLogs" && section.id !== "error-log-section" &&
+               section.type === "text" && (
+                <p className="text-sm text-muted-foreground">{section.content || section.text || (pageHasFileField ? "Upload a file and click Confirm to see results here." : section.title || "")}</p>
               )}
             </CardContent>
           </Card>
