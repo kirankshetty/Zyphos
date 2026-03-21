@@ -2830,70 +2830,211 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     const page = await storage.getCustomPage(req.params.id);
     if (!page) return res.status(404).json({ message: "Page not found" });
     try {
-      const openai = getOpenAIClient();
+      const content = page.content as any;
+      const bindings: any[] = (page.eventBindings as any[]) || [];
+      const sections: any[] = content?.sections || [];
+
+      // ── Layer 1: DETERMINISTIC checks (precise, surgical, no AI hallucination) ──────
+      const deterministicIssues: any[] = [];
+
+      // Collect all action definitions from page content
+      const allActions: { id: string; label: string; sectionId: string; sectionTitle: string }[] = [];
+      for (const section of sections) {
+        for (const action of (section.actions || [])) {
+          allActions.push({ id: action.id, label: action.label || "", sectionId: section.id, sectionTitle: section.title || section.id });
+        }
+      }
+      const allActionIds = new Set(allActions.map(a => a.id));
+
+      // D1: elementId mismatch — binding references a button id that doesn't exist in content
+      for (const binding of bindings) {
+        if (!allActionIds.has(binding.elementId)) {
+          // Try to find intended action by label or partial id match
+          const needle = binding.elementId.toLowerCase().replace(/[_\-\s]/g, "");
+          const intended = allActions.find(a =>
+            a.label.toLowerCase().replace(/[_\-\s]/g, "") === needle ||
+            a.id.toLowerCase().replace(/[_\-\s]/g, "") === needle ||
+            needle.includes(a.id.toLowerCase().replace(/[_\-\s]/g, "").substring(0, 5))
+          );
+          const fixedBindings = bindings.map(b =>
+            b.elementId === binding.elementId && b.targetId === binding.targetId
+              ? { ...b, elementId: intended ? intended.id : b.elementId }
+              : b
+          );
+          deterministicIssues.push({
+            id: `elementid-mismatch-${binding.elementId}`,
+            severity: "error",
+            title: `Button ID mismatch: "${binding.elementId}"`,
+            description: `Binding for "${binding.targetName || binding.elementId}" uses elementId "${binding.elementId}" which doesn't match any button in the page. ${intended ? `The correct button id is "${intended.id}".` : "No matching button found."} This binding silently never fires.`,
+            section: binding.targetName || binding.elementId,
+            ...(intended ? { fix: { description: `Fix elementId to "${intended.id}"`, eventBindings: fixedBindings } } : {}),
+          });
+        }
+      }
+
+      // D2: Missing outputSectionId on agent bindings that live in sections with file upload fields
+      const fileUploadSectionIds = new Set(
+        sections.filter((s: any) => s.fields?.some((f: any) => f.type === "file")).map((s: any) => s.id)
+      );
+      for (const section of sections) {
+        if (!fileUploadSectionIds.has(section.id)) continue;
+        for (const action of (section.actions || [])) {
+          const binding = bindings.find(b => b.elementId === action.id);
+          if (binding && binding.targetType === "agent" && !binding.outputSectionId) {
+            const targetSection = sections.find((s: any) =>
+              s.id !== section.id && (s.type === "table" || s.type === "listing" || s.type === "form")
+            );
+            const targetSectionId = targetSection?.id || "fieldMapping";
+            const fixedBindings = bindings.map(b =>
+              b.elementId === action.id ? { ...b, outputSectionId: targetSectionId } : b
+            );
+            deterministicIssues.push({
+              id: `missing-outputsectionid-${action.id}`,
+              severity: "error",
+              title: `"${action.label || action.id}" missing outputSectionId`,
+              description: `This agent binding has no outputSectionId. When clicked, it opens a file-upload modal instead of using the file already on the page and routing data inline. Agent output never reaches the page.`,
+              section: `${section.title || section.id} › ${action.label || action.id}`,
+              fix: {
+                description: `Set outputSectionId → "${targetSectionId}"`,
+                eventBindings: fixedBindings,
+              },
+            });
+          }
+        }
+      }
+
+      // D3: Missing outputTransform:extractFieldKeys for field-mapping table targets
+      for (const binding of bindings) {
+        if (binding.outputSectionId && !binding.outputTransform) {
+          const targetSection = sections.find((s: any) => s.id === binding.outputSectionId);
+          if (targetSection) {
+            const isFieldMappingTable = targetSection.fields?.some((f: any) =>
+              ["extract", "mapping", "field", "system"].some(kw => (f.id || "").toLowerCase().includes(kw) || (f.label || "").toLowerCase().includes(kw))
+            );
+            if (isFieldMappingTable) {
+              const fixedBindings = bindings.map(b =>
+                b.elementId === binding.elementId ? { ...b, outputTransform: "extractFieldKeys" } : b
+              );
+              deterministicIssues.push({
+                id: `missing-outputtransform-${binding.elementId}`,
+                severity: "error",
+                title: `"${binding.elementId}" missing outputTransform`,
+                description: `Binding targets a field-mapping table but lacks outputTransform:"extractFieldKeys". Without it, the table shows raw employee records instead of one row per extracted field name.`,
+                section: binding.elementId,
+                fix: {
+                  description: `Add outputTransform: "extractFieldKeys"`,
+                  eventBindings: fixedBindings,
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // D4: Wrong agent targetId — references a non-existent agent
       const agentRows = await db.execute(sql`SELECT id, name FROM ai_agents ORDER BY name`);
-      const pageRows = await db.execute(sql`SELECT id, name, slug FROM custom_pages ORDER BY name`);
-      const agentRegistry = (agentRows.rows as any[]).map(r => `id:"${r.id}" name:"${r.name}"`).join("\n");
+      const agentKnownIds = new Set((agentRows.rows as any[]).map((r: any) => r.id));
+      for (const binding of bindings) {
+        if (binding.targetType === "agent" && !agentKnownIds.has(binding.targetId)) {
+          deterministicIssues.push({
+            id: `wrong-targetid-${binding.elementId}`,
+            severity: "error",
+            title: `"${binding.targetName || binding.elementId}" agent not found`,
+            description: `Binding references agent ID "${binding.targetId}" which does not exist. The agent may have been deleted or the ID was entered incorrectly.`,
+            section: binding.elementId,
+          });
+        }
+      }
+
+      // D5: Buttons with no binding at all
+      for (const action of allActions) {
+        const hasBinding = bindings.some(b => b.elementId === action.id);
+        if (!hasBinding) {
+          deterministicIssues.push({
+            id: `no-binding-${action.id}`,
+            severity: "warning",
+            title: `"${action.label || action.id}" has no event binding`,
+            description: `This button has no event binding configured. Clicking it shows a "No action bound" toast and does nothing.`,
+            section: action.sectionTitle,
+          });
+        }
+      }
+
+      // ── Layer 2: AI scan — field/section checks only (no binding checks) ──────────
+      const agentRegistry = (agentRows.rows as any[]).map((r: any) => `id:"${r.id}" name:"${r.name}"`).join("\n");
       const pageCtx = JSON.stringify({ content: page.content, eventBindings: page.eventBindings }, null, 2);
 
-      const systemPrompt = `You are a page configuration auditor for AgentHR. Scan the page definition below and return ONLY a JSON object listing every issue found. Be thorough — check every binding, every field, every section.
+      const aiPrompt = `You are a page configuration auditor for AgentHR. The deterministic scanner has already handled all event binding checks (elementId, outputSectionId, outputTransform, wrong agent IDs). Do NOT report those.
+
+Your job is to check FIELD and SECTION issues only:
+
+FIELD CHECKS:
+1. Conditional visibility described in text but missing conditionalOn: if a field's label/placeholder/description says "only shown when X = Y" or "visible if Z is selected" but the field is MISSING a "conditionalOn" property — this is a bug, the field is always shown. → severity: "error"
+2. Required fields with no label (required:true but label is empty or absent). → severity: "warning"  
+3. Select fields with empty or missing options (type:"select" with options:[] or no options). → severity: "warning"
+
+SECTION CHECKS:
+4. Sections with no fields AND no items AND no actions — pure empty sections. → severity: "warning"
 
 PAGE DEFINITION:
 ${pageCtx}
 
-AVAILABLE AGENTS:
-${agentRegistry}
+IMPORTANT RULE: If you return "eventBindings" in any fix, you MUST include EVERY existing binding in full, preserving ALL properties (elementId, targetId, targetName, outputSectionId, outputTransform, description). Never omit or strip any property. If you are only fixing content (field/section issues), do NOT include "eventBindings" in the fix at all — only include "content".
 
-RULES TO CHECK — for each rule, find all violations:
-
-BINDING CHECKS:
-1. elementId mismatch: every binding's elementId must exactly match a button "id" in the page content actions arrays. If it matches only the label text (e.g. "Import Data") but not the id (e.g. "importDataButton"), it silently never fires. → severity: "error"
-2. Missing outputSectionId: if a button is described as importing/parsing a file to populate a table/section, its binding MUST have outputSectionId set. Without it, clicking opens a modal and data never reaches the page. → severity: "error"  
-3. Missing outputTransform: if a binding has outputSectionId pointing to a Field Mapping table (fields like extractedField + systemFieldMapping), it MUST have outputTransform: "extractFieldKeys". Without it, the table shows raw employee records instead of field names. → severity: "error"
-4. Wrong targetId: if the targetId doesn't match any known agent id (from the AVAILABLE AGENTS list), the binding references a non-existent agent. → severity: "error"
-5. Missing binding: if a button exists in the content with no event binding at all, list it. → severity: "warning"
-
-FIELD CHECKS:
-6. Conditional visibility in validation text: if a field has text in its validation/placeholder/description describing when it should appear ("only visible when X = Y"), but is MISSING conditionalOn, that is a bug. → severity: "error"
-7. Required fields with no label: any field marked required: true with no label. → severity: "warning"
-8. Select fields with empty options: any field type "select" with options: [] or missing options. → severity: "warning"
-
-SECTION CHECKS:
-9. Empty sections: sections with no fields and no items. → severity: "warning"
-
-For each issue, provide a ready-to-apply fix in the "fix" object if possible. The fix can include "content" (full updated content), "eventBindings" (full updated array), or both. Each fix must be complete (not partial).
-
-RESPOND ONLY with this JSON (no prose, no markdown):
+RESPOND ONLY with JSON (no prose, no markdown fences):
 {
   "issues": [
     {
       "id": "unique-kebab-id",
       "severity": "error" | "warning",
       "title": "Short title (max 8 words)",
-      "description": "One sentence: what is wrong, why it matters",
-      "section": "which section/button this affects",
+      "description": "One sentence: what is wrong and why it matters",
+      "section": "which section/field this affects",
       "fix": {
         "description": "Short fix label",
-        "content": { ...complete content if changed... },
-        "eventBindings": [ ...complete bindings array if changed... ]
+        "content": { ...complete updated content object... }
       }
     }
   ],
-  "summary": "X errors, Y warnings found" | "No issues found"
+  "summary": "ignored — calculated server-side"
 }
 
-If no issues are found, return { "issues": [], "summary": "No issues found" }`;
+If no field/section issues found, return: { "issues": [] }`;
 
+      const openai = getOpenAIClient();
       const response = await openai.chat.completions.create({
         model: "gpt-4o",
-        messages: [{ role: "user", content: systemPrompt }],
+        messages: [{ role: "user", content: aiPrompt }],
         response_format: { type: "json_object" },
         max_tokens: 4096,
       });
       const raw = response.choices[0]?.message?.content || "{}";
-      let parsed: any = {};
-      try { parsed = JSON.parse(raw); } catch { parsed = { issues: [], summary: "Scan failed" }; }
-      res.json({ issues: parsed.issues || [], summary: parsed.summary || "" });
+      let aiParsed: any = {};
+      try { aiParsed = JSON.parse(raw); } catch { aiParsed = { issues: [] }; }
+
+      // Strip any eventBindings from AI fixes to prevent accidental data loss
+      const aiIssues = (aiParsed.issues || []).map((i: any) => {
+        if (i.fix?.eventBindings) {
+          const { eventBindings, ...fixWithoutBindings } = i.fix;
+          return { ...i, fix: fixWithoutBindings };
+        }
+        return i;
+      });
+
+      // Merge: deterministic first (highest trust), then AI (de-duplicated)
+      const deterministicIds = new Set(deterministicIssues.map(i => i.id));
+      const allIssues = [
+        ...deterministicIssues,
+        ...aiIssues.filter((i: any) => !deterministicIds.has(i.id)),
+      ];
+
+      const errorCount = allIssues.filter((i: any) => i.severity === "error").length;
+      const warnCount = allIssues.filter((i: any) => i.severity === "warning").length;
+      const summary = allIssues.length === 0
+        ? "No issues found"
+        : [errorCount > 0 ? `${errorCount} error${errorCount !== 1 ? "s" : ""}` : "", warnCount > 0 ? `${warnCount} warning${warnCount !== 1 ? "s" : ""}` : ""].filter(Boolean).join(", ");
+
+      res.json({ issues: allIssues, summary });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -3000,6 +3141,7 @@ KNOWN CORRECTIONS LEARNED (apply these lessons when diagnosing):
 3. Event bindings MUST use "elementId" matching the button's actual "id" (e.g. "import-data-button"), NOT the label text (e.g. "Import Data"). Label-text elementIds silently fail.
 4. File-import buttons that should populate a section (e.g. "Import Data" → "Field Mapping") MUST have "outputSectionId" set in their event binding. Without it, clicking the button opens a redundant file-upload modal and the output NEVER reaches the target section. Simply changing the elementId is not sufficient.
 5. When fixing a data-import button binding, always verify BOTH: (a) elementId matches the button's id exactly, AND (b) outputSectionId is set to the target section's id.
+6. CRITICAL — NEVER strip properties from existing event bindings when generating a fix. When you return "eventBindings" in a fix, you MUST preserve every property of every existing binding including "outputSectionId", "outputTransform", "description", and all other fields. Only modify the specific property you are fixing; copy all others verbatim from the current page definition shown above. Stripping "outputSectionId" causes the modal to reappear; stripping "outputTransform" causes raw records to show in field-mapping tables.
 
 YOUR CAPABILITIES:
 - Explain what each section, field, or button does

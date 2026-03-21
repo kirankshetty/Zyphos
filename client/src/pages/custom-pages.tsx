@@ -473,7 +473,20 @@ export default function CustomPagesPage() {
     try {
       const payload: Record<string, any> = {};
       if (issue.fix.content) payload.content = issue.fix.content;
-      if (issue.fix.eventBindings) payload.eventBindings = issue.fix.eventBindings;
+      if (issue.fix.eventBindings) {
+        // Safety merge: for each incoming binding, spread the existing binding first
+        // so no property (outputSectionId, outputTransform, etc.) can be silently lost
+        const existing: any[] = (selectedPage.eventBindings as any[]) || [];
+        const merged = issue.fix.eventBindings.map((incoming: any) => {
+          const existingBinding = existing.find(e => e.elementId === incoming.elementId && e.targetId === incoming.targetId)
+            || existing.find(e => e.elementId === incoming.elementId);
+          return existingBinding ? { ...existingBinding, ...incoming } : incoming;
+        });
+        // Also keep any existing bindings not touched by this fix
+        const touchedIds = new Set(issue.fix.eventBindings.map((b: any) => b.elementId));
+        const untouched = existing.filter(e => !touchedIds.has(e.elementId));
+        payload.eventBindings = [...merged, ...untouched];
+      }
       if (issue.fix.generationPrompt) payload.generationPrompt = issue.fix.generationPrompt;
       const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, payload);
       const updated = await res.json();
@@ -608,7 +621,18 @@ export default function CustomPagesPage() {
     try {
       const payload: Record<string, any> = {};
       if (fix.content) payload.content = fix.content;
-      if (fix.eventBindings) payload.eventBindings = fix.eventBindings;
+      if (fix.eventBindings) {
+        // Safety merge: preserve ALL properties from existing bindings so AI fixes can't strip outputSectionId/outputTransform
+        const existing: any[] = (selectedPage.eventBindings as any[]) || [];
+        const merged = fix.eventBindings.map((incoming: any) => {
+          const existingBinding = existing.find(e => e.elementId === incoming.elementId && e.targetId === incoming.targetId)
+            || existing.find(e => e.elementId === incoming.elementId);
+          return existingBinding ? { ...existingBinding, ...incoming } : incoming;
+        });
+        const touchedIds = new Set(fix.eventBindings.map((b: any) => b.elementId));
+        const untouched = existing.filter(e => !touchedIds.has(e.elementId));
+        payload.eventBindings = [...merged, ...untouched];
+      }
       if (fix.generationPrompt) payload.generationPrompt = fix.generationPrompt;
       const res = await apiRequest("PATCH", `/api/custom-pages/${selectedPage.id}`, payload);
       const updated = await res.json();
