@@ -551,12 +551,20 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
     const uploadedFile = getUploadedFile();
 
-    if (uploadedFile && actionId === "confirm-button") {
+    const isImportConfirm = actionId === "confirm-button" || actionId === "confirmImport" ||
+      actionId.toLowerCase().includes("confirmi");
+
+    if (uploadedFile && isImportConfirm) {
       setImportLoading(true);
       setImportResult(null);
       try {
         const fd = new FormData();
         fd.append("file", uploadedFile.file);
+        // Pass the user-defined field mapping so the server uses it instead of guessing
+        const fieldMappingRows = sectionData["fieldMapping"] || [];
+        if (fieldMappingRows.length > 0) {
+          fd.append("fieldMapping", JSON.stringify(fieldMappingRows));
+        }
         const response = await fetch("/api/employees/import", {
           method: "POST",
           body: fd,

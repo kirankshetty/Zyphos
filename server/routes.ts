@@ -979,6 +979,60 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         return res.status(400).json({ message: "No data rows found in the file" });
       }
 
+      // Translate system field option keys to actual employee object property names
+      const SYSTEM_KEY_TO_FIELD: Record<string, string> = {
+        employeeCode: "employeeId",
+        firstName: "firstName",
+        lastName: "lastName",
+        fullName: "fullName",
+        email: "email",
+        phone: "phone",
+        department: "department",
+        designation: "designation",
+        grade: "grade",
+        joinDate: "joinDate",
+        dateOfBirth: "dateOfBirth",
+        gender: "gender",
+        location: "location",
+        employeeType: "employmentType",
+        pan: "pan",
+        aadhaar: "aadhaar",
+        uan: "uan",
+        accountHolderName: "accountHolderName",
+        bankName: "bankName",
+        bankAccount: "bankAccount",
+        ifscCode: "ifscCode",
+        presentAddress: "presentAddress",
+        permanentAddress: "permanentAddress",
+        cityState: "cityState",
+        bloodGroup: "bloodGroup",
+        fatherName: "fatherName",
+        nationality: "nationality",
+        ctc: "salary",
+        basicSalary: "salary",
+      };
+
+      // Build initial mapping: Excel column header → employee field name
+      const allHeaders = Object.keys(rows[0]);
+      const headerMapping: Record<string, string | null> = {};
+
+      // If user-defined field mapping was passed (from the FieldMappingTable), use it as authoritative
+      if (req.body && req.body.fieldMapping) {
+        try {
+          const userMappingRows: Array<{ extractedField: string; systemFieldMapping: string }> =
+            JSON.parse(req.body.fieldMapping);
+          for (const { extractedField, systemFieldMapping } of userMappingRows) {
+            if (!extractedField || !systemFieldMapping || systemFieldMapping.startsWith("pay:") || systemFieldMapping === "__skip__") {
+              headerMapping[extractedField] = null;
+              continue;
+            }
+            headerMapping[extractedField] = SYSTEM_KEY_TO_FIELD[systemFieldMapping] || systemFieldMapping;
+          }
+        } catch {
+          // Fall through to static mapping if JSON parse fails
+        }
+      }
+
       function staticMapHeader(h: string): string | null {
         const lh = String(h).toLowerCase().replace(/[\s_\-\.\/\(\)]+/g, "");
         const map: Record<string, string> = {
@@ -1022,14 +1076,14 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         return map[lh] || null;
       }
 
-      // Build initial mapping from headers
-      const allHeaders = Object.keys(rows[0]);
-      const headerMapping: Record<string, string | null> = {};
+      // Fill in any headers not already mapped by the user-defined mapping
       for (const h of allHeaders) {
-        headerMapping[h] = staticMapHeader(h);
+        if (!(h in headerMapping)) {
+          headerMapping[h] = staticMapHeader(h);
+        }
       }
 
-      // Check if required fields are covered by the static map
+      // Check if required fields are covered by the mapping
       const mappedFields = new Set(Object.values(headerMapping).filter(Boolean));
       const requiredForAI = ["firstName", "lastName", "email"];
       const missingRequired = requiredForAI.filter(f => !mappedFields.has(f) && !mappedFields.has("fullName"));
