@@ -103,6 +103,24 @@ export const employees = pgTable("employees", {
   managerId: varchar("manager_id"),
   companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
+  // Extended profile fields
+  dateOfBirth: date("date_of_birth"),
+  gender: text("gender"),
+  pan: text("pan"),
+  aadhaar: text("aadhaar"),
+  uan: text("uan"),
+  fatherName: text("father_name"),
+  bloodGroup: text("blood_group"),
+  grade: text("grade"),
+  presentAddress: text("present_address"),
+  permanentAddress: text("permanent_address"),
+  cityState: text("city_state"),
+  nationality: text("nationality"),
+  // Bank details
+  accountHolderName: text("account_holder_name"),
+  bankName: text("bank_name"),
+  bankAccount: text("bank_account"),
+  ifscCode: text("ifsc_code"),
 });
 
 export const leaveRequests = pgTable("leave_requests", {

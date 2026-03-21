@@ -146,29 +146,44 @@ function EmployeeDataTable({ filterValues }: { filterValues: Record<string, stri
 
 const SYSTEM_FIELD_OPTIONS = [
   { value: "__skip__", label: "— Skip this field —" },
+  // Core identity
   { value: "employeeCode", label: "Employee Code / ID" },
   { value: "firstName", label: "First Name" },
   { value: "lastName", label: "Last Name" },
   { value: "fullName", label: "Full Name" },
   { value: "email", label: "Email Address" },
   { value: "phone", label: "Phone / Mobile" },
+  { value: "gender", label: "Gender" },
+  { value: "dateOfBirth", label: "Date of Birth" },
+  { value: "fatherName", label: "Father's Name" },
+  { value: "bloodGroup", label: "Blood Group" },
+  { value: "nationality", label: "Nationality" },
+  // Employment
   { value: "department", label: "Department" },
   { value: "designation", label: "Designation / Job Title" },
+  { value: "grade", label: "Grade" },
   { value: "joinDate", label: "Date of Joining" },
-  { value: "dateOfBirth", label: "Date of Birth" },
-  { value: "gender", label: "Gender" },
   { value: "location", label: "Location / Office" },
   { value: "manager", label: "Manager / Reporting To" },
   { value: "employeeType", label: "Employee Type" },
-  { value: "pan", label: "PAN Number" },
-  { value: "aadhaar", label: "Aadhaar Number" },
-  { value: "bankAccount", label: "Bank Account Number" },
-  { value: "ifscCode", label: "IFSC Code" },
-  { value: "ctc", label: "CTC / Annual Salary" },
-  { value: "basicSalary", label: "Basic Salary" },
   { value: "costCenter", label: "Cost Center" },
   { value: "probationEndDate", label: "Probation End Date" },
-  { value: "nationality", label: "Nationality" },
+  // Address
+  { value: "presentAddress", label: "Present Address" },
+  { value: "permanentAddress", label: "Permanent Address" },
+  { value: "cityState", label: "City / State" },
+  // Statutory
+  { value: "pan", label: "PAN Number" },
+  { value: "aadhaar", label: "Aadhaar Number" },
+  { value: "uan", label: "UAN (Universal Account Number)" },
+  // Bank details
+  { value: "accountHolderName", label: "Account Holder Name" },
+  { value: "bankName", label: "Bank Name" },
+  { value: "bankAccount", label: "Bank Account Number" },
+  { value: "ifscCode", label: "IFSC Code" },
+  // Salary
+  { value: "ctc", label: "CTC / Annual Salary" },
+  { value: "basicSalary", label: "Basic Salary" },
 ];
 
 function FieldMappingTable({
