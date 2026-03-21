@@ -236,7 +236,7 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                         {binding && (
                           <Badge className="absolute -top-2 -right-2 text-[8px] px-1 h-4 bg-purple-600">
                             <Zap className="h-2 w-2 mr-0.5" />
-                            {binding.targetType === "agent" ? "AI" : "Orch"}
+                            {binding.targetType === "agent" ? "AI" : binding.targetType === "page" ? "Pg" : "Orch"}
                           </Badge>
                         )}
                       </div>
@@ -492,12 +492,14 @@ export default function CustomPagesPage() {
   }, [pendingEditorOpen]);
 
   function buildBindingObject() {
-    const target = bindTargetType === "agent"
-      ? agents.find(a => a.id === bindTargetId)
-      : workflows.find(w => w.id === bindTargetId);
-    const targetName = target
-      ? (bindTargetType === "agent" ? (target as AiAgent).name : (target as AiOrchestratorWorkflow).name)
-      : bindTargetId;
+    let targetName = bindTargetId;
+    if (bindTargetType === "agent") {
+      targetName = agents.find(a => a.id === bindTargetId)?.name ?? bindTargetId;
+    } else if (bindTargetType === "orchestrator") {
+      targetName = workflows.find(w => w.id === bindTargetId)?.name ?? bindTargetId;
+    } else if (bindTargetType === "page") {
+      targetName = pages.find(p => p.id === bindTargetId)?.name ?? bindTargetId;
+    }
     return {
       elementId: bindElementId,
       eventType: bindEventType,
@@ -880,7 +882,11 @@ export default function CustomPagesPage() {
                         </div>
 
                         <div className="h-8 w-8 rounded-md bg-purple-100 dark:bg-purple-950/30 flex items-center justify-center flex-shrink-0">
-                          {binding.targetType === "agent" ? <Bot className="h-4 w-4 text-purple-600" /> : <GitBranch className="h-4 w-4 text-purple-600" />}
+                          {binding.targetType === "agent"
+                            ? <Bot className="h-4 w-4 text-purple-600" />
+                            : binding.targetType === "page"
+                            ? <FileText className="h-4 w-4 text-purple-600" />
+                            : <GitBranch className="h-4 w-4 text-purple-600" />}
                         </div>
 
                         <div className="min-w-0 flex-1">
@@ -889,7 +895,7 @@ export default function CustomPagesPage() {
                             <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            → {binding.targetType === "agent" ? "AI Agent" : "Orchestrator"}: {binding.targetName}
+                            → {binding.targetType === "agent" ? "AI Agent" : binding.targetType === "page" ? "Page" : "Orchestrator"}: {binding.targetName}
                           </p>
                         </div>
 
@@ -1117,14 +1123,17 @@ export default function CustomPagesPage() {
                 <SelectContent>
                   <SelectItem value="agent">AI Agent</SelectItem>
                   <SelectItem value="orchestrator">Orchestrator Workflow</SelectItem>
+                  <SelectItem value="page">Page</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>{bindTargetType === "agent" ? "AI Agent" : "Orchestrator Workflow"}</Label>
+              <Label>
+                {bindTargetType === "agent" ? "AI Agent" : bindTargetType === "page" ? "Page" : "Orchestrator Workflow"}
+              </Label>
               <div className="relative">
                 <Input
-                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : "workflows"}...`}
+                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : "workflows"}...`}
                   value={bindTargetSearch}
                   onChange={e => setBindTargetSearch(e.target.value)}
                   className="text-sm mb-1.5 pr-8"
@@ -1149,12 +1158,16 @@ export default function CustomPagesPage() {
                 const filteredWorkflows = workflows.filter(w =>
                   w.name.toLowerCase().includes(q)
                 );
-                const items = bindTargetType === "agent" ? filteredAgents : filteredWorkflows;
+                const filteredPages = pages.filter(p =>
+                  p.name.toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q)
+                );
+                const items = bindTargetType === "agent" ? filteredAgents : bindTargetType === "page" ? filteredPages : filteredWorkflows;
+                const emptyLabel = bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : "workflows";
 
                 if (items.length === 0) {
                   return (
                     <p className="text-xs text-muted-foreground text-center py-3 border rounded-md">
-                      No {bindTargetType === "agent" ? "agents" : "workflows"} match "{bindTargetSearch}"
+                      No {emptyLabel} match "{bindTargetSearch}"
                     </p>
                   );
                 }
@@ -1170,6 +1183,13 @@ export default function CustomPagesPage() {
                             <SelectItem key={a.id} value={a.id}>
                               <span className="font-medium">{a.name}</span>
                               {a.module && <span className="text-muted-foreground ml-1 text-xs">({a.module})</span>}
+                            </SelectItem>
+                          ))
+                        : bindTargetType === "page"
+                        ? filteredPages.map(p => (
+                            <SelectItem key={p.id} value={p.id}>
+                              <span className="font-medium">{p.name}</span>
+                              {p.slug && <span className="text-muted-foreground ml-1 text-xs">/{p.slug}</span>}
                             </SelectItem>
                           ))
                         : filteredWorkflows.map(w => (
