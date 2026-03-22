@@ -1575,10 +1575,6 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     ? populatedRows.filter(r => !r._rawPunchDate || r._rawPunchDate === attendanceNavDate)
                     : populatedRows;
 
-                  const navDateObj = new Date(attendanceNavDate + "T00:00:00");
-                  const navMonthLabel = navDateObj.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-                  const todayStr = new Date().toISOString().split("T")[0];
-
                   return (
                     <div className="relative">
                       {(isAgentTargetingThisSection || isFormSearching) && (
@@ -1587,56 +1583,6 @@ export default function PageRenderer({ slug }: { slug: string }) {
                           <p className="text-sm text-muted-foreground">{isFormSearching ? "Fetching records…" : "Parsing file and loading data…"}</p>
                         </div>
                       )}
-                      <div className="flex items-center justify-between mb-2">
-                        {isAttendanceListing ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="rounded-full h-8 px-4 text-sm font-normal border"
-                              onClick={() => setAttendanceNavDate(todayStr)}
-                              data-testid="button-attendance-today"
-                            >
-                              Today
-                            </Button>
-                            <div className="flex items-center">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0 rounded-full text-muted-foreground hover:text-foreground"
-                                onClick={() => {
-                                  const d = new Date(attendanceNavDate + "T00:00:00");
-                                  d.setDate(d.getDate() - 1);
-                                  setAttendanceNavDate(d.toISOString().split("T")[0]);
-                                }}
-                                data-testid="button-attendance-prev"
-                              >
-                                <ChevronLeft className="h-4 w-4" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0 rounded-full text-muted-foreground hover:text-foreground"
-                                onClick={() => {
-                                  const d = new Date(attendanceNavDate + "T00:00:00");
-                                  d.setDate(d.getDate() + 1);
-                                  setAttendanceNavDate(d.toISOString().split("T")[0]);
-                                }}
-                                data-testid="button-attendance-next"
-                              >
-                                <ChevronRight className="h-4 w-4" />
-                            </Button>
-                            </div>
-                            <span className="text-sm font-medium text-foreground" data-testid="text-attendance-month">{navMonthLabel}</span>
-                          </div>
-                        ) : <div />}
-                        {populatedRows.length > 0 && (
-                          <Button variant="ghost" size="sm" className="text-xs text-muted-foreground h-7"
-                            onClick={() => clearSectionData(section.id)} data-testid={`button-clear-section-${section.id}`}>
-                            Clear listing
-                          </Button>
-                        )}
-                      </div>
                       <EditableSectionTable
                         sectionId={section.id}
                         pageId={page?.id || ""}

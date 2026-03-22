@@ -296,7 +296,6 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
   const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
   const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
-  const [aiAssistOpen, setAiAssistOpen] = useState(false);
   const [formulaModal, setFormulaModal] = useState<{ rowIdx: number; componentName: string } | null>(null);
   const [formulaModalValue, setFormulaModalValue] = useState("");
 
@@ -637,55 +636,15 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
 
   return (
     <div className="space-y-3">
-      {/* Toolbar */}
-      <div className="flex items-center gap-2 justify-between flex-wrap">
+      {showPayrollToolbar && (
         <div className="flex gap-2 flex-wrap">
-          {showPayrollToolbar && (
-            <>
-              <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
-                <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
-              </Button>
-              <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
-                <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
-              </Button>
-            </>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            className={`text-xs h-7 transition-colors ${aiAssistOpen ? "border-violet-400 bg-violet-50 text-violet-700 dark:bg-violet-950/30 dark:text-violet-300" : "border-violet-200 text-violet-700 hover:bg-violet-50 dark:border-violet-800 dark:text-violet-300"}`}
-            onClick={() => setAiAssistOpen(v => !v)}
-            data-testid="button-toggle-ai-assist"
-          >
-            <Sparkles className="h-3.5 w-3.5 mr-1" />
-            AI Assistant
+          <Button size="sm" variant="outline" className="text-xs h-7" onClick={addEmptyRow} data-testid="button-add-component">
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add Component
           </Button>
-          {activityObserverAgentId && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="text-xs h-7 border-purple-200 text-purple-700 hover:bg-purple-50 dark:border-purple-800 dark:text-purple-300 dark:hover:bg-purple-950/30"
-              onClick={() => setInsightsOpen(true)}
-              data-testid="button-view-ai-insights"
-            >
-              <Brain className="h-3.5 w-3.5 mr-1" />
-              View AI Insights
-            </Button>
-          )}
+          <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
+            <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
+          </Button>
         </div>
-        <p className="text-xs text-muted-foreground shrink-0">{rows.length} component{rows.length !== 1 ? "s" : ""}</p>
-      </div>
-
-      {/* AI Assistant Panel */}
-      {aiAssistOpen && (
-        <AiAssistPanel
-          pageId={pageId}
-          sectionId={sectionId}
-          fields={fields}
-          rows={rows}
-          groups={payGroups}
-          onApply={handleAiApply}
-        />
       )}
 
       {/* Pay Groups */}
