@@ -2,6 +2,8 @@ import { storage } from "./storage";
 import OpenAI from "openai";
 
 const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
+const DEFAULT_HOUR_IST = 22;
+const DEFAULT_MINUTE_IST = 5;
 
 function log(message: string, source = "scheduler") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {
@@ -22,6 +24,25 @@ function getOpenAIClient(): OpenAI {
   return new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
 }
 
+function parseTriggerTimeIST(systemPrompt?: string | null): { hour: number; minute: number } {
+  if (!systemPrompt) return { hour: DEFAULT_HOUR_IST, minute: DEFAULT_MINUTE_IST };
+
+  const match = systemPrompt.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+  if (!match) return { hour: DEFAULT_HOUR_IST, minute: DEFAULT_MINUTE_IST };
+
+  let hour = parseInt(match[1], 10);
+  const minute = parseInt(match[2], 10);
+  const meridiem = match[3].toUpperCase();
+
+  if (meridiem === "AM") {
+    if (hour === 12) hour = 0;
+  } else {
+    if (hour !== 12) hour += 12;
+  }
+
+  return { hour, minute };
+}
+
 function msUntilNextIST(hour: number, minute: number): number {
   const now = new Date();
   const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -39,13 +60,13 @@ function msUntilNextIST(hour: number, minute: number): number {
 
 async function runDailyPayrollScheduler() {
   const today = new Date().toISOString().split("T")[0];
-  log(`Scheduler: triggering DailyPayrollScheduler_Agent for ${today}`, "scheduler");
+  log(`Triggering DailyPayrollScheduler_Agent for ${today}`);
 
   let execLog: any = null;
   try {
     const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
     if (!agent || !agent.isActive) {
-      log(`Scheduler: DailyPayrollScheduler_Agent not found or inactive — skipping`, "scheduler");
+      log(`DailyPayrollScheduler_Agent not found or inactive — skipping`);
       return;
     }
 
@@ -88,9 +109,9 @@ async function runDailyPayrollScheduler() {
       completedAt: new Date(),
     });
 
-    log(`Scheduler: DailyPayrollScheduler_Agent completed in ${durationMs}ms`, "scheduler");
+    log(`DailyPayrollScheduler_Agent completed in ${durationMs}ms`);
   } catch (err: any) {
-    log(`Scheduler: DailyPayrollScheduler_Agent failed — ${err.message}`, "scheduler");
+    log(`DailyPayrollScheduler_Agent failed — ${err.message}`);
     if (execLog) {
       await storage.updateAiExecutionLog(execLog.id, {
         status: "failed",
@@ -102,25 +123,34 @@ async function runDailyPayrollScheduler() {
   }
 }
 
+async function scheduleNextRun() {
+  try {
+    const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
+    const { hour, minute } = parseTriggerTimeIST(agent?.systemPrompt);
+    const ms = msUntilNextIST(hour, minute);
+
+    const nextRunUTC = new Date(Date.now() + ms);
+    const nextRunIST = nextRunUTC.toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+
+    log(`DailyPayrollScheduler_Agent scheduled — next run at ${nextRunIST} IST (in ${Math.round(ms / 60000)} min)`);
+
+    setTimeout(async () => {
+      await runDailyPayrollScheduler();
+      await scheduleNextRun();
+    }, ms);
+  } catch (err: any) {
+    log(`Failed to schedule next run — ${err.message}. Retrying in 60 seconds.`);
+    setTimeout(scheduleNextRun, 60_000);
+  }
+}
+
 export function startScheduler() {
-  const TRIGGER_HOUR = 22;
-  const TRIGGER_MINUTE = 5;
-  const MS_IN_24H = 24 * 60 * 60 * 1000;
-
-  const msUntilFirst = msUntilNextIST(TRIGGER_HOUR, TRIGGER_MINUTE);
-  const nextRunTime = new Date(Date.now() + msUntilFirst).toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-
-  log(`Scheduler: DailyPayrollScheduler_Agent scheduled — next run at ${nextRunTime} IST (in ${Math.round(msUntilFirst / 60000)} min)`, "scheduler");
-
-  setTimeout(async function tick() {
-    await runDailyPayrollScheduler();
-    setTimeout(tick, MS_IN_24H);
-  }, msUntilFirst);
+  scheduleNextRun();
 }
