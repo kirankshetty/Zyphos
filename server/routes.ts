@@ -22,6 +22,7 @@ import {
 import { pool, db } from "./db";
 import OpenAI from "openai";
 import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
+import { executeOrchestration } from "./orchestration-runner";
 
 function getOpenAIClient() {
   const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
@@ -5186,6 +5187,67 @@ Provide a consolidated summary with key findings, recommendations, and any items
       });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/command-centre/trigger-payroll-run", requireAdmin, async (req, res) => {
+    const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
+    const INDIA_PAYROLL_ORCH_ID = "1e457df5-9dcb-4914-98e5-b482a677c6cf";
+    const today = new Date().toISOString().split("T")[0];
+
+    const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
+    if (!agent || !agent.isActive) return res.status(404).json({ message: "DailyPayrollScheduler_Agent not found or inactive" });
+
+    const agentLog = await storage.createAiExecutionLog({
+      agentId: agent.id,
+      agentName: agent.name,
+      module: agent.module,
+      action: "daily-schedule",
+      status: "running",
+      input: { date: today, triggeredFrom: "Command Centre (Manual)" },
+      triggeredBy: "manual",
+    });
+
+    try {
+      const openai = getOpenAIClient();
+      const prompt = `Run the daily payroll scheduling task for ${today}. Collate attendance for all employees for the day and trigger the IndiaPayrollCalculator_Orchestration to calculate net pay. Report a structured summary including: total employees processed, any attendance gaps, payroll run status, and any errors encountered.`;
+      const startTime = Date.now();
+      const response = await openai.chat.completions.create({
+        model: agent.model,
+        messages: [
+          ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
+          { role: "user", content: prompt },
+        ],
+        max_tokens: agent.maxTokens,
+      });
+      const durationMs = Date.now() - startTime;
+      const content = response.choices[0]?.message?.content || "";
+      let agentOutput: any;
+      try {
+        agentOutput = JSON.parse(content.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, ""));
+      } catch {
+        agentOutput = { response: content };
+      }
+      await storage.updateAiExecutionLog(agentLog.id, {
+        status: "completed", output: agentOutput, durationMs, completedAt: new Date(),
+      });
+
+      executeOrchestration(INDIA_PAYROLL_ORCH_ID, "manual").catch((err: any) => {
+        console.error(`IndiaPayrollCalculator_Orchestration error: ${err.message}`);
+      });
+
+      res.json({
+        agentLogId: agentLog.id,
+        agentStatus: "completed",
+        agentOutput,
+        orchestrationStatus: "started",
+        message: "DailyPayrollScheduler_Agent completed. IndiaPayrollCalculator_Orchestration is running in the background.",
+      });
+    } catch (err: any) {
+      await storage.updateAiExecutionLog(agentLog.id, {
+        status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date(),
+      });
+      res.status(500).json({ message: err.message });
     }
   });
 

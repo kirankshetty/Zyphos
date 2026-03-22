@@ -545,20 +545,12 @@ export default function CommandCentrePage() {
 
   const triggerSchedulerMutation = useMutation({
     mutationFn: async () => {
-      const today = new Date().toISOString().split("T")[0];
-      const res = await apiRequest("POST", `/api/ai-agents/${DAILY_PAYROLL_AGENT_ID}/execute`, {
-        action: "daily-schedule",
-        input: {
-          prompt: `Run the daily payroll scheduling task for ${today}. Check all active employees for payroll eligibility, validate payroll configurations, compute any scheduled pay runs, and report a summary of the scheduling decisions made today.`,
-          date: today,
-          triggeredFrom: "Command Centre",
-        },
-      });
+      const res = await apiRequest("POST", `/api/command-centre/trigger-payroll-run`, {});
       return res.json();
     },
     onSuccess: () => {
-      toast({ title: "DailyPayrollScheduler_Agent triggered", description: "Agent is running — refresh in a moment to see results." });
-      setTimeout(() => refetchScheduler(), 3000);
+      toast({ title: "Payroll run started", description: "Scheduler agent done. IndiaPayrollCalculator_Orchestration is running in the background." });
+      setTimeout(() => refetchScheduler(), 4000);
     },
     onError: (err: any) => {
       toast({ title: "Trigger failed", description: err.message, variant: "destructive" });

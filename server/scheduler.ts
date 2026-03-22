@@ -2,6 +2,7 @@ import { storage } from "./storage";
 import OpenAI from "openai";
 import { db } from "./db";
 import { sql } from "drizzle-orm";
+import { executeOrchestration } from "./orchestration-runner";
 
 const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
 const DEFAULT_HOUR_IST = 22;
@@ -113,6 +114,17 @@ async function runDailyPayrollScheduler(dateStr: string) {
     });
 
     log(`DailyPayrollScheduler_Agent completed in ${durationMs}ms`);
+
+    log(`Triggering IndiaPayrollCalculator_Orchestration...`);
+    try {
+      const orchResult = await executeOrchestration(
+        "1e457df5-9dcb-4914-98e5-b482a677c6cf",
+        "scheduler"
+      );
+      log(`IndiaPayrollCalculator_Orchestration finished — status: ${orchResult.overallStatus}`);
+    } catch (orchErr: any) {
+      log(`IndiaPayrollCalculator_Orchestration failed to start: ${orchErr.message}`);
+    }
   } catch (err: any) {
     log(`DailyPayrollScheduler_Agent failed — ${err.message}`);
     if (execLog) {
