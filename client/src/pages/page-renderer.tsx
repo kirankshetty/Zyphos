@@ -1346,17 +1346,36 @@ export default function PageRenderer({ slug }: { slug: string }) {
           return (
           <Card key={section.id || idx} className={(content.layout === "two-column" || content.layout === "dashboard-grid") && (section.type === "table" || section.type === "listing") ? "col-span-full" : ""}>
             <CardContent className={`p-4 transition-opacity ${!isSectionActive ? "opacity-50 pointer-events-none select-none" : ""}`}>
-              {section.title && (
-                <div className="flex items-center gap-2 mb-3">
-                  <SectionIcon type={section.type} />
-                  <h3 className="text-sm font-semibold">{section.title}</h3>
-                  {!isSectionActive && section.conditionalOn && (
-                    <Badge variant="secondary" className="text-[10px] ml-auto">
-                      Requires {section.conditionalOn.value} mode
-                    </Badge>
-                  )}
-                </div>
-              )}
+              {section.title && (() => {
+                const sectionAgentBinding = ((page?.eventBindings as any[]) || []).find(
+                  (b: any) => b.targetType === "agent" && b.outputSectionId === section.id
+                ) || (section.id === "employee-attendance-listing"
+                  ? ((page?.eventBindings as any[]) || []).find((b: any) => b.targetType === "agent")
+                  : undefined);
+                return (
+                  <div className="flex items-center gap-2 mb-3">
+                    <SectionIcon type={section.type} />
+                    <h3 className="text-sm font-semibold">{section.title}</h3>
+                    {section.id === "employee-attendance-listing" && sectionAgentBinding && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="ml-auto h-7 gap-1.5 text-xs text-purple-700 border-purple-200 hover:bg-purple-50 dark:text-purple-400 dark:border-purple-800 dark:hover:bg-purple-950/30"
+                        onClick={() => setAgentModal({ open: true, agentId: sectionAgentBinding.targetId, agentName: sectionAgentBinding.targetName, binding: sectionAgentBinding })}
+                        data-testid="button-ai-assistant-listing"
+                      >
+                        <Bot className="h-3.5 w-3.5" />
+                        AI Assistant
+                      </Button>
+                    )}
+                    {!isSectionActive && section.conditionalOn && (
+                      <Badge variant="secondary" className="text-[10px] ml-auto">
+                        Requires {section.conditionalOn.value} mode
+                      </Badge>
+                    )}
+                  </div>
+                );
+              })()}
 
               {section.type === "form" && section.fields && (
                 <div className="grid grid-cols-2 gap-3">
