@@ -1,5 +1,7 @@
 import { storage } from "./storage";
 import OpenAI from "openai";
+import { db } from "./db";
+import { sql } from "drizzle-orm";
 
 const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
 const DEFAULT_HOUR_IST = 22;
@@ -26,51 +28,52 @@ function getOpenAIClient(): OpenAI {
 
 function parseTriggerTimeIST(systemPrompt?: string | null): { hour: number; minute: number } {
   if (!systemPrompt) return { hour: DEFAULT_HOUR_IST, minute: DEFAULT_MINUTE_IST };
-
   const match = systemPrompt.match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
   if (!match) return { hour: DEFAULT_HOUR_IST, minute: DEFAULT_MINUTE_IST };
-
   let hour = parseInt(match[1], 10);
   const minute = parseInt(match[2], 10);
   const meridiem = match[3].toUpperCase();
-
   if (meridiem === "AM") {
     if (hour === 12) hour = 0;
   } else {
     if (hour !== 12) hour += 12;
   }
-
   return { hour, minute };
 }
 
-function msUntilNextIST(hour: number, minute: number): number {
+function getCurrentIST(): { hour: number; minute: number; dateStr: string } {
   const now = new Date();
   const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
   const nowIST = new Date(now.getTime() + IST_OFFSET_MS);
-
-  const targetIST = new Date(nowIST);
-  targetIST.setUTCHours(hour, minute, 0, 0);
-
-  if (targetIST <= nowIST) {
-    targetIST.setUTCDate(targetIST.getUTCDate() + 1);
-  }
-
-  return targetIST.getTime() - nowIST.getTime();
+  return {
+    hour: nowIST.getUTCHours(),
+    minute: nowIST.getUTCMinutes(),
+    dateStr: nowIST.toISOString().split("T")[0],
+  };
 }
 
-async function runDailyPayrollScheduler() {
-  const today = new Date().toISOString().split("T")[0];
-  log(`Triggering DailyPayrollScheduler_Agent for ${today}`);
+async function hasAlreadyRunToday(dateStr: string): Promise<boolean> {
+  const rows = await db.execute(sql`
+    SELECT id FROM ai_execution_logs
+    WHERE agent_id = ${DAILY_PAYROLL_AGENT_ID}
+      AND triggered_by = 'scheduler'
+      AND DATE(started_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') = ${dateStr}::date
+    LIMIT 1
+  `);
+  return (rows as any[]).length > 0;
+}
 
+async function runDailyPayrollScheduler(dateStr: string) {
+  log(`Triggering DailyPayrollScheduler_Agent for ${dateStr}`);
   let execLog: any = null;
   try {
     const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
     if (!agent || !agent.isActive) {
-      log(`DailyPayrollScheduler_Agent not found or inactive — skipping`);
+      log(`Agent not found or inactive — skipping`);
       return;
     }
 
-    const prompt = `Run the daily payroll scheduling task for ${today}. Collate attendance for all employees for the day and trigger the IndiaPayrollCalculator_Orchestration to calculate net pay. Report a structured summary including: total employees processed, any attendance gaps, payroll run status, and any errors encountered.`;
+    const prompt = `Run the daily payroll scheduling task for ${dateStr}. Collate attendance for all employees for the day and trigger the IndiaPayrollCalculator_Orchestration to calculate net pay. Report a structured summary including: total employees processed, any attendance gaps, payroll run status, and any errors encountered.`;
 
     execLog = await storage.createAiExecutionLog({
       agentId: agent.id,
@@ -78,7 +81,7 @@ async function runDailyPayrollScheduler() {
       module: agent.module,
       action: "daily-schedule",
       status: "running",
-      input: { prompt, date: today, triggeredFrom: "System Scheduler" },
+      input: { prompt, date: dateStr, triggeredFrom: "System Scheduler" },
       triggeredBy: "scheduler",
     });
 
@@ -123,34 +126,32 @@ async function runDailyPayrollScheduler() {
   }
 }
 
-async function scheduleNextRun() {
+async function tick() {
   try {
     const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
-    const { hour, minute } = parseTriggerTimeIST(agent?.systemPrompt);
-    const ms = msUntilNextIST(hour, minute);
+    if (!agent || !agent.isActive) return;
 
-    const nextRunUTC = new Date(Date.now() + ms);
-    const nextRunIST = nextRunUTC.toLocaleString("en-IN", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
+    const { hour: triggerHour, minute: triggerMinute } = parseTriggerTimeIST(agent.systemPrompt);
+    const { hour, minute, dateStr } = getCurrentIST();
 
-    log(`DailyPayrollScheduler_Agent scheduled — next run at ${nextRunIST} IST (in ${Math.round(ms / 60000)} min)`);
-
-    setTimeout(async () => {
-      await runDailyPayrollScheduler();
-      await scheduleNextRun();
-    }, ms);
+    if (hour === triggerHour && minute === triggerMinute) {
+      const alreadyRan = await hasAlreadyRunToday(dateStr);
+      if (!alreadyRan) {
+        await runDailyPayrollScheduler(dateStr);
+      }
+    }
   } catch (err: any) {
-    log(`Failed to schedule next run — ${err.message}. Retrying in 60 seconds.`);
-    setTimeout(scheduleNextRun, 60_000);
+    log(`Watchdog tick error — ${err.message}`);
   }
 }
 
-export function startScheduler() {
-  scheduleNextRun();
+export async function startScheduler() {
+  const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID).catch(() => null);
+  const { hour, minute } = parseTriggerTimeIST(agent?.systemPrompt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const ampm = hour >= 12 ? "PM" : "AM";
+  const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour;
+  log(`Watchdog started — DailyPayrollScheduler_Agent will fire at ${displayHour}:${pad(minute)} ${ampm} IST (checking every minute)`);
+
+  setInterval(tick, 60_000);
 }
