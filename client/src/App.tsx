@@ -49,6 +49,7 @@ import NotificationsPage from "@/pages/notifications";
 import CommandCentrePage from "@/pages/command-centre";
 import CompanyLoginPage from "@/pages/company-login";
 import AccessControlPage from "@/pages/access-control";
+import BiometricCapturePage from "@/pages/biometric-capture";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const RESERVED_PATHS = [
@@ -60,6 +61,7 @@ const RESERVED_PATHS = [
   "/account-statement", "/notifications", "/pay-now", "/auto-pay",
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
+  "/biometric-capture",
 ];
 
 function PlatformHeaderBar() {
@@ -149,7 +151,7 @@ function AuthenticatedLayout() {
     "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
     "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
     "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
-    "/access-control",
+    "/access-control", "/biometric-capture",
   ];
   const isSuperAdminOnlyRoute = SUPER_ADMIN_ONLY.some(p => location.startsWith(p));
   const isPlatformUserOnlyRoute = PLATFORM_USER_ONLY.some(p => location.startsWith(p));
@@ -219,6 +221,7 @@ function AuthenticatedLayout() {
               <Route path="/notifications" component={NotificationsPage} />
               <Route path="/command-centre" component={CommandCentrePage} />
               <Route path="/access-control" component={AccessControlPage} />
+              <Route path="/biometric-capture" component={BiometricCapturePage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
               </Route>

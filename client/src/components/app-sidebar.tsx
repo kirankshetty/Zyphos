@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -39,6 +39,7 @@ const mainNav = [
   { title: "Recruitment", url: "/recruitment", icon: Briefcase },
   { title: "Leave", url: "/leave", icon: CalendarDays },
   { title: "Attendance", url: "/attendance", icon: Clock },
+  { title: "Biometric Feed", url: "/biometric-capture", icon: Fingerprint },
   { title: "Payroll", url: "/payroll", icon: DollarSign },
 ];
 
