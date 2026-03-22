@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -32,6 +32,7 @@ import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
   Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight, CalendarDays,
+  UserCheck, UserX, Timer, Clock,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -588,6 +589,18 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [attendanceNavDate, setAttendanceNavDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
   const [monthlyModal, setMonthlyModal] = useState<{ employeeId: string; employeeName: string } | null>(null);
 
+  const isAttendancePage = slug === "employee-attendance";
+
+  // Attendance stats + data for the attendance page
+  const { data: allAttendanceRecords = [] } = useQuery<any[]>({
+    queryKey: ["/api/attendance"],
+    enabled: isAttendancePage,
+  });
+  const { data: allEmployeesForAttendance = [] } = useQuery<any[]>({
+    queryKey: ["/api/employees"],
+    enabled: isAttendancePage,
+  });
+
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
   });
@@ -625,6 +638,37 @@ export default function PageRenderer({ slug }: { slug: string }) {
       });
     }
   }, [pageSectionDataRows]);
+
+  // Pre-compute enriched attendance rows (used as fallback when no search results)
+  const attendanceDefaultRows = useMemo(() => {
+    if (!isAttendancePage || allAttendanceRecords.length === 0) return [];
+    const empById = new Map(allEmployeesForAttendance.map((e: any) => [e.id, e]));
+    const fmtDate = (v: string | null | undefined) => {
+      if (!v) return "";
+      const d = new Date(v);
+      if (isNaN(d.getTime())) return v;
+      return d.toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" });
+    };
+    return allAttendanceRecords.map((row: any) => {
+      const rawPunch = String(row.date || "").slice(0, 10);
+      const emp = empById.get(row.employeeId);
+      if (emp) {
+        return {
+          ...row,
+          employeeName: `${emp.firstName} ${emp.lastName}`,
+          employeeCode: emp.employeeId,
+          _rawDoj: emp.joinDate || "",
+          doj: fmtDate(emp.joinDate),
+          _rawPunchDate: rawPunch,
+          punchDate: fmtDate(rawPunch),
+          location: row.location || emp.location,
+          shift: row.shift || "9:30-18:30",
+          _employeeId: row.employeeId,
+        };
+      }
+      return { ...row, _rawPunchDate: rawPunch, punchDate: fmtDate(rawPunch), _employeeId: row.employeeId };
+    });
+  }, [isAttendancePage, allAttendanceRecords, allEmployeesForAttendance]);
 
   const agentMutation = useMutation({
     mutationFn: async ({ binding, extraInput }: { binding: any; extraInput?: any }) => {
@@ -1224,6 +1268,15 @@ export default function PageRenderer({ slug }: { slug: string }) {
     );
   }
 
+  // Attendance stats (computed for the attendance page — filtered by the current nav date)
+  const todayRecords = isAttendancePage
+    ? allAttendanceRecords.filter((r: any) => String(r.date || "").slice(0, 10) === attendanceNavDate)
+    : [];
+  const attPresent = todayRecords.filter((r: any) => r.status === "present").length;
+  const attAbsent  = todayRecords.filter((r: any) => r.status === "absent").length;
+  const attLate    = todayRecords.filter((r: any) => r.status === "late").length;
+  const attTotal   = todayRecords.length;
+
   return (
     <>
     <div className="p-6 space-y-6" data-testid={`rendered-page-${slug}`}>
@@ -1231,6 +1284,56 @@ export default function PageRenderer({ slug }: { slug: string }) {
         <h1 className="text-2xl font-semibold" data-testid="text-rendered-page-title">{content.title || page.name}</h1>
         {content.subtitle && <p className="text-sm text-muted-foreground mt-1">{content.subtitle}</p>}
       </div>
+
+      {/* Attendance stats cards — shown above filter for the attendance page */}
+      {isAttendancePage && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3" data-testid="attendance-stats-bar">
+          <Card className="hover-elevate">
+            <CardContent className="pt-4 pb-4 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-md bg-slate-500/10 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4 text-slate-600 dark:text-slate-400" />
+              </div>
+              <div>
+                <p className="text-xl font-bold leading-none" data-testid="stat-total">{attTotal}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Total</p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="hover-elevate">
+            <CardContent className="pt-4 pb-4 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-md bg-emerald-500/10 flex items-center justify-center shrink-0">
+                <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <div>
+                <p className="text-xl font-bold leading-none" data-testid="stat-present">{attPresent}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Present</p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="hover-elevate">
+            <CardContent className="pt-4 pb-4 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-md bg-rose-500/10 flex items-center justify-center shrink-0">
+                <UserX className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+              </div>
+              <div>
+                <p className="text-xl font-bold leading-none" data-testid="stat-absent">{attAbsent}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Absent</p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="hover-elevate">
+            <CardContent className="pt-4 pb-4 flex items-center gap-3">
+              <div className="w-9 h-9 rounded-md bg-amber-500/10 flex items-center justify-center shrink-0">
+                <Timer className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <div>
+                <p className="text-xl font-bold leading-none" data-testid="stat-late">{attLate}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Late</p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
         {sections.map((section: any, idx: number) => {
@@ -1354,7 +1457,10 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 isEmployeeListingPage && (section.id === "employee-list" || section.id === "employee-listing-section" || section.id === "employeeListingSection") ? (
                   <EmployeeDataTable filterValues={formValues} sectionFields={section.fields} />
                 ) : (() => {
-                  const populatedRows: any[] = sectionData[section.id] || [];
+                  const isAttendanceListing = section.id === "employee-attendance-listing";
+                  const populatedRows: any[] = sectionData[section.id]?.length > 0
+                    ? sectionData[section.id]
+                    : (isAttendanceListing ? attendanceDefaultRows : []);
 
                   // Detect field-mapping sections: either by populated row structure OR by section definition
                   const sectionFieldIds = (section.fields || []).map((f: any) => (f.id || "").toLowerCase());
@@ -1446,7 +1552,6 @@ export default function PageRenderer({ slug }: { slug: string }) {
                   );
 
                   const isFormSearching = formSearchLoading === section.id;
-                  const isAttendanceListing = section.id === "employee-attendance-listing";
                   const displayRows = isAttendanceListing && populatedRows.some(r => r._rawPunchDate)
                     ? populatedRows.filter(r => !r._rawPunchDate || r._rawPunchDate === attendanceNavDate)
                     : populatedRows;
