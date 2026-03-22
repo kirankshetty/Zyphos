@@ -5136,6 +5136,59 @@ Provide a consolidated summary with key findings, recommendations, and any items
     }
   });
 
+  app.get("/api/command-centre/agent-trigger-status/:agentId", requireAdmin, async (req, res) => {
+    try {
+      const { agentId } = req.params;
+      const agent = await storage.getAiAgent(agentId);
+      if (!agent) return res.status(404).json({ message: "Agent not found" });
+      const allLogs = await storage.getAiExecutionLogs();
+      const agentLogs = allLogs
+        .filter((l: any) => l.agentId === agentId)
+        .sort((a: any, b: any) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayLogs = agentLogs.filter((l: any) => new Date(l.startedAt).toISOString().slice(0, 10) === todayStr);
+      const lastLog = agentLogs[0] || null;
+      const triggeredToday = todayLogs.length > 0;
+      res.json({
+        agentId,
+        agentName: agent.name,
+        isActive: agent.isActive,
+        triggeredToday,
+        todayCount: todayLogs.length,
+        todayLogs: todayLogs.slice(0, 5).map((l: any) => ({
+          id: l.id,
+          status: l.status,
+          action: l.action,
+          triggeredBy: l.triggeredBy,
+          startedAt: l.startedAt,
+          completedAt: l.completedAt,
+          durationMs: l.durationMs,
+          errorMessage: l.errorMessage,
+        })),
+        lastLog: lastLog ? {
+          id: lastLog.id,
+          status: lastLog.status,
+          action: lastLog.action,
+          triggeredBy: lastLog.triggeredBy,
+          startedAt: lastLog.startedAt,
+          completedAt: lastLog.completedAt,
+          durationMs: lastLog.durationMs,
+        } : null,
+        recentHistory: agentLogs.slice(0, 20).map((l: any) => ({
+          id: l.id,
+          status: l.status,
+          action: l.action,
+          triggeredBy: l.triggeredBy,
+          startedAt: l.startedAt,
+          durationMs: l.durationMs,
+          errorMessage: l.errorMessage,
+        })),
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.patch("/api/command-centre/alerts/:id", requireAdmin, async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;

@@ -531,6 +531,40 @@ export default function CommandCentrePage() {
     },
   });
 
+  const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
+
+  const { data: schedulerStatus, isLoading: schedulerLoading, refetch: refetchScheduler } = useQuery<any>({
+    queryKey: ["/api/command-centre/agent-trigger-status", DAILY_PAYROLL_AGENT_ID],
+    queryFn: async () => {
+      const res = await fetch(`/api/command-centre/agent-trigger-status/${DAILY_PAYROLL_AGENT_ID}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch scheduler status");
+      return res.json();
+    },
+    refetchInterval: 30000,
+  });
+
+  const triggerSchedulerMutation = useMutation({
+    mutationFn: async () => {
+      const today = new Date().toISOString().split("T")[0];
+      const res = await apiRequest("POST", `/api/ai-agents/${DAILY_PAYROLL_AGENT_ID}/execute`, {
+        action: "daily-schedule",
+        input: {
+          prompt: `Run the daily payroll scheduling task for ${today}. Check all active employees for payroll eligibility, validate payroll configurations, compute any scheduled pay runs, and report a summary of the scheduling decisions made today.`,
+          date: today,
+          triggeredFrom: "Command Centre",
+        },
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "DailyPayrollScheduler_Agent triggered", description: "Agent is running — refresh in a moment to see results." });
+      setTimeout(() => refetchScheduler(), 3000);
+    },
+    onError: (err: any) => {
+      toast({ title: "Trigger failed", description: err.message, variant: "destructive" });
+    },
+  });
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-6">
@@ -824,6 +858,119 @@ export default function CommandCentrePage() {
           </TabsContent>
 
           <TabsContent value="schedules" className="space-y-4">
+            {/* DailyPayrollScheduler_Agent Status Panel */}
+            <Card className={`border-2 ${schedulerStatus?.triggeredToday ? "border-emerald-200 dark:border-emerald-800" : "border-amber-200 dark:border-amber-800"}`} data-testid="card-payroll-scheduler-status">
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className={`h-10 w-10 rounded-full flex items-center justify-center shrink-0 ${schedulerStatus?.triggeredToday ? "bg-emerald-100 dark:bg-emerald-950/40" : "bg-amber-100 dark:bg-amber-950/40"}`}>
+                      <DollarSign className={`h-5 w-5 ${schedulerStatus?.triggeredToday ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"}`} />
+                    </div>
+                    <div>
+                      <CardTitle className="text-base font-semibold">DailyPayrollScheduler_Agent</CardTitle>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Daily payroll scheduling · Today: {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "long", year: "numeric" })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {schedulerLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                    ) : schedulerStatus?.triggeredToday ? (
+                      <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle className="h-4 w-4" />
+                        <span className="text-sm font-medium">Triggered today ({schedulerStatus.todayCount}×)</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+                        <AlertCircle className="h-4 w-4" />
+                        <span className="text-sm font-medium">Not triggered today</span>
+                      </div>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5"
+                      onClick={() => triggerSchedulerMutation.mutate()}
+                      disabled={triggerSchedulerMutation.isPending}
+                      data-testid="button-trigger-payroll-scheduler"
+                    >
+                      {triggerSchedulerMutation.isPending ? (
+                        <><Loader2 className="h-3.5 w-3.5 animate-spin" />Running…</>
+                      ) : (
+                        <><Play className="h-3.5 w-3.5" />Trigger Now</>
+                      )}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => refetchScheduler()} data-testid="button-refresh-scheduler">
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-0">
+                {schedulerStatus?.todayLogs?.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Today's Runs</p>
+                    {schedulerStatus.todayLogs.map((log: any) => (
+                      <div key={log.id} className="flex items-center gap-3 px-3 py-2 rounded-md bg-muted/40" data-testid={`row-scheduler-log-${log.id}`}>
+                        <StatusBadge status={log.status} />
+                        <span className="text-xs text-muted-foreground flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {new Date(log.startedAt).toLocaleTimeString()}
+                        </span>
+                        {log.durationMs && (
+                          <span className="text-xs text-muted-foreground">{log.durationMs}ms</span>
+                        )}
+                        <span className="text-xs text-muted-foreground capitalize ml-auto">via {log.triggeredBy || "manual"}</span>
+                        {log.errorMessage && (
+                          <span className="text-xs text-red-600 dark:text-red-400 truncate max-w-xs">{log.errorMessage}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : schedulerStatus && !schedulerLoading ? (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                    <AlertCircle className="h-4 w-4 text-amber-500 shrink-0" />
+                    <span>
+                      {schedulerStatus.lastLog
+                        ? `Not triggered today. Last run: ${new Date(schedulerStatus.lastLog.startedAt).toLocaleString()} — ${schedulerStatus.lastLog.status}`
+                        : "No execution history found. The agent has not been triggered yet."}
+                    </span>
+                  </div>
+                ) : null}
+
+                {schedulerStatus?.recentHistory?.length > 0 && (
+                  <div className="mt-4">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2">Recent History</p>
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/30">
+                            <TableHead className="text-xs">When</TableHead>
+                            <TableHead className="text-xs">Status</TableHead>
+                            <TableHead className="text-xs">Action</TableHead>
+                            <TableHead className="text-xs">Duration</TableHead>
+                            <TableHead className="text-xs">Triggered By</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {schedulerStatus.recentHistory.map((log: any) => (
+                            <TableRow key={log.id} data-testid={`row-history-${log.id}`}>
+                              <TableCell className="text-xs text-muted-foreground">{new Date(log.startedAt).toLocaleString()}</TableCell>
+                              <TableCell><StatusBadge status={log.status} /></TableCell>
+                              <TableCell className="text-xs capitalize">{log.action || "execute"}</TableCell>
+                              <TableCell className="text-xs">{log.durationMs ? `${log.durationMs}ms` : "—"}</TableCell>
+                              <TableCell className="text-xs capitalize">{log.triggeredBy || "manual"}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
             <Card>
               <CardContent className="p-0">
                 <Table>
