@@ -5519,6 +5519,59 @@ Rules:
     }
   });
 
+  app.get("/api/payroll/control-panel-stats", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const now = new Date();
+      const monthParam = req.query.month ? parseInt(req.query.month as string) : now.getMonth() + 1;
+      const yearParam = req.query.year ? parseInt(req.query.year as string) : now.getFullYear();
+
+      const monthStr = String(monthParam).padStart(2, "0");
+      const monthStart = `${yearParam}-${monthStr}-01`;
+      const nextMonth = monthParam === 12 ? 1 : monthParam + 1;
+      const nextYear = monthParam === 12 ? yearParam + 1 : yearParam;
+      const nextMonthStr = String(nextMonth).padStart(2, "0");
+      const monthEnd = `${nextYear}-${nextMonthStr}-01`;
+      const monthNames = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+      const monthName = monthNames[monthParam - 1];
+
+      const companyFilter = companyId ? sql`AND company_id = ${companyId}` : sql``;
+
+      const [r1, r2, r3, r4, r5, r6, r7] = await Promise.all([
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE join_date >= ${monthStart} AND join_date < ${monthEnd} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE 1=1 ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM attendance WHERE date >= ${monthStart} AND date < ${monthEnd} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM attendance WHERE date >= ${monthStart} AND date < ${monthEnd} AND status IN ('absent','lop','half-day') ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM payroll_adjustments WHERE adjustment_type = 'other_earnings' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM salary_advances WHERE EXTRACT(MONTH FROM requested_at) = ${monthParam} AND EXTRACT(YEAR FROM requested_at) = ${yearParam} ${companyFilter}`),
+      ]);
+
+      const toNum = (r: any) => {
+        const row = r?.rows?.[0] ?? r?.[0] ?? {};
+        return parseInt(String(row?.count ?? 0)) || 0;
+      };
+
+      res.json({
+        month: monthParam,
+        year: yearParam,
+        monthLabel: `${monthName} ${yearParam}`,
+        stats: {
+          newJoiners: toNum(r1),
+          totalEmployees: toNum(r2),
+          attendanceInputs: toNum(r3),
+          lopRecords: toNum(r4),
+          salaryRevisions: toNum(r5),
+          variableInputs: toNum(r6),
+          salaryAdvances: toNum(r7),
+          salaryProcessing: toNum(r2),
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch stats" });
+    }
+  });
+
   app.get("/api/payroll-command/history", requireAuth, async (req, res) => {
     try {
       const companyId = await getSessionCompanyId(req);
