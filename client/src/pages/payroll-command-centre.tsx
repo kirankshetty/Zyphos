@@ -1,0 +1,300 @@
+import { useState, useRef } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
+import { useAuth } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  CheckCircle2, XCircle, Loader2, Plus, Sparkles,
+  CalendarDays, TrendingUp, CreditCard, DollarSign,
+  Clock, User, ChevronRight, RotateCcw,
+} from "lucide-react";
+
+const EXAMPLE_COMMANDS = [
+  { label: "Add 1 day attendance for Rahul", icon: CalendarDays, color: "text-blue-600 dark:text-blue-400" },
+  { label: "Add Other Earnings of ₹1,000 for Priya", icon: DollarSign, color: "text-emerald-600 dark:text-emerald-400" },
+  { label: "Add Salary Advance of ₹10,000 for Neha", icon: CreditCard, color: "text-violet-600 dark:text-violet-400" },
+  { label: "Process 10% salary increment for Priya and Rahul without changing any existing pay components", icon: TrendingUp, color: "text-amber-600 dark:text-amber-400" },
+];
+
+const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: string }> = {
+  add_attendance: { label: "Attendance Added", icon: CalendarDays, color: "text-blue-600" },
+  add_other_earnings: { label: "Other Earnings Added", icon: DollarSign, color: "text-emerald-600" },
+  add_salary_advance: { label: "Salary Advance Recorded", icon: CreditCard, color: "text-violet-600" },
+  salary_increment: { label: "Salary Incremented", icon: TrendingUp, color: "text-amber-600" },
+  error: { label: "Action Failed", icon: XCircle, color: "text-red-600" },
+};
+
+function ActionResultCard({ result }: { result: any }) {
+  const meta = ACTION_TYPE_LABELS[result.type] || ACTION_TYPE_LABELS.error;
+  const Icon = meta.icon;
+  const isSuccess = result.status === "success";
+
+  return (
+    <Card className={`border ${isSuccess ? "border-border" : "border-red-200 dark:border-red-900"}`} data-testid={`result-card-${result.type}`}>
+      <CardContent className="p-4 flex items-start gap-3">
+        <div className={`mt-0.5 shrink-0 ${meta.color}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-semibold">{meta.label}</span>
+            <Badge variant={isSuccess ? "default" : "destructive"} className="text-[10px]">
+              {isSuccess ? "Success" : "Failed"}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {result.message || result.reason || "Action processed"}
+          </p>
+          {result.employeeName && (
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground pt-0.5">
+              <User className="h-3 w-3" />
+              <span>{result.employeeName}</span>
+              {result.type === "salary_increment" && result.incrementPercent && (
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium ml-1">+{result.incrementPercent}%</span>
+              )}
+              {result.type === "add_other_earnings" && result.amount && (
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium ml-1">₹{Number(result.amount).toLocaleString("en-IN")}</span>
+              )}
+              {result.type === "add_salary_advance" && result.amount && (
+                <span className="text-violet-600 dark:text-violet-400 font-medium ml-1">₹{Number(result.amount).toLocaleString("en-IN")}</span>
+              )}
+              {result.type === "add_attendance" && result.date && (
+                <span className="ml-1 flex items-center gap-1"><Clock className="h-3 w-3" />{result.date}</span>
+              )}
+            </div>
+          )}
+        </div>
+        {isSuccess && (
+          <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface CommandResult {
+  command: string;
+  summary: string;
+  results: any[];
+  successCount: number;
+  errorCount: number;
+  executedAt: string;
+}
+
+export default function PayrollCommandCentrePage() {
+  const { user } = useAuth();
+  const [command, setCommand] = useState("");
+  const [lastResult, setLastResult] = useState<CommandResult | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+
+  const displayName = (user as any)?.firstName
+    ? (user as any).firstName
+    : (user as any)?.name?.split(" ")[0] || "there";
+
+  const executeMutation = useMutation({
+    mutationFn: async (cmd: string) => {
+      const res = await apiRequest("POST", "/api/payroll-command/execute", { command: cmd });
+      return res.json();
+    },
+    onSuccess: (data: CommandResult) => {
+      setLastResult(data);
+      setCommand("");
+      setTimeout(() => {
+        resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
+    },
+  });
+
+  function handleSubmit() {
+    if (!command.trim() || executeMutation.isPending) return;
+    setLastResult(null);
+    executeMutation.mutate(command.trim());
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  }
+
+  function useExample(text: string) {
+    setCommand(text);
+    textareaRef.current?.focus();
+  }
+
+  function handleReset() {
+    setLastResult(null);
+    setCommand("");
+    textareaRef.current?.focus();
+  }
+
+  return (
+    <div className="min-h-screen bg-background flex flex-col" data-testid="page-payroll-command-centre">
+      <div className="flex-1 flex flex-col items-center justify-start px-4 pt-16 pb-8">
+
+        {!lastResult && !executeMutation.isPending && (
+          <div className="w-full max-w-2xl space-y-8 animate-in fade-in duration-500">
+            <div className="text-center space-y-1">
+              <div className="flex items-center justify-center gap-2 mb-3">
+                <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
+                  <Sparkles className="h-5 w-5 text-primary-foreground" />
+                </div>
+              </div>
+              <h1 className="text-3xl font-bold tracking-tight" data-testid="text-greeting">
+                Hi {displayName}, what do you want to do?
+              </h1>
+              <p className="text-muted-foreground text-sm">
+                Issue payroll commands in plain language. The AI understands and executes them instantly.
+              </p>
+            </div>
+
+            <div className="relative">
+              <div className="rounded-2xl border-2 border-primary/30 focus-within:border-primary bg-card shadow-sm transition-colors">
+                <Textarea
+                  ref={textareaRef}
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Describe your payroll command, Agent will execute it..."
+                  className="border-0 shadow-none rounded-2xl resize-none text-base min-h-[100px] focus-visible:ring-0 bg-transparent pt-4 px-4"
+                  data-testid="input-command"
+                />
+                <div className="flex items-center justify-between px-4 py-3 border-t border-border/50">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-md border border-border flex items-center justify-center cursor-pointer hover:bg-muted transition-colors">
+                      <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+                    </div>
+                    <span className="text-xs text-muted-foreground">Press Ctrl+Enter to run</span>
+                  </div>
+                  <Button
+                    onClick={handleSubmit}
+                    disabled={!command.trim() || executeMutation.isPending}
+                    size="sm"
+                    className="rounded-xl"
+                    data-testid="button-run-command"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+                    Run Command
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Try an example</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {EXAMPLE_COMMANDS.map((ex) => (
+                  <button
+                    key={ex.label}
+                    onClick={() => useExample(ex.label)}
+                    className="flex items-center gap-2.5 text-left p-3 rounded-xl border border-border hover:border-primary/40 hover:bg-muted/50 transition-all group"
+                    data-testid={`example-command-${ex.label.slice(0, 10).replace(/\s+/g, "-")}`}
+                  >
+                    <ex.icon className={`h-4 w-4 shrink-0 ${ex.color}`} />
+                    <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors line-clamp-2">{ex.label}</span>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground ml-auto shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {executeMutation.isPending && (
+          <div className="w-full max-w-2xl flex flex-col items-center justify-center gap-4 py-24 animate-in fade-in duration-300">
+            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
+              <Loader2 className="h-6 w-6 text-primary animate-spin" />
+            </div>
+            <div className="text-center space-y-1">
+              <p className="font-semibold text-lg">Processing your command...</p>
+              <p className="text-sm text-muted-foreground">The AI is interpreting and executing your request</p>
+            </div>
+            <div className="mt-2 p-3 rounded-xl bg-muted/50 border border-border max-w-md w-full">
+              <p className="text-sm text-muted-foreground text-center italic">"{executeMutation.variables}"</p>
+            </div>
+          </div>
+        )}
+
+        {lastResult && !executeMutation.isPending && (
+          <div ref={resultsRef} className="w-full max-w-2xl space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-400">
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <h2 className="font-bold text-xl" data-testid="text-result-summary">Executed</h2>
+                <p className="text-sm text-muted-foreground">{lastResult.summary}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {lastResult.successCount > 0 && (
+                  <Badge className="bg-emerald-600 dark:bg-emerald-500" data-testid="badge-success-count">
+                    {lastResult.successCount} done
+                  </Badge>
+                )}
+                {lastResult.errorCount > 0 && (
+                  <Badge variant="destructive" data-testid="badge-error-count">
+                    {lastResult.errorCount} failed
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-muted/50 border border-border p-3 flex items-start gap-2">
+              <Sparkles className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+              <p className="text-sm italic text-muted-foreground">"{lastResult.command}"</p>
+            </div>
+
+            <div className="space-y-3">
+              {lastResult.results.map((result, idx) => (
+                <ActionResultCard key={idx} result={result} />
+              ))}
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <Button
+                onClick={handleReset}
+                variant="outline"
+                className="flex-1 rounded-xl"
+                data-testid="button-new-command"
+              >
+                <RotateCcw className="h-4 w-4 mr-2" />
+                New Command
+              </Button>
+              <Button
+                onClick={() => {
+                  setLastResult(null);
+                  setCommand(lastResult.command);
+                  textareaRef.current?.focus();
+                }}
+                variant="ghost"
+                className="rounded-xl"
+                data-testid="button-edit-command"
+              >
+                Edit &amp; Rerun
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {executeMutation.isError && !executeMutation.isPending && (
+          <div className="w-full max-w-2xl">
+            <Card className="border-red-200 dark:border-red-900">
+              <CardContent className="p-4 flex items-center gap-3 text-red-600 dark:text-red-400">
+                <XCircle className="h-5 w-5 shrink-0" />
+                <div>
+                  <p className="font-semibold text-sm">Command failed</p>
+                  <p className="text-xs text-muted-foreground">{(executeMutation.error as Error)?.message || "Something went wrong"}</p>
+                </div>
+              </CardContent>
+            </Card>
+            <Button onClick={handleReset} variant="ghost" size="sm" className="mt-3" data-testid="button-retry">
+              Try again
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -44,8 +44,8 @@ const mainNav = [
 ];
 
 const commandCentreNav = [
-  { title: "Command Centre", url: "/command-centre", icon: Radar },
-  { title: "AI Payroll Command", url: "/ai-payroll-command", icon: Sparkles },
+  { title: "Control Panel", url: "/control-panel", icon: LayoutDashboard },
+  { title: "Payroll Command Centre", url: "/payroll-command-centre", icon: Sparkles },
 ];
 
 const adminNav = [
@@ -95,6 +95,7 @@ const configurationNav = [
   { title: "Country Payroll", url: "/country-payroll", icon: Globe },
   { title: "AI Agents", url: "/ai-agents", icon: Bot },
   { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
+  { title: "Command Centre", url: "/command-centre", icon: Radar },
   { title: "Pages", url: "/custom-pages", icon: FileText },
   { title: "Sections", url: "/page-sections", icon: LayoutGrid },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
@@ -109,7 +110,7 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
-  "/command-centre", "/ai-payroll-command", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/command-centre", "/control-panel", "/payroll-command-centre", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
@@ -138,7 +139,8 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/page-sections": "sections",
   "/execution-logs": "execution-logs",
   "/access-control": "roles",
-  "/ai-payroll-command": "payroll",
+  "/control-panel": "payroll",
+  "/payroll-command-centre": "payroll",
 };
 
 export function AppSidebar() {
@@ -212,7 +214,7 @@ export function AppSidebar() {
         )}
         {filterNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
-          <SidebarGroupLabel>Command Centre</SidebarGroupLabel>
+          <SidebarGroupLabel>Payroll</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {filterNav(commandCentreNav).map((item) => {
