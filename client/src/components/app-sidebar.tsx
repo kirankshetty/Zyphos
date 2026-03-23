@@ -45,6 +45,7 @@ const mainNav = [
 
 const commandCentreNav = [
   { title: "Control Panel", url: "/control-panel", icon: LayoutDashboard },
+  { title: "Payroll Command Centre", url: "/payroll-command-centre", icon: Sparkles },
 ];
 
 const adminNav = [
