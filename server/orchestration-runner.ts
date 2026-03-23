@@ -20,7 +20,7 @@ function log(message: string, source = "orchestration") {
   console.log(`${formattedTime} [${source}] ${message}`);
 }
 
-async function callAgent(agent: any, prompt: string): Promise<{ output: any; durationMs: number }> {
+export async function callAgent(agent: any, prompt: string): Promise<{ output: any; durationMs: number }> {
   const openai = getOpenAIClient();
   const startTime = Date.now();
   const response = await openai.chat.completions.create({
@@ -75,9 +75,77 @@ async function executeStepWithRetry(
   throw lastError;
 }
 
+async function executeServiceStep(
+  step: any,
+  stepOutputs: Record<string, any>,
+  parentLogId: string,
+  workflowId: string,
+  triggeredBy: string
+): Promise<{ output: any; durationMs: number }> {
+  const startTime = Date.now();
+  const serviceType = step.serviceType || step.serviceConfig?.type;
+
+  if (!serviceType) throw new Error("Service step has no serviceType defined");
+
+  if (serviceType === "trigger-payroll-run") {
+    const PAYROLL_ORCH_ID = step.serviceConfig?.orchestrationId || "1e457df5-9dcb-4914-98e5-b482a677c6cf";
+    const SCHEDULER_AGENT_ID = step.serviceConfig?.agentId || "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
+    const today = new Date().toISOString().split("T")[0];
+
+    const agent = await storage.getAiAgent(SCHEDULER_AGENT_ID);
+    if (agent && agent.isActive) {
+      const prompt = `Run the daily payroll scheduling task for ${today}. Context from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`;
+      const { output: agentOutput } = await callAgent(agent, prompt);
+      log(`  Service: payroll scheduler agent completed`);
+      const orchResult = await executeOrchestration(PAYROLL_ORCH_ID, triggeredBy, parentLogId);
+      log(`  Service: payroll orchestration ${orchResult.overallStatus}`);
+      return {
+        output: { agentOutput, orchestrationStatus: orchResult.overallStatus, orchestrationResults: orchResult.results },
+        durationMs: Date.now() - startTime,
+      };
+    }
+    throw new Error("Payroll scheduler agent not found or inactive");
+  }
+
+  if (serviceType === "trigger-orchestration") {
+    const targetWorkflowId = step.serviceConfig?.orchestrationId || step.workflowId;
+    if (!targetWorkflowId) throw new Error("trigger-orchestration requires an orchestrationId");
+    log(`  Service: triggering sub-orchestration ${targetWorkflowId}`);
+    const result = await executeOrchestration(targetWorkflowId, triggeredBy, parentLogId);
+    return { output: result, durationMs: Date.now() - startTime };
+  }
+
+  if (serviceType === "trigger-agent") {
+    const agentId = step.serviceConfig?.agentId || step.agentId;
+    if (!agentId) throw new Error("trigger-agent requires an agentId");
+    const agent = await storage.getAiAgent(agentId);
+    if (!agent || !agent.isActive) throw new Error(`Agent ${agentId} not found or inactive`);
+    const prompt = (step.serviceConfig?.prompt || step.input?.prompt || step.input || "Execute your task") +
+      `\n\nContext from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`;
+    const result = await callAgent(agent, prompt);
+    return { output: result.output, durationMs: Date.now() - startTime };
+  }
+
+  if (serviceType === "http-request") {
+    const { url, method = "GET", headers = {}, body } = step.serviceConfig || {};
+    if (!url) throw new Error("http-request requires a url");
+    log(`  Service: HTTP ${method} ${url}`);
+    const fetchRes = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json", ...headers },
+      ...(body && method !== "GET" ? { body: JSON.stringify(body) } : {}),
+    });
+    const responseData = await fetchRes.json().catch(() => ({ status: fetchRes.status, statusText: fetchRes.statusText }));
+    return { output: { status: fetchRes.status, data: responseData }, durationMs: Date.now() - startTime };
+  }
+
+  throw new Error(`Unknown service type: ${serviceType}`);
+}
+
 export async function executeOrchestration(
   workflowId: string,
-  triggeredBy: string = "scheduler"
+  triggeredBy: string = "scheduler",
+  parentLogId?: string
 ): Promise<{ masterLogId: string; results: any[]; overallStatus: string }> {
   const wf = await storage.getAiWorkflow(workflowId);
   if (!wf) throw new Error(`Workflow ${workflowId} not found`);
@@ -101,17 +169,93 @@ export async function executeOrchestration(
     status: "running",
     input: { triggeredBy, stepCount: steps.length, orchestrationType: "sequential" },
     triggeredBy,
-  });
+    ...(parentLogId ? { parentLogId } : {}),
+  } as any);
 
   const platformData = await buildPlatformData();
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
+    const stepType: string = step.stepType || "agent";
+
+    if (stepType === "orchestration") {
+      const targetId = step.workflowId || step.serviceConfig?.orchestrationId;
+      if (!targetId) {
+        results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "No workflowId for orchestration step" });
+        continue;
+      }
+
+      const stepLog = await storage.createAiExecutionLog({
+        agentId: null as any,
+        workflowId: wf.id,
+        agentName: `Sub-Orchestration: ${step.name}`,
+        module: "orchestrator",
+        action: step.action || "sub-orchestrate",
+        status: "running",
+        input: { targetWorkflowId: targetId, prompt: step.input?.prompt || "" },
+        triggeredBy: "workflow",
+        parentLogId: masterLog.id,
+        stepIndex: i,
+      } as any);
+
+      log(`Step ${i + 1}/${steps.length}: [ORCHESTRATION] ${step.name} → ${targetId}`);
+      try {
+        const subResult = await executeOrchestration(targetId, "workflow", masterLog.id);
+        stepOutputs[step.name] = subResult;
+        await storage.updateAiExecutionLog(stepLog.id, {
+          status: "completed",
+          output: { subOrchestrationStatus: subResult.overallStatus, masterLogId: subResult.masterLogId },
+          durationMs: 0,
+          completedAt: new Date(),
+        } as any);
+        results.push({ step: step.name, stepIndex: i, status: "completed", output: subResult, type: "orchestration" });
+      } catch (err: any) {
+        await storage.updateAiExecutionLog(stepLog.id, {
+          status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date(),
+        } as any);
+        results.push({ step: step.name, stepIndex: i, status: "failed", error: err.message, type: "orchestration" });
+        if (step.stopOnError && errorEscalation !== "skip") break;
+      }
+      continue;
+    }
+
+    if (stepType === "service") {
+      const stepLog = await storage.createAiExecutionLog({
+        agentId: null as any,
+        workflowId: wf.id,
+        agentName: `Service: ${step.serviceType || step.name}`,
+        module: "orchestrator",
+        action: step.action || "service-call",
+        status: "running",
+        input: { serviceType: step.serviceType, serviceConfig: step.serviceConfig },
+        triggeredBy: "workflow",
+        parentLogId: masterLog.id,
+        stepIndex: i,
+      } as any);
+
+      log(`Step ${i + 1}/${steps.length}: [SERVICE] ${step.name} (${step.serviceType})`);
+      try {
+        const { output, durationMs } = await executeServiceStep(step, stepOutputs, masterLog.id, wf.id, triggeredBy);
+        stepOutputs[step.name] = output;
+        await storage.updateAiExecutionLog(stepLog.id, {
+          status: "completed", output, durationMs, completedAt: new Date(),
+        } as any);
+        results.push({ step: step.name, stepIndex: i, status: "completed", output, durationMs, type: "service" });
+      } catch (err: any) {
+        await storage.updateAiExecutionLog(stepLog.id, {
+          status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date(),
+        } as any);
+        results.push({ step: step.name, stepIndex: i, status: "failed", error: err.message, type: "service" });
+        if (step.stopOnError && errorEscalation !== "skip") break;
+      }
+      continue;
+    }
+
+    // Default: agent step
     if (!step.agentId) {
       results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "No agent assigned" });
       continue;
     }
-
     const agent = await storage.getAiAgent(step.agentId);
     if (!agent || !agent.isActive) {
       results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive" });
@@ -121,7 +265,7 @@ export async function executeOrchestration(
     const previousOutputsSummary = Object.keys(stepOutputs).length > 0
       ? `\n\nOutputs from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`
       : "";
-    const stepPrompt = step.input?.prompt || "";
+    const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
     const fullPrompt = stepPrompt + previousOutputsSummary + platformData;
     const stepRetries = step.retryOnFailure ? maxRetries : 0;
 
@@ -138,7 +282,7 @@ export async function executeOrchestration(
       stepIndex: i,
     } as any);
 
-    log(`Step ${i + 1}/${steps.length}: ${step.name} (${agent.name})`);
+    log(`Step ${i + 1}/${steps.length}: [AGENT] ${step.name} (${agent.name})`);
 
     try {
       const { output, durationMs, retryCount } = await executeStepWithRetry(agent, fullPrompt, stepRetries);
@@ -147,13 +291,13 @@ export async function executeOrchestration(
         status: "completed", output, durationMs, completedAt: new Date(),
         state: { accumulatedOutputs: { ...stepOutputs } },
       } as any);
-      results.push({ step: step.name, stepIndex: i, status: "completed", output, durationMs, retryCount });
+      results.push({ step: step.name, stepIndex: i, status: "completed", output, durationMs, retryCount, type: "agent" });
       log(`  Step ${i + 1} completed in ${durationMs}ms`);
     } catch (error: any) {
       await storage.updateAiExecutionLog(stepLog.id, {
         status: "failed", errorMessage: error.message, durationMs: 0, completedAt: new Date(),
       } as any);
-      results.push({ step: step.name, stepIndex: i, status: "failed", error: error.message });
+      results.push({ step: step.name, stepIndex: i, status: "failed", error: error.message, type: "agent" });
       log(`  Step ${i + 1} FAILED: ${error.message}`);
       if (step.stopOnError && errorEscalation !== "skip") break;
     }
@@ -164,7 +308,12 @@ export async function executeOrchestration(
 
   await storage.updateAiExecutionLog(masterLog.id, {
     status: overallStatus,
-    output: { results, stepCount: steps.length, completedSteps: results.filter(r => r.status === "completed").length, failedSteps: failedCount },
+    output: {
+      results,
+      stepCount: steps.length,
+      completedSteps: results.filter(r => r.status === "completed").length,
+      failedSteps: failedCount,
+    },
     completedAt: new Date(),
   } as any);
 

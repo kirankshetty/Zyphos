@@ -75,9 +75,22 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 
+type StepType = "agent" | "orchestration" | "service";
+
+const SERVICE_TYPES = [
+  { value: "trigger-payroll-run", label: "Payroll Run (Scheduler + Orchestration)", description: "Triggers DailyPayrollScheduler_Agent then runs IndiaPayrollCalculator_Orchestration" },
+  { value: "trigger-orchestration", label: "Trigger Sub-Orchestration", description: "Execute another orchestration workflow as a nested step" },
+  { value: "trigger-agent", label: "Trigger Agent Directly", description: "Call a specific AI agent and capture its output" },
+  { value: "http-request", label: "HTTP / External API Call", description: "Make an external HTTP request to any service or API" },
+];
+
 interface WorkflowStep {
   name: string;
+  stepType: StepType;
   agentId: string;
+  workflowId: string;
+  serviceType: string;
+  serviceConfig: Record<string, any>;
   action: string;
   input: string;
   stopOnError: boolean;
@@ -544,6 +557,11 @@ export default function OrchestratorPage() {
     queryKey: ["/api/ai-agents"],
   });
 
+  const { data: allWorkflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
+    queryKey: ["/api/ai-workflows"],
+    enabled: !isPlatformUser,
+  });
+
   const { data: mySubscriptions = [] } = useQuery<WorkflowSubscription[]>({
     queryKey: ["/api/workflow-subscriptions/my"],
     enabled: isPlatformUser,
@@ -741,7 +759,11 @@ export default function OrchestratorPage() {
     setFormSteps(
       steps.map((s: any) => ({
         name: s.name || "",
+        stepType: (s.stepType as StepType) || "agent",
         agentId: s.agentId || "",
+        workflowId: s.workflowId || "",
+        serviceType: s.serviceType || "trigger-payroll-run",
+        serviceConfig: s.serviceConfig || {},
         action: s.action || "",
         input: typeof s.input === "object" && s.input?.prompt ? s.input.prompt : (typeof s.input === "string" ? s.input : ""),
         stopOnError: s.stopOnError || false,
@@ -754,16 +776,28 @@ export default function OrchestratorPage() {
   }
 
   function handleSubmit() {
-    const parsedSteps = formSteps.map((step) => ({
-      name: step.name,
-      agentId: step.agentId,
-      action: step.action,
-      input: step.input.trim() ? { prompt: step.input.trim() } : {},
-      stopOnError: step.stopOnError,
-      roleLabel: step.roleLabel,
-      requiresHumanApproval: step.requiresHumanApproval,
-      retryOnFailure: step.retryOnFailure,
-    }));
+    const parsedSteps = formSteps.map((step) => {
+      const base = {
+        name: step.name,
+        stepType: step.stepType || "agent",
+        action: step.action,
+        stopOnError: step.stopOnError,
+        roleLabel: step.roleLabel,
+        requiresHumanApproval: step.requiresHumanApproval,
+        retryOnFailure: step.retryOnFailure,
+      };
+      if (step.stepType === "orchestration") {
+        return { ...base, workflowId: step.workflowId, agentId: "", input: {} };
+      }
+      if (step.stepType === "service") {
+        const cfg: Record<string, any> = { ...step.serviceConfig };
+        if (step.serviceType === "trigger-orchestration" && step.workflowId) cfg.orchestrationId = step.workflowId;
+        if (step.serviceType === "trigger-agent" && step.agentId) cfg.agentId = step.agentId;
+        if (step.serviceType === "trigger-agent" && step.input.trim()) cfg.prompt = step.input.trim();
+        return { ...base, serviceType: step.serviceType, serviceConfig: cfg, agentId: "", workflowId: "", input: {} };
+      }
+      return { ...base, agentId: step.agentId, input: step.input.trim() ? { prompt: step.input.trim() } : {} };
+    });
 
     const payload: any = {
       name: formName,
@@ -784,7 +818,7 @@ export default function OrchestratorPage() {
   }
 
   function addStep() {
-    setFormSteps([...formSteps, { name: "", agentId: "", action: "", input: "", stopOnError: false, roleLabel: "", requiresHumanApproval: false, retryOnFailure: false }]);
+    setFormSteps([...formSteps, { name: "", stepType: "agent", agentId: "", workflowId: "", serviceType: "trigger-payroll-run", serviceConfig: {}, action: "", input: "", stopOnError: false, roleLabel: "", requiresHumanApproval: false, retryOnFailure: false }]);
   }
 
   function removeStep(index: number) {
@@ -948,12 +982,30 @@ export default function OrchestratorPage() {
                       {steps.map((step: any, idx: number) => (
                         <div key={idx} className="flex flex-col items-center">
                           <div className="flex items-center gap-2 w-full rounded-md border p-2 text-xs">
-                            <GitBranch className="h-3 w-3 text-muted-foreground shrink-0" />
+                            {step.stepType === "orchestration" ? (
+                              <Network className="h-3 w-3 text-blue-500 shrink-0" />
+                            ) : step.stepType === "service" ? (
+                              <Zap className="h-3 w-3 text-amber-500 shrink-0" />
+                            ) : (
+                              <Sparkles className="h-3 w-3 text-violet-500 shrink-0" />
+                            )}
                             <span className="truncate font-medium">{step.name || `Step ${idx + 1}`}</span>
-                            {step.roleLabel && (
+                            {step.stepType === "orchestration" && (
+                              <Badge variant="outline" className="text-[10px] shrink-0 border-blue-300 text-blue-600 dark:text-blue-400">Sub-Orch</Badge>
+                            )}
+                            {step.stepType === "service" && (
+                              <Badge variant="outline" className="text-[10px] shrink-0 border-amber-300 text-amber-600 dark:text-amber-400">Service</Badge>
+                            )}
+                            {step.roleLabel && step.stepType !== "orchestration" && step.stepType !== "service" && (
                               <Badge variant="outline" className="text-[10px] shrink-0">{step.roleLabel}</Badge>
                             )}
-                            <span className="text-muted-foreground truncate ml-auto">{getAgentName(step.agentId)}</span>
+                            <span className="text-muted-foreground truncate ml-auto">
+                              {step.stepType === "orchestration"
+                                ? (workflows.find(w => w.id === step.workflowId)?.name || step.workflowId || "—")
+                                : step.stepType === "service"
+                                ? (SERVICE_TYPES.find(s => s.value === step.serviceType)?.label || step.serviceType || "—")
+                                : getAgentName(step.agentId)}
+                            </span>
                           </div>
                           {idx < steps.length - 1 && (
                             <ArrowDown className="h-3 w-3 text-muted-foreground my-0.5" />
@@ -1160,42 +1212,172 @@ export default function OrchestratorPage() {
                         <Input value={step.name} onChange={(e) => updateStep(idx, "name", e.target.value)} placeholder="Step name" data-testid={`input-step-name-${idx}`} />
                       </div>
                       <div className="space-y-1">
-                        <Label>Agent</Label>
-                        <Select value={step.agentId} onValueChange={(val) => updateStep(idx, "agentId", val)}>
-                          <SelectTrigger data-testid={`select-step-agent-${idx}`}><SelectValue placeholder="Select agent" /></SelectTrigger>
+                        <Label>Step Type</Label>
+                        <Select value={step.stepType || "agent"} onValueChange={(val) => updateStep(idx, "stepType", val as StepType)}>
+                          <SelectTrigger data-testid={`select-step-type-${idx}`}><SelectValue /></SelectTrigger>
                           <SelectContent>
-                            {agents.map((agent) => (
-                              <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>
-                            ))}
+                            <SelectItem value="agent">
+                              <span className="flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5 text-violet-500" /> AI Agent</span>
+                            </SelectItem>
+                            <SelectItem value="orchestration">
+                              <span className="flex items-center gap-1.5"><Network className="h-3.5 w-3.5 text-blue-500" /> Sub-Orchestration</span>
+                            </SelectItem>
+                            <SelectItem value="service">
+                              <span className="flex items-center gap-1.5"><Zap className="h-3.5 w-3.5 text-amber-500" /> Service Call</span>
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label>Action</Label>
-                        <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="Action to perform" data-testid={`input-step-action-${idx}`} />
-                      </div>
-                      <div className="space-y-1">
-                        <Label>Agent Role</Label>
-                        <Select value={step.roleLabel || "general"} onValueChange={(val) => updateStep(idx, "roleLabel", val === "general" ? "" : val)}>
-                          <SelectTrigger data-testid={`select-step-role-${idx}`}><SelectValue placeholder="Select role" /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="general">General</SelectItem>
-                            <SelectItem value="Data Fetcher">Data Fetcher</SelectItem>
-                            <SelectItem value="Analyzer">Analyzer</SelectItem>
-                            <SelectItem value="Validator">Validator</SelectItem>
-                            <SelectItem value="Recommender">Recommender</SelectItem>
-                            <SelectItem value="Reporter">Reporter</SelectItem>
-                            <SelectItem value="Compliance Checker">Compliance Checker</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                    <div className="space-y-1">
-                      <Label>Prompt</Label>
-                      <Textarea value={step.input} onChange={(e) => updateStep(idx, "input", e.target.value)} placeholder="Describe what this step should do..." className="text-sm" data-testid={`input-step-prompt-${idx}`} />
-                    </div>
+
+                    {(step.stepType === "agent" || !step.stepType) && (
+                      <>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <Label>Agent</Label>
+                            <Select value={step.agentId} onValueChange={(val) => updateStep(idx, "agentId", val)}>
+                              <SelectTrigger data-testid={`select-step-agent-${idx}`}><SelectValue placeholder="Select agent" /></SelectTrigger>
+                              <SelectContent>
+                                {agents.map((agent) => (
+                                  <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <Label>Agent Role</Label>
+                            <Select value={step.roleLabel || "general"} onValueChange={(val) => updateStep(idx, "roleLabel", val === "general" ? "" : val)}>
+                              <SelectTrigger data-testid={`select-step-role-${idx}`}><SelectValue placeholder="Select role" /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="general">General</SelectItem>
+                                <SelectItem value="Data Fetcher">Data Fetcher</SelectItem>
+                                <SelectItem value="Analyzer">Analyzer</SelectItem>
+                                <SelectItem value="Validator">Validator</SelectItem>
+                                <SelectItem value="Recommender">Recommender</SelectItem>
+                                <SelectItem value="Reporter">Reporter</SelectItem>
+                                <SelectItem value="Compliance Checker">Compliance Checker</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Action Label</Label>
+                          <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="e.g. calculate_payroll, validate_attendance" data-testid={`input-step-action-${idx}`} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Prompt</Label>
+                          <Textarea value={step.input} onChange={(e) => updateStep(idx, "input", e.target.value)} placeholder="Describe what this agent step should do. Previous step outputs are injected automatically." className="text-sm" rows={3} data-testid={`input-step-prompt-${idx}`} />
+                        </div>
+                      </>
+                    )}
+
+                    {step.stepType === "orchestration" && (
+                      <>
+                        <div className="bg-blue-50 dark:bg-blue-950/30 rounded-md p-2.5 text-xs text-blue-700 dark:text-blue-300 flex items-start gap-1.5">
+                          <Network className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                          <span>This step will execute the selected orchestration as a nested sub-workflow. Outputs from previous steps are passed as context.</span>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Target Orchestration</Label>
+                          <Select value={step.workflowId} onValueChange={(val) => updateStep(idx, "workflowId", val)}>
+                            <SelectTrigger data-testid={`select-step-workflow-${idx}`}><SelectValue placeholder="Select orchestration to call" /></SelectTrigger>
+                            <SelectContent>
+                              {(allWorkflows.length > 0 ? allWorkflows : workflows).filter(w => w.id !== (editingWorkflow?.id || "")).map((wf) => (
+                                <SelectItem key={wf.id} value={wf.id}>{wf.name}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label>Action Label</Label>
+                          <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="e.g. run_payroll_calculation" data-testid={`input-step-action-orch-${idx}`} />
+                        </div>
+                      </>
+                    )}
+
+                    {step.stepType === "service" && (
+                      <>
+                        <div className="space-y-1">
+                          <Label>Service Type</Label>
+                          <Select value={step.serviceType || "trigger-payroll-run"} onValueChange={(val) => updateStep(idx, "serviceType", val)}>
+                            <SelectTrigger data-testid={`select-step-service-${idx}`}><SelectValue placeholder="Select service" /></SelectTrigger>
+                            <SelectContent>
+                              {SERVICE_TYPES.map((svc) => (
+                                <SelectItem key={svc.value} value={svc.value}>{svc.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          {step.serviceType && (
+                            <p className="text-[11px] text-muted-foreground pt-0.5">
+                              {SERVICE_TYPES.find(s => s.value === step.serviceType)?.description}
+                            </p>
+                          )}
+                        </div>
+
+                        {step.serviceType === "trigger-orchestration" && (
+                          <div className="space-y-1">
+                            <Label>Target Orchestration</Label>
+                            <Select value={step.workflowId} onValueChange={(val) => updateStep(idx, "workflowId", val)}>
+                              <SelectTrigger data-testid={`select-step-svc-workflow-${idx}`}><SelectValue placeholder="Select orchestration to trigger" /></SelectTrigger>
+                              <SelectContent>
+                                {(allWorkflows.length > 0 ? allWorkflows : workflows).filter(w => w.id !== (editingWorkflow?.id || "")).map((wf) => (
+                                  <SelectItem key={wf.id} value={wf.id}>{wf.name}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+
+                        {step.serviceType === "trigger-agent" && (
+                          <>
+                            <div className="space-y-1">
+                              <Label>Agent to Trigger</Label>
+                              <Select value={step.agentId} onValueChange={(val) => updateStep(idx, "agentId", val)}>
+                                <SelectTrigger data-testid={`select-step-svc-agent-${idx}`}><SelectValue placeholder="Select agent" /></SelectTrigger>
+                                <SelectContent>
+                                  {agents.map((agent) => (
+                                    <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <Label>Prompt</Label>
+                              <Textarea value={step.input} onChange={(e) => updateStep(idx, "input", e.target.value)} placeholder="Prompt to send to the agent..." className="text-sm" rows={2} data-testid={`input-step-svc-prompt-${idx}`} />
+                            </div>
+                          </>
+                        )}
+
+                        {step.serviceType === "http-request" && (
+                          <>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div className="space-y-1">
+                                <Label>Method</Label>
+                                <Select value={step.serviceConfig?.method || "GET"} onValueChange={(val) => updateStep(idx, "serviceConfig", { ...step.serviceConfig, method: val })}>
+                                  <SelectTrigger data-testid={`select-step-http-method-${idx}`}><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="GET">GET</SelectItem>
+                                    <SelectItem value="POST">POST</SelectItem>
+                                    <SelectItem value="PUT">PUT</SelectItem>
+                                    <SelectItem value="PATCH">PATCH</SelectItem>
+                                    <SelectItem value="DELETE">DELETE</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="col-span-2 space-y-1">
+                                <Label>URL</Label>
+                                <Input value={step.serviceConfig?.url || ""} onChange={(e) => updateStep(idx, "serviceConfig", { ...step.serviceConfig, url: e.target.value })} placeholder="https://api.example.com/endpoint" data-testid={`input-step-http-url-${idx}`} />
+                              </div>
+                            </div>
+                          </>
+                        )}
+
+                        <div className="space-y-1">
+                          <Label>Action Label</Label>
+                          <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="e.g. trigger_payroll_service" data-testid={`input-step-action-svc-${idx}`} />
+                        </div>
+                      </>
+                    )}
                     <div className="flex items-center gap-4 flex-wrap">
                       <div className="flex items-center gap-2">
                         <Checkbox checked={step.stopOnError} onCheckedChange={(checked) => updateStep(idx, "stopOnError", checked as boolean)} data-testid={`checkbox-step-stop-on-error-${idx}`} />
@@ -1394,7 +1576,11 @@ export default function OrchestratorPage() {
                             )}
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            {getAgentName(step.agentId)} &middot; {step.action}
+                            {step.stepType === "orchestration"
+                              ? ("Sub-Orchestration: " + (workflows.find(w => w.id === step.workflowId)?.name || step.workflowId || "—"))
+                              : step.stepType === "service"
+                              ? ("Service: " + (SERVICE_TYPES.find(s => s.value === step.serviceType)?.label || step.serviceType || "—"))
+                              : (getAgentName(step.agentId) + (step.action ? " \u00b7 " + step.action : ""))}
                           </p>
                         </div>
                         <div className="flex gap-1 flex-shrink-0">
