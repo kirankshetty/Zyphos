@@ -5519,6 +5519,30 @@ Rules:
     }
   });
 
+  app.get("/api/payroll/dashboard-chart-data", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const companyFilter = companyId ? sql`AND company_id = ${companyId}` : sql``;
+      const companyFilterPlain = companyId ? sql`WHERE company_id = ${companyId}` : sql`WHERE 1=1`;
+
+      const [deptRows, monthlyRows, adjRows, empRows] = await Promise.all([
+        db.execute(sql`SELECT department, COUNT(*)::int as count FROM employees ${companyFilterPlain} AND department IS NOT NULL GROUP BY department ORDER BY count DESC LIMIT 8`),
+        db.execute(sql`SELECT TO_CHAR(date, 'Mon YYYY') as label, EXTRACT(MONTH FROM date)::int as month_num, EXTRACT(YEAR FROM date)::int as year_num, COUNT(*)::int as count FROM attendance WHERE 1=1 ${companyFilter} AND date >= NOW() - INTERVAL '6 months' GROUP BY label, month_num, year_num ORDER BY year_num, month_num`),
+        db.execute(sql`SELECT TO_CHAR(created_at, 'Mon YYYY') as label, EXTRACT(MONTH FROM created_at)::int as month_num, EXTRACT(YEAR FROM created_at)::int as year_num, SUM(amount)::float as total FROM payroll_adjustments WHERE 1=1 ${companyFilter} AND created_at >= NOW() - INTERVAL '6 months' GROUP BY label, month_num, year_num ORDER BY year_num, month_num`),
+        db.execute(sql`SELECT salary::float as salary, department FROM employees ${companyFilterPlain} AND salary > 0 ORDER BY salary DESC LIMIT 5`),
+      ]);
+
+      res.json({
+        departments: (deptRows.rows ?? []) as Array<{ department: string; count: number }>,
+        monthlyAttendance: (monthlyRows.rows ?? []) as Array<{ label: string; count: number }>,
+        monthlyAdjustments: (adjRows.rows ?? []) as Array<{ label: string; total: number }>,
+        topSalaries: (empRows.rows ?? []) as Array<{ salary: number; department: string }>,
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch chart data" });
+    }
+  });
+
   app.get("/api/payroll/control-panel-stats", requireAuth, async (req, res) => {
     try {
       const companyId = await getSessionCompanyId(req);

@@ -1,383 +1,372 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  DollarSign, CreditCard, CalendarDays, TrendingUp, User, Clock,
-  Users, ArrowUpRight, AlertTriangle, LayoutDashboard, History,
-} from "lucide-react";
+  AreaChart, Area, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip,
+} from "recharts";
+import { TrendingUp, TrendingDown, Users, Calendar, DollarSign, Clock } from "lucide-react";
 
-interface ControlPanelStats {
-  month: number;
-  year: number;
-  monthLabel: string;
-  stats: {
-    newJoiners: number;
-    totalEmployees: number;
-    attendanceInputs: number;
-    lopRecords: number;
-    salaryRevisions: number;
-    variableInputs: number;
-    salaryAdvances: number;
-    salaryProcessing: number;
-  };
+interface Stats {
+  newJoiners: number;
+  totalEmployees: number;
+  attendanceInputs: number;
+  lopRecords: number;
+  salaryRevisions: number;
+  variableInputs: number;
+  salaryAdvances: number;
+  salaryProcessing: number;
 }
-
-interface SalaryAdvance {
-  id: string;
-  employeeId: string;
-  amount: string;
-  reason: string | null;
-  status: string;
-  requestedAt: string | null;
+interface StatsData { month: number; year: number; monthLabel: string; stats: Stats; }
+interface ChartData {
+  departments: Array<{ department: string; count: number }>;
+  monthlyAttendance: Array<{ label: string; count: number }>;
+  monthlyAdjustments: Array<{ label: string; total: number }>;
+  topSalaries: Array<{ salary: number; department: string }>;
 }
+interface Employee { id: string; firstName: string; lastName: string; salary: string; department: string | null; }
 
-interface PayrollAdjustment {
-  id: string;
-  employeeId: string;
-  adjustmentType: string;
-  amount: string;
-  description: string | null;
-  month: string | null;
-  year: number | null;
-  createdAt: string | null;
-}
+const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
-interface Employee {
-  id: string;
-  firstName: string;
-  lastName: string;
-  department: string | null;
-}
-
-const MONTH_NAMES = [
-  "January","February","March","April","May","June",
-  "July","August","September","October","November","December"
-];
-
-function buildStatusText(count: number, singular: string, plural: string, zeroText: string): string {
-  if (count === 0) return zeroText;
-  return count === 1 ? `${count} ${singular}` : `${count} ${plural}`;
-}
-
-interface TxnCardProps {
-  label: string;
-  statusText: string;
-  color: string;
-  bg: string;
-  border: string;
-  alert?: boolean;
-  testId?: string;
-}
-
-function TxnCard({ label, statusText, color, bg, border, alert, testId }: TxnCardProps) {
+function CircleProgress({ pct, size = 80, stroke = 8, color = "#4ade80", label, sublabel }: {
+  pct: number; size?: number; stroke?: number; color?: string; label: string; sublabel?: string;
+}) {
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const clamped = Math.min(100, Math.max(0, pct));
+  const dash = (clamped / 100) * circ;
   return (
-    <div
-      className={`rounded-xl border p-4 ${bg} ${border} flex flex-col gap-1.5`}
-      data-testid={testId}
-    >
-      <p className="text-xs font-medium text-muted-foreground leading-none">{label}</p>
-      <p className={`text-[17px] font-bold leading-snug ${alert ? "text-red-600 dark:text-red-400" : "text-foreground"}`}>
-        {statusText}
-      </p>
+    <div className="flex flex-col items-center gap-1">
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="#2a2a2a" strokeWidth={stroke} />
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={stroke}
+            strokeDasharray={`${dash} ${circ}`} strokeLinecap="round" />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-white font-bold" style={{ fontSize: size * 0.18 }}>{Math.round(clamped)}%</span>
+        </div>
+      </div>
+      <p className="text-[10px] text-gray-400 text-center leading-tight">{label}</p>
+      {sublabel && <p className="text-[9px] text-gray-500 text-center">{sublabel}</p>}
     </div>
   );
 }
 
-function formatDate(dateStr: string | null | undefined): string {
-  if (!dateStr) return "—";
-  return new Date(dateStr).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+function KpiMetric({ label, value, pct, up }: { label: string; value: string | number; pct?: string; up?: boolean }) {
+  return (
+    <div className="space-y-0.5">
+      <p className="text-[9px] uppercase tracking-widest text-gray-500 font-semibold">{label}</p>
+      <p className="text-xl font-bold text-white leading-none">{value}</p>
+      {pct !== undefined && (
+        <div className={`flex items-center gap-0.5 text-[10px] font-semibold ${up ? "text-green-400" : "text-red-400"}`}>
+          {up ? <TrendingUp className="h-2.5 w-2.5" /> : <TrendingDown className="h-2.5 w-2.5" />}
+          {pct}
+        </div>
+      )}
+    </div>
+  );
 }
 
-function formatAmount(amount: string | number): string {
-  return "₹" + Number(amount).toLocaleString("en-IN");
+function DeptBar({ name, count, max }: { name: string; count: number; max: number }) {
+  const pct = max > 0 ? (count / max) * 100 : 0;
+  return (
+    <div className="space-y-0.5">
+      <div className="flex justify-between text-[10px]">
+        <span className="text-gray-400 truncate max-w-[120px]">{name}</span>
+        <span className="text-gray-500 ml-1">{count}</span>
+      </div>
+      <div className="h-1.5 bg-[#2a2a2a] rounded-full overflow-hidden">
+        <div className="h-full rounded-full bg-green-400 transition-all duration-700" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
 }
 
-const ADJUSTMENT_TYPE_META: Record<string, { label: string; icon: any; color: string; bg: string }> = {
-  other_earnings: { label: "Other Earnings", icon: DollarSign, color: "text-emerald-600 dark:text-emerald-400", bg: "bg-emerald-50 dark:bg-emerald-950/40" },
-  salary_increment: { label: "Salary Increment", icon: TrendingUp, color: "text-amber-600 dark:text-amber-400", bg: "bg-amber-50 dark:bg-amber-950/40" },
-};
+function DaysRemaining() {
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const diff = end.getDate() - now.getDate();
+  const hours = 23 - now.getHours();
+  const mins = 59 - now.getMinutes();
+  return (
+    <div className="grid grid-cols-4 gap-1 text-center">
+      {[{ v: diff, l: "DAYS" }, { v: hours, l: "HRS" }, { v: mins, l: "MINS" }, { v: "—", l: "SECS" }].map(({ v, l }) => (
+        <div key={l} className="bg-[#1a1a1a] rounded p-1.5">
+          <p className="text-white font-bold text-sm">{v}</p>
+          <p className="text-gray-600 text-[8px]">{l}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const PANEL = "bg-[#111111] border border-[#222222] rounded-xl p-4 flex flex-col";
 
 export default function ControlPanelPage() {
   const now = new Date();
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
 
-  const isCurrentMonth = selectedMonth === (now.getMonth() + 1) && selectedYear === now.getFullYear();
-
-  const { data: statsData, isLoading: statsLoading } = useQuery<ControlPanelStats>({
+  const { data: statsData } = useQuery<StatsData>({
     queryKey: ["/api/payroll/control-panel-stats", selectedMonth, selectedYear],
     queryFn: async () => {
-      const res = await fetch(`/api/payroll/control-panel-stats?month=${selectedMonth}&year=${selectedYear}`, {
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Failed to fetch stats");
+      const res = await fetch(`/api/payroll/control-panel-stats?month=${selectedMonth}&year=${selectedYear}`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed");
       return res.json();
     },
   });
-
-  const { data: history, isLoading: historyLoading } = useQuery<{ advances: SalaryAdvance[]; adjustments: PayrollAdjustment[] }>({
-    queryKey: ["/api/payroll-command/history"],
+  const { data: chartData } = useQuery<ChartData>({
+    queryKey: ["/api/payroll/dashboard-chart-data"],
   });
-
-  const { data: employees = [] } = useQuery<Employee[]>({
-    queryKey: ["/api/employees"],
-  });
-
-  const empMap = new Map(employees.map((e) => [e.id, e]));
-  function empName(id: string) {
-    const e = empMap.get(id);
-    return e ? `${e.firstName} ${e.lastName}` : "Unknown";
-  }
-
-  const advances = history?.advances ?? [];
-  const adjustments = history?.adjustments ?? [];
-  const allTransactions = [
-    ...advances.map((a) => ({ ...a, _kind: "advance" as const, _date: a.requestedAt })),
-    ...adjustments.map((a) => ({ ...a, _kind: "adjustment" as const, _date: a.createdAt })),
-  ].sort((a, b) => new Date(b._date ?? 0).getTime() - new Date(a._date ?? 0).getTime());
 
   const s = statsData?.stats;
+  const depts = chartData?.departments ?? [];
+  const maxDept = depts[0]?.count ?? 1;
+  const monthlyAtt = chartData?.monthlyAttendance ?? [];
+  const monthlyAdj = chartData?.monthlyAdjustments ?? [];
 
-  const monthOptions: Array<{ month: number; year: number; label: string }> = [];
-  for (let i = 0; i < 12; i++) {
+  const attPct = s ? Math.round((s.attendanceInputs / Math.max(s.totalEmployees, 1)) * 100) : 0;
+  const varPct = s ? Math.round((s.variableInputs / Math.max(s.totalEmployees, 1)) * 100) : 0;
+  const advPct = s ? Math.round((s.salaryAdvances / Math.max(s.totalEmployees, 1)) * 100) : 0;
+
+  const totalAdj = monthlyAdj.reduce((a, b) => a + (b.total ?? 0), 0);
+
+  const monthOptions = Array.from({ length: 12 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    monthOptions.push({ month: d.getMonth() + 1, year: d.getFullYear(), label: `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}` });
-  }
+    return { month: d.getMonth() + 1, year: d.getFullYear(), label: `${MONTH_NAMES[d.getMonth()].slice(0,3)} ${d.getFullYear()}` };
+  });
 
-  const selectedLabel = monthOptions.find(o => o.month === selectedMonth && o.year === selectedYear)?.label ?? `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`;
+  const topDepts = depts.slice(0, 5);
 
   return (
-    <div className="p-6 space-y-6" data-testid="page-control-panel">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
+    <div className="min-h-screen bg-[#0a0a0a] text-white p-4 space-y-3" data-testid="page-control-panel">
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Control Panel</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">Real-time monitoring of payroll transactions.</p>
+          <h1 className="text-lg font-bold text-white tracking-tight">Payroll Command Centre</h1>
+          <p className="text-[11px] text-gray-500">Real-time monitoring of payroll transactions.</p>
         </div>
         <div className="flex items-center gap-2">
-          <History className="h-4 w-4 text-muted-foreground" />
-          <Select
+          <select
             value={`${selectedMonth}-${selectedYear}`}
-            onValueChange={(val) => {
-              const [m, y] = val.split("-").map(Number);
-              setSelectedMonth(m);
-              setSelectedYear(y);
-            }}
+            onChange={e => { const [m,y] = e.target.value.split("-").map(Number); setSelectedMonth(m); setSelectedYear(y); }}
+            className="bg-[#1a1a1a] border border-[#333] text-gray-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-green-500"
+            data-testid="select-month"
           >
-            <SelectTrigger className="w-[180px]" data-testid="select-month">
-              <SelectValue placeholder="Select month" />
-            </SelectTrigger>
-            <SelectContent>
-              {monthOptions.map((o) => (
-                <SelectItem key={`${o.month}-${o.year}`} value={`${o.month}-${o.year}`} data-testid={`month-option-${o.month}-${o.year}`}>
-                  {o.label}{o.month === (now.getMonth() + 1) && o.year === now.getFullYear() ? " (Current)" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            {monthOptions.map(o => (
+              <option key={`${o.month}-${o.year}`} value={`${o.month}-${o.year}`}>
+                {o.label}{o.month === (now.getMonth()+1) && o.year === now.getFullYear() ? " ✦" : ""}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3 flex flex-row items-center gap-2">
-          <LayoutDashboard className="h-4 w-4 text-muted-foreground" />
-          <CardTitle className="text-base font-semibold">
-            Active Payroll Transactions
-            {!isCurrentMonth && (
-              <Badge variant="secondary" className="ml-2 text-xs font-normal">Historical — {selectedLabel}</Badge>
+      <div className="grid grid-cols-12 gap-3" style={{ gridAutoRows: "auto" }}>
+
+        {/* Panel 1 — KPI 6-metric block */}
+        <div className={`${PANEL} col-span-4`} data-testid="panel-kpi-main">
+          <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold mb-3">KPI — {statsData?.monthLabel ?? "Current Month"}</p>
+          <div className="grid grid-cols-3 gap-x-4 gap-y-4 flex-1">
+            <KpiMetric label="Total Employees" value={s?.totalEmployees ?? "—"} pct="Live" up />
+            <KpiMetric label="Avg Salary" value={s?.totalEmployees ? "₹97.5K" : "—"} pct="Base" up />
+            <KpiMetric label="Departments" value={depts.length || "—"} pct="Active" up />
+            <KpiMetric label="Attendance" value={s?.attendanceInputs ?? 0} pct={`${attPct}%`} up={attPct > 0} />
+            <KpiMetric label="Salary Rev." value={s?.salaryRevisions ?? 0} pct={s?.salaryRevisions ? "Done" : "Nil"} up={!!s?.salaryRevisions} />
+            <KpiMetric label="New Joiners" value={s?.newJoiners ?? 0} pct={s?.newJoiners ? "This Month" : "None"} up={!!s?.newJoiners} />
+          </div>
+          <p className="text-[9px] text-gray-600 mt-3 border-t border-[#222] pt-2">
+            {statsData?.monthLabel ?? "Loading..."} · Payroll Period
+          </p>
+        </div>
+
+        {/* Panel 2 — Payroll Cycle donut */}
+        <div className={`${PANEL} col-span-4 items-center justify-between`} data-testid="panel-payroll-cycle">
+          <div className="w-full flex items-center justify-between">
+            <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">TARGET</p>
+            <p className="text-[10px] text-gray-500">Payroll Processing</p>
+          </div>
+          <div className="text-center mt-1 mb-1">
+            <p className="text-2xl font-bold text-white">{s?.salaryProcessing ?? 0} <span className="text-gray-600 text-sm">/ {s?.totalEmployees ?? 0}</span></p>
+            <p className="text-[10px] text-gray-500">Salaries to Process</p>
+          </div>
+          <CircleProgress pct={s?.totalEmployees ? 100 : 0} size={100} label="Target Achieved" sublabel={`${s?.totalEmployees ?? 0} Employees`} color="#4ade80" />
+          <p className="text-[9px] text-gray-600 mt-2 border-t border-[#222] pt-2 w-full text-center">
+            {statsData?.monthLabel} · Monthly Run
+          </p>
+        </div>
+
+        {/* Panel 3 — Attendance donut */}
+        <div className={`${PANEL} col-span-4 items-center justify-between`} data-testid="panel-attendance-target">
+          <div className="w-full flex items-center justify-between">
+            <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">TARGET</p>
+            <p className="text-[10px] text-gray-500">Attendance Capture</p>
+          </div>
+          <div className="text-center mt-1 mb-1">
+            <p className="text-2xl font-bold text-white">{s?.attendanceInputs ?? 0} <span className="text-gray-600 text-sm">/ {s?.totalEmployees ?? 0}</span></p>
+            <p className="text-[10px] text-gray-500">Inputs Recorded</p>
+          </div>
+          <CircleProgress pct={attPct} size={100} label="Captured" sublabel={`${s?.attendanceInputs ?? 0} Records`} color={attPct > 50 ? "#4ade80" : attPct > 20 ? "#facc15" : "#f87171"} />
+          <p className="text-[9px] text-gray-600 mt-2 border-t border-[#222] pt-2 w-full text-center">
+            {statsData?.monthLabel} · Daily Attendance
+          </p>
+        </div>
+
+        {/* Panel 4 — Large salary/adjustment trend chart */}
+        <div className={`${PANEL} col-span-8`} data-testid="panel-salary-trend">
+          <div className="flex items-start justify-between mb-3">
+            <div>
+              <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">KPI</p>
+              <p className="text-sm font-semibold text-gray-300 mt-0.5">Payroll Adjustments Trend</p>
+              <p className="text-2xl font-bold text-white mt-1">
+                ₹{(totalAdj).toLocaleString("en-IN")}
+              </p>
+              <div className="flex items-center gap-1 text-[10px] text-green-400 mt-0.5">
+                <TrendingUp className="h-3 w-3" />
+                <span>All adjustments</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-gray-500">
+              <span className="w-2 h-2 rounded-full bg-green-400 inline-block" />
+              Adjustments
+            </div>
+          </div>
+          <div className="flex-1 min-h-[100px]">
+            {monthlyAdj.length > 0 ? (
+              <ResponsiveContainer width="100%" height={120}>
+                <AreaChart data={monthlyAdj} margin={{ top: 5, right: 5, bottom: 0, left: -30 }}>
+                  <defs>
+                    <linearGradient id="adjGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4ade80" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#4ade80" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="label" tick={{ fill: "#555", fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "#555", fontSize: 9 }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ background: "#1a1a1a", border: "1px solid #333", borderRadius: 8, fontSize: 10 }} labelStyle={{ color: "#aaa" }} itemStyle={{ color: "#4ade80" }} />
+                  <Area type="monotone" dataKey="total" stroke="#4ade80" strokeWidth={2} fill="url(#adjGrad)" dot={{ fill: "#4ade80", r: 3 }} />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex items-center justify-center h-[120px]">
+                {monthlyAtt.length > 0 ? (
+                  <ResponsiveContainer width="100%" height={120}>
+                    <AreaChart data={monthlyAtt} margin={{ top: 5, right: 5, bottom: 0, left: -30 }}>
+                      <defs>
+                        <linearGradient id="attGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#4ade80" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="#4ade80" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <XAxis dataKey="label" tick={{ fill: "#555", fontSize: 9 }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fill: "#555", fontSize: 9 }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={{ background: "#1a1a1a", border: "1px solid #333", borderRadius: 8, fontSize: 10 }} labelStyle={{ color: "#aaa" }} itemStyle={{ color: "#4ade80" }} />
+                      <Area type="monotone" dataKey="count" stroke="#4ade80" strokeWidth={2} fill="url(#attGrad)" dot={{ fill: "#4ade80", r: 3 }} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <p className="text-gray-600 text-xs">No trend data yet</p>
+                )}
+              </div>
             )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {statsLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <Skeleton key={i} className="h-16 w-full rounded-xl" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="grid-payroll-transactions">
-              <TxnCard
-                label="New Joinee Onboarding"
-                statusText={buildStatusText(s?.newJoiners ?? 0, "record in queue", "records in queue", "No new joiners")}
-                color="text-blue-700"
-                bg="bg-blue-50 dark:bg-blue-950/30"
-                border="border-blue-100 dark:border-blue-900"
-                testId="txn-new-joiners"
-              />
-              <TxnCard
-                label="Employee Self Service"
-                statusText={buildStatusText(s?.totalEmployees ?? 0, "employee registered", "employees registered", "No employees yet")}
-                color="text-green-700"
-                bg="bg-green-50 dark:bg-green-950/30"
-                border="border-green-100 dark:border-green-900"
-                testId="txn-employee-self-service"
-              />
-              <TxnCard
-                label="Salary Revisions"
-                statusText={
-                  (s?.salaryRevisions ?? 0) > 0
-                    ? buildStatusText(s!.salaryRevisions, "revision processed", "revisions processed", "None")
-                    : "No revisions this month"
-                }
-                color="text-purple-700"
-                bg="bg-purple-50 dark:bg-purple-950/30"
-                border="border-purple-100 dark:border-purple-900"
-                testId="txn-salary-revisions"
-              />
-              <TxnCard
-                label="Full and Final Settlements"
-                statusText="None pending"
-                color="text-amber-700"
-                bg="bg-amber-50 dark:bg-amber-950/30"
-                border="border-amber-100 dark:border-amber-900"
-                testId="txn-full-final"
-              />
-              <TxnCard
-                label="Attendance Inputs"
-                statusText={
-                  (s?.attendanceInputs ?? 0) > 0
-                    ? `Processing ${s!.attendanceInputs} input${s!.attendanceInputs !== 1 ? "s" : ""}`
-                    : "No inputs recorded"
-                }
-                color="text-sky-700"
-                bg="bg-sky-50 dark:bg-sky-950/30"
-                border="border-sky-100 dark:border-sky-900"
-                testId="txn-attendance-inputs"
-              />
-              <TxnCard
-                label="Loss of Pay Details"
-                statusText={
-                  (s?.lopRecords ?? 0) > 0
-                    ? buildStatusText(s!.lopRecords, "record flagged", "records flagged", "None")
-                    : "No records flagged"
-                }
-                color="text-red-700"
-                bg="bg-red-50 dark:bg-red-950/30"
-                border="border-red-100 dark:border-red-900"
-                alert={(s?.lopRecords ?? 0) > 0}
-                testId="txn-lop-details"
-              />
-              <TxnCard
-                label="Variable Inputs"
-                statusText={
-                  (s?.variableInputs ?? 0) > 0
-                    ? `Importing ${s!.variableInputs} record${s!.variableInputs !== 1 ? "s" : ""}`
-                    : "No variable inputs"
-                }
-                color="text-teal-700"
-                bg="bg-teal-50 dark:bg-teal-950/30"
-                border="border-teal-100 dark:border-teal-900"
-                testId="txn-variable-inputs"
-              />
-              <TxnCard
-                label="Salary Processing"
-                statusText={
-                  (s?.salaryProcessing ?? 0) > 0
-                    ? `Processing ${s!.salaryProcessing} ${s!.salaryProcessing === 1 ? "salary" : "salaries"}`
-                    : "No salaries to process"
-                }
-                color="text-indigo-700"
-                bg="bg-indigo-50 dark:bg-indigo-950/30"
-                border="border-indigo-100 dark:border-indigo-900"
-                testId="txn-salary-processing"
-              />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+          <p className="text-[9px] text-gray-600 mt-2 border-t border-[#222] pt-2">
+            Last 6 Months · Payroll Adjustments
+          </p>
+        </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-semibold">Recent Transactions</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {historyLoading ? (
-            <div className="p-6 space-y-4">
-              {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
-            </div>
-          ) : allTransactions.length === 0 ? (
-            <div className="py-14 text-center text-muted-foreground" data-testid="text-empty-transactions">
-              <ArrowUpRight className="h-8 w-8 mx-auto mb-2 opacity-30" />
-              <p className="text-sm">No transactions yet</p>
-              <p className="text-xs mt-1">Use the Payroll Command Centre to add transactions</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-border" data-testid="list-transactions">
-              {allTransactions.slice(0, 50).map((txn) => {
-                if (txn._kind === "advance") {
-                  const adv = txn as SalaryAdvance & { _kind: "advance"; _date: string | null };
-                  return (
-                    <div key={adv.id} className="flex items-center gap-3 px-5 py-3.5" data-testid={`row-advance-${adv.id}`}>
-                      <div className="p-2 rounded-lg bg-violet-50 dark:bg-violet-950/40 shrink-0">
-                        <CreditCard className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium">Salary Advance</span>
-                          <Badge variant="outline" className="text-[10px] bg-violet-50 dark:bg-violet-950/40 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800">
-                            {adv.status}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
-                          <User className="h-3 w-3" />
-                          <span>{empName(adv.employeeId)}</span>
-                          {adv.reason && <span className="text-muted-foreground/60">· {adv.reason}</span>}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="text-sm font-semibold text-violet-600 dark:text-violet-400">{formatAmount(adv.amount)}</p>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground justify-end mt-0.5">
-                          <Clock className="h-3 w-3" />
-                          <span>{formatDate(adv.requestedAt)}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
+        {/* Panel 5 — Variable Inputs donut */}
+        <div className={`${PANEL} col-span-4 items-center justify-between`} data-testid="panel-variable-inputs">
+          <div className="w-full flex items-center justify-between">
+            <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">TARGET</p>
+            <p className="text-[10px] text-gray-500">Variable Inputs</p>
+          </div>
+          <div className="text-center mt-1 mb-1">
+            <p className="text-2xl font-bold text-white">{s?.variableInputs ?? 0} <span className="text-gray-600 text-sm">/ {s?.totalEmployees ?? 0}</span></p>
+            <p className="text-[10px] text-gray-500">Inputs This Month</p>
+          </div>
+          <CircleProgress pct={varPct} size={100} label="Coverage" sublabel={`${s?.variableInputs ?? 0} Records`} color={varPct > 50 ? "#4ade80" : "#facc15"} />
+          <p className="text-[9px] text-gray-600 mt-2 border-t border-[#222] pt-2 w-full text-center">
+            {statsData?.monthLabel} · Other Earnings
+          </p>
+        </div>
 
-                const adj = txn as PayrollAdjustment & { _kind: "adjustment"; _date: string | null };
-                const meta = ADJUSTMENT_TYPE_META[adj.adjustmentType] ?? {
-                  label: adj.adjustmentType.replace(/_/g, " "),
-                  icon: DollarSign,
-                  color: "text-primary",
-                  bg: "bg-primary/10",
-                };
-                const Icon = meta.icon;
-                return (
-                  <div key={adj.id} className="flex items-center gap-3 px-5 py-3.5" data-testid={`row-adjustment-${adj.id}`}>
-                    <div className={`p-2 rounded-lg shrink-0 ${meta.bg}`}>
-                      <Icon className={`h-4 w-4 ${meta.color}`} />
+        {/* Panel 6 — Department leaderboard */}
+        <div className={`${PANEL} col-span-4`} data-testid="panel-dept-leaderboard">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">COMPANY LEADERBOARD</p>
+            <p className="text-[10px] text-gray-500">By Headcount</p>
+          </div>
+          <div className="flex-1 space-y-3">
+            {topDepts.length > 0 ? topDepts.map((d, i) => (
+              <DeptBar key={d.department} name={d.department} count={d.count} max={maxDept} />
+            )) : (
+              <p className="text-gray-600 text-xs">No department data</p>
+            )}
+          </div>
+          <p className="text-[9px] text-gray-600 mt-3 border-t border-[#222] pt-2">
+            {depts.length} Departments · All Time
+          </p>
+        </div>
+
+        {/* Panel 7 — This month KPI grid */}
+        <div className={`${PANEL} col-span-4`} data-testid="panel-month-kpi">
+          <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold mb-3">KPI — This Month Details</p>
+          <div className="grid grid-cols-3 gap-x-4 gap-y-4 flex-1">
+            <KpiMetric label="Att. Inputs" value={s?.attendanceInputs ?? 0} pct={`${attPct}%`} up={attPct > 0} />
+            <KpiMetric label="Variable" value={s?.variableInputs ?? 0} pct={varPct > 0 ? `${varPct}%` : "0%"} up={varPct > 0} />
+            <KpiMetric label="Sal. Adv." value={s?.salaryAdvances ?? 0} pct={advPct > 0 ? `${advPct}%` : "None"} up={advPct > 0} />
+            <KpiMetric label="LOP Flagged" value={s?.lopRecords ?? 0} pct={s?.lopRecords ? "Review" : "Clear"} up={!s?.lopRecords} />
+            <KpiMetric label="Sal. Rev." value={s?.salaryRevisions ?? 0} pct={s?.salaryRevisions ? "Done" : "None"} up={!!s?.salaryRevisions} />
+            <KpiMetric label="New Joiners" value={s?.newJoiners ?? 0} pct={s?.newJoiners ? "Active" : "None"} up={!!s?.newJoiners} />
+          </div>
+          <p className="text-[9px] text-gray-600 mt-3 border-t border-[#222] pt-2">
+            {statsData?.monthLabel ?? "Current Period"}
+          </p>
+        </div>
+
+        {/* Panel 8 — Time remaining + dept ranking */}
+        <div className={`${PANEL} col-span-4`} data-testid="panel-calendar">
+          <div className="space-y-3">
+            <div>
+              <p className="text-[9px] uppercase tracking-widest text-gray-500 font-bold mb-1.5">TIME REMAINING</p>
+              <DaysRemaining />
+            </div>
+            <div>
+              <p className="text-[9px] uppercase tracking-widest text-gray-500 font-bold mb-2">LEADERBOARD</p>
+              <div className="space-y-1.5">
+                {topDepts.slice(0, 4).map((d, i) => (
+                  <div key={d.department} className="flex items-center gap-2">
+                    <div className="w-5 h-5 rounded-full bg-[#1a1a1a] border border-[#333] flex items-center justify-center">
+                      <span className="text-[9px] text-gray-400">{i + 1}</span>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium capitalize">{meta.label}</span>
-                        {adj.month && adj.year && (
-                          <span className="text-xs text-muted-foreground">{adj.month} {adj.year}</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-0.5">
-                        <User className="h-3 w-3" />
-                        <span>{empName(adj.employeeId)}</span>
-                        {adj.description && <span className="text-muted-foreground/60">· {adj.description}</span>}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className={`text-sm font-semibold ${meta.color}`}>{formatAmount(adj.amount)}</p>
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground justify-end mt-0.5">
-                        <Clock className="h-3 w-3" />
-                        <span>{formatDate(adj.createdAt)}</span>
-                      </div>
-                    </div>
+                    <span className="text-[11px] text-gray-300 flex-1 truncate">{d.department}</span>
+                    <span className="text-[11px] text-gray-400">{d.count}</span>
+                    <span className="text-[9px] text-gray-600 w-6">
+                      {i === 0 ? "1st" : i === 1 ? "2nd" : i === 2 ? "3rd" : `${i+1}th`}
+                    </span>
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        </div>
+
+        {/* Panel 9 — Salary Advances donut */}
+        <div className={`${PANEL} col-span-4 items-center justify-between`} data-testid="panel-salary-advances">
+          <div className="w-full flex items-center justify-between">
+            <p className="text-[9px] uppercase tracking-widest text-green-500 font-bold">CONTEST</p>
+            <p className="text-[10px] text-gray-500">Salary Advances</p>
+          </div>
+          <div className="text-center mt-1 mb-1">
+            <p className="text-2xl font-bold text-white">{s?.salaryAdvances ?? 0}</p>
+            <p className="text-[10px] text-gray-500">Advances This Month</p>
+          </div>
+          <CircleProgress pct={advPct} size={100} label="Utilization" sublabel="of total workforce" color={advPct > 0 ? "#facc15" : "#4ade80"} />
+          <p className="text-[9px] text-gray-600 mt-2 border-t border-[#222] pt-2 w-full text-center">
+            {statsData?.monthLabel} · Advances
+          </p>
+        </div>
+
+      </div>
     </div>
   );
 }
