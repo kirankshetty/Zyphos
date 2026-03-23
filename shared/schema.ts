@@ -573,6 +573,31 @@ export const insertCustomPageSchema = createInsertSchema(customPages).omit({ id:
 
 export const insertOrchestratorRoleMappingSchema = createInsertSchema(orchestratorRoleMappings).omit({ id: true, createdAt: true });
 export const insertResourceAccessMappingSchema = createInsertSchema(resourceAccessMappings).omit({ id: true, createdAt: true });
+
+export const salaryAdvances = pgTable("salary_advances", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  employeeId: varchar("employee_id").notNull(),
+  companyId: varchar("company_id"),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  reason: text("reason"),
+  status: text("status").notNull().default("approved"),
+  requestedAt: timestamp("requested_at").defaultNow(),
+  processedAt: timestamp("processed_at"),
+});
+export const insertSalaryAdvanceSchema = createInsertSchema(salaryAdvances).omit({ id: true, requestedAt: true });
+
+export const payrollAdjustments = pgTable("payroll_adjustments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  employeeId: varchar("employee_id").notNull(),
+  companyId: varchar("company_id"),
+  adjustmentType: text("adjustment_type").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  description: text("description"),
+  month: text("month"),
+  year: integer("year"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertPayrollAdjustmentSchema = createInsertSchema(payrollAdjustments).omit({ id: true, createdAt: true });
 export const insertNotificationSchema = createInsertSchema(notifications).omit({ id: true, createdAt: true });
 export const insertAccountTransactionSchema = createInsertSchema(accountTransactions).omit({ id: true, createdAt: true });
 
@@ -660,6 +685,10 @@ export type InsertAutopaySettings = z.infer<typeof insertAutopaySettingsSchema>;
 export type AutopaySettings = typeof autopaySettings.$inferSelect;
 export type InsertResourceAccessMapping = z.infer<typeof insertResourceAccessMappingSchema>;
 export type ResourceAccessMapping = typeof resourceAccessMappings.$inferSelect;
+export type InsertSalaryAdvance = z.infer<typeof insertSalaryAdvanceSchema>;
+export type SalaryAdvance = typeof salaryAdvances.$inferSelect;
+export type InsertPayrollAdjustment = z.infer<typeof insertPayrollAdjustmentSchema>;
+export type PayrollAdjustment = typeof payrollAdjustments.$inferSelect;
 export type LoginData = z.infer<typeof loginSchema>;
 
 export { conversations, messages } from "./models/chat";

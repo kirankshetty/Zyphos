@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -45,6 +45,7 @@ const mainNav = [
 
 const commandCentreNav = [
   { title: "Command Centre", url: "/command-centre", icon: Radar },
+  { title: "AI Payroll Command", url: "/ai-payroll-command", icon: Sparkles },
 ];
 
 const adminNav = [
@@ -108,7 +109,7 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
-  "/command-centre", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/command-centre", "/ai-payroll-command", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
@@ -137,6 +138,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/page-sections": "sections",
   "/execution-logs": "execution-logs",
   "/access-control": "roles",
+  "/ai-payroll-command": "payroll",
 };
 
 export function AppSidebar() {
@@ -208,7 +210,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {(!isPlatformUser || isAdmin) && filterNav(commandCentreNav).length > 0 && (
+        {filterNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Command Centre</SidebarGroupLabel>
           <SidebarGroupContent>

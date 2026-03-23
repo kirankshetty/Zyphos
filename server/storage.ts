@@ -7,6 +7,7 @@ import {
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
+  salaryAdvances, payrollAdjustments,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -43,6 +44,8 @@ import {
   type CreditNote, type InsertCreditNote,
   type CommandCentreAlert, type InsertCommandCentreAlert,
   type ResourceAccessMapping, type InsertResourceAccessMapping,
+  type SalaryAdvance, type InsertSalaryAdvance,
+  type PayrollAdjustment, type InsertPayrollAdjustment,
 } from "@shared/schema";
 
 export interface IStorage {
@@ -244,6 +247,14 @@ export interface IStorage {
   getCommandCentreAlert(id: string): Promise<CommandCentreAlert | undefined>;
   createCommandCentreAlert(alert: InsertCommandCentreAlert): Promise<CommandCentreAlert>;
   updateCommandCentreAlert(id: string, data: Partial<InsertCommandCentreAlert>): Promise<CommandCentreAlert | undefined>;
+
+  getSalaryAdvances(companyId?: string | null): Promise<SalaryAdvance[]>;
+  getSalaryAdvancesByEmployee(employeeId: string): Promise<SalaryAdvance[]>;
+  createSalaryAdvance(advance: InsertSalaryAdvance): Promise<SalaryAdvance>;
+
+  getPayrollAdjustments(companyId?: string | null): Promise<PayrollAdjustment[]>;
+  getPayrollAdjustmentsByEmployee(employeeId: string): Promise<PayrollAdjustment[]>;
+  createPayrollAdjustment(adj: InsertPayrollAdjustment): Promise<PayrollAdjustment>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1061,6 +1072,30 @@ export class DatabaseStorage implements IStorage {
   async updateCommandCentreAlert(id: string, data: Partial<InsertCommandCentreAlert>): Promise<CommandCentreAlert | undefined> {
     const [updated] = await db.update(commandCentreAlerts).set(data).where(eq(commandCentreAlerts.id, id)).returning();
     return updated;
+  }
+
+  async getSalaryAdvances(companyId?: string | null): Promise<SalaryAdvance[]> {
+    if (companyId) return db.select().from(salaryAdvances).where(eq(salaryAdvances.companyId, companyId)).orderBy(desc(salaryAdvances.requestedAt));
+    return db.select().from(salaryAdvances).orderBy(desc(salaryAdvances.requestedAt));
+  }
+  async getSalaryAdvancesByEmployee(employeeId: string): Promise<SalaryAdvance[]> {
+    return db.select().from(salaryAdvances).where(eq(salaryAdvances.employeeId, employeeId)).orderBy(desc(salaryAdvances.requestedAt));
+  }
+  async createSalaryAdvance(advance: InsertSalaryAdvance): Promise<SalaryAdvance> {
+    const [created] = await db.insert(salaryAdvances).values(advance).returning();
+    return created;
+  }
+
+  async getPayrollAdjustments(companyId?: string | null): Promise<PayrollAdjustment[]> {
+    if (companyId) return db.select().from(payrollAdjustments).where(eq(payrollAdjustments.companyId, companyId)).orderBy(desc(payrollAdjustments.createdAt));
+    return db.select().from(payrollAdjustments).orderBy(desc(payrollAdjustments.createdAt));
+  }
+  async getPayrollAdjustmentsByEmployee(employeeId: string): Promise<PayrollAdjustment[]> {
+    return db.select().from(payrollAdjustments).where(eq(payrollAdjustments.employeeId, employeeId)).orderBy(desc(payrollAdjustments.createdAt));
+  }
+  async createPayrollAdjustment(adj: InsertPayrollAdjustment): Promise<PayrollAdjustment> {
+    const [created] = await db.insert(payrollAdjustments).values(adj).returning();
+    return created;
   }
 }
 

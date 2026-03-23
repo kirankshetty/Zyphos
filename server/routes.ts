@@ -5373,6 +5373,165 @@ Be concise, action-oriented, and confirm resolution clearly.`;
     }
   });
 
+  // AI Payroll Command Centre — natural language command executor
+  app.post("/api/payroll-command/execute", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const { command } = req.body;
+      if (!command || !command.trim()) return res.status(400).json({ message: "Command is required" });
+
+      const openai = getOpenAIClient();
+      const allEmployees = companyId ? await storage.getEmployees(companyId) : await storage.getEmployees();
+      const employeeList = allEmployees.map(e => ({
+        id: e.id,
+        name: `${e.firstName} ${e.lastName}`,
+        firstName: e.firstName,
+        lastName: e.lastName,
+        salary: e.salary,
+        department: e.department,
+        designation: e.designation,
+      }));
+
+      const today = new Date().toISOString().split("T")[0];
+      const currentMonth = new Date().toLocaleString("en-US", { month: "long" });
+      const currentYear = new Date().getFullYear();
+
+      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AgentHR. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan.
+
+Available employees:
+${JSON.stringify(employeeList, null, 2)}
+
+Today's date: ${today}
+Current month: ${currentMonth} ${currentYear}
+
+Supported action types:
+1. "add_attendance" - Add one or more attendance days for an employee
+   Fields: { type: "add_attendance", employeeId, employeeName, date, hoursWorked (default 8), notes }
+2. "add_other_earnings" - Add other earnings (bonus, incentive, allowance, etc.) for an employee
+   Fields: { type: "add_other_earnings", employeeId, employeeName, amount, description, month, year }
+3. "add_salary_advance" - Record a salary advance for an employee
+   Fields: { type: "add_salary_advance", employeeId, employeeName, amount, reason }
+4. "salary_increment" - Apply a salary increment for one or more employees
+   Fields: { type: "salary_increment", employeeId, employeeName, currentSalary, newSalary, incrementPercent, incrementAmount, notes }
+
+Rules:
+- Always match employee names fuzzy (e.g., "Rahul" matches "Rahul Kumar", "Priya" matches "Priya Sharma")
+- For salary_increment with percentage: newSalary = Math.round(currentSalary * (1 + percent/100))
+- If multiple employees are mentioned, return multiple action items
+- If employee not found, include { type: "error", employeeName, reason: "Employee not found" }
+- Return ONLY valid JSON in this exact format: { "summary": "...", "actions": [...] }
+- The summary should be a concise, human-readable description of what will be done`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: command },
+        ],
+        response_format: { type: "json_object" },
+        temperature: 0.1,
+        max_tokens: 2000,
+      });
+
+      const parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
+      const actions: any[] = parsed.actions || [];
+      const results: any[] = [];
+
+      for (const action of actions) {
+        if (action.type === "error") {
+          results.push({ ...action, status: "error" });
+          continue;
+        }
+
+        try {
+          if (action.type === "add_attendance") {
+            const record = await storage.createAttendance({
+              employeeId: action.employeeId,
+              companyId: companyId || null,
+              date: action.date || today,
+              checkIn: "09:00",
+              checkOut: "18:00",
+              status: "present",
+              hoursWorked: String(action.hoursWorked || 8),
+            });
+            results.push({ ...action, status: "success", recordId: record.id, message: `Attendance added for ${action.employeeName} on ${action.date || today}` });
+
+          } else if (action.type === "add_other_earnings") {
+            const adj = await storage.createPayrollAdjustment({
+              employeeId: action.employeeId,
+              companyId: companyId || null,
+              adjustmentType: "other_earnings",
+              amount: String(action.amount),
+              description: action.description || `Other earnings via command: "${command}"`,
+              month: action.month || currentMonth,
+              year: action.year || currentYear,
+            });
+            results.push({ ...action, status: "success", recordId: adj.id, message: `Other earnings of ${action.amount} added for ${action.employeeName}` });
+
+          } else if (action.type === "add_salary_advance") {
+            const advance = await storage.createSalaryAdvance({
+              employeeId: action.employeeId,
+              companyId: companyId || null,
+              amount: String(action.amount),
+              reason: action.reason || `Salary advance via command: "${command}"`,
+              status: "approved",
+            });
+            results.push({ ...action, status: "success", recordId: advance.id, message: `Salary advance of ${action.amount} recorded for ${action.employeeName}` });
+
+          } else if (action.type === "salary_increment") {
+            const updated = await storage.updateEmployee(action.employeeId, {
+              salary: String(action.newSalary),
+            });
+            if (updated) {
+              const adj = await storage.createPayrollAdjustment({
+                employeeId: action.employeeId,
+                companyId: companyId || null,
+                adjustmentType: "salary_increment",
+                amount: String(action.incrementAmount || (action.newSalary - action.currentSalary)),
+                description: action.notes || `Salary incremented by ${action.incrementPercent}% via command`,
+                month: currentMonth,
+                year: currentYear,
+              });
+              results.push({ ...action, status: "success", message: `Salary updated for ${action.employeeName}: ${action.currentSalary} → ${action.newSalary} (+${action.incrementPercent}%)` });
+            } else {
+              results.push({ ...action, status: "error", reason: "Employee update failed" });
+            }
+          }
+        } catch (err: any) {
+          results.push({ ...action, status: "error", reason: err.message });
+        }
+      }
+
+      const successCount = results.filter(r => r.status === "success").length;
+      const errorCount = results.filter(r => r.status === "error").length;
+
+      res.json({
+        command,
+        summary: parsed.summary || `Executed ${successCount} action(s)`,
+        results,
+        successCount,
+        errorCount,
+        executedAt: new Date().toISOString(),
+      });
+    } catch (error: any) {
+      console.error("Payroll command error:", error);
+      res.status(500).json({ message: error.message || "Failed to process command" });
+    }
+  });
+
+  app.get("/api/payroll-command/history", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const [advances, adjustments] = await Promise.all([
+        storage.getSalaryAdvances(companyId),
+        storage.getPayrollAdjustments(companyId),
+      ]);
+      res.json({ advances, adjustments });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch history" });
+    }
+  });
+
   startDailyUsageScheduler();
 
   return httpServer;
