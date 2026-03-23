@@ -214,7 +214,7 @@ export function AppSidebar() {
         )}
         {filterNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
-          <SidebarGroupLabel>Payroll</SidebarGroupLabel>
+          <SidebarGroupLabel>Control Room</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {filterNav(commandCentreNav).map((item) => {
