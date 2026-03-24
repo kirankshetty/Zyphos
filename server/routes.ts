@@ -2502,7 +2502,7 @@ Ticket Details:
     if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
     const allPages = await storage.getPublishedCustomPages();
     const superAdmin = await storage.getUser(req.session.userId);
-    if (superAdmin) return res.json(allPages);
+    if (superAdmin) return res.json([]);
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (!platformUser || !platformUser.companyId) return res.json(allPages);
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
@@ -2523,7 +2523,7 @@ Ticket Details:
     if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
     const allSections = await storage.getPageSections();
     const superAdmin = await storage.getUser(req.session.userId);
-    if (superAdmin) return res.json(allSections);
+    if (superAdmin) return res.json([]);
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (!platformUser || !platformUser.companyId) return res.json(allSections);
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
