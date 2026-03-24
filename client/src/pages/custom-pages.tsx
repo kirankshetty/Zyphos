@@ -693,7 +693,7 @@ export default function CustomPagesPage() {
     setJsonError(false);
     setEditEventBindings((page.eventBindings as any[]) || []);
     setEditGenerationPrompt((page as any).generationPrompt || "");
-    setEditTab("design");
+    setEditTab((page as any).sourceType === "native" ? "prompt" : "design");
     setDialogOpen(true);
   }
 
@@ -929,13 +929,16 @@ export default function CustomPagesPage() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {pages.map(page => (
-            <Card key={page.id} className="cursor-pointer hover:shadow-md transition-shadow" data-testid={`card-page-${page.id}`}>
+          {pages.map(page => {
+            const isNative = (page as any).sourceType === "native";
+            const nativeUrl = isNative ? (page.content as any)?.nativeUrl : null;
+            return (
+            <Card key={page.id} className={`cursor-pointer hover:shadow-md transition-shadow ${isNative ? "border-blue-200 dark:border-blue-900" : ""}`} data-testid={`card-page-${page.id}`}>
               <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="h-8 w-8 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      {page.pageType === "report" ? <BarChart3 className="h-4 w-4 text-primary" /> : <Layout className="h-4 w-4 text-primary" />}
+                    <div className={`h-8 w-8 rounded-md flex items-center justify-center flex-shrink-0 ${isNative ? "bg-blue-100 dark:bg-blue-950" : "bg-primary/10"}`}>
+                      {page.pageType === "report" ? <BarChart3 className={`h-4 w-4 ${isNative ? "text-blue-600" : "text-primary"}`} /> : <Layout className={`h-4 w-4 ${isNative ? "text-blue-600" : "text-primary"}`} />}
                     </div>
                     <div className="min-w-0">
                       <h3 className="font-medium text-sm truncate" data-testid={`text-page-name-${page.id}`}>{page.name}</h3>
@@ -950,32 +953,44 @@ export default function CustomPagesPage() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}>
-                        <Pencil className="h-4 w-4 mr-2" /> Edit
+                        <Pencil className="h-4 w-4 mr-2" /> {isNative ? "View Details" : "Edit"}
                       </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })}
-                        data-testid={`menu-publish-${page.id}`}
-                      >
-                        {page.publishStatus === "published"
-                          ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</>
-                          : <><Globe className="h-4 w-4 mr-2" /> Publish</>
-                        }
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => deleteMutation.mutate(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
-                        <Trash2 className="h-4 w-4 mr-2" /> Delete
-                      </DropdownMenuItem>
+                      {nativeUrl && (
+                        <DropdownMenuItem onClick={() => window.location.href = nativeUrl} data-testid={`menu-view-native-${page.id}`}>
+                          <ExternalLink className="h-4 w-4 mr-2" /> Open Page
+                        </DropdownMenuItem>
+                      )}
+                      {!isNative && (
+                        <DropdownMenuItem
+                          onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })}
+                          data-testid={`menu-publish-${page.id}`}
+                        >
+                          {page.publishStatus === "published"
+                            ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</>
+                            : <><Globe className="h-4 w-4 mr-2" /> Publish</>
+                          }
+                        </DropdownMenuItem>
+                      )}
+                      {!isNative && (
+                        <DropdownMenuItem onClick={() => deleteMutation.mutate(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
+                          <Trash2 className="h-4 w-4 mr-2" /> Delete
+                        </DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
 
                 <div className="flex items-center gap-2 mt-3 flex-wrap">
-                  <Badge variant="outline" className="text-[10px]">{page.pageType === "report" ? "Report" : "Interface"}</Badge>
+                  {isNative
+                    ? <Badge className="bg-blue-600 text-[10px]">System Page</Badge>
+                    : <Badge variant="outline" className="text-[10px]">{page.pageType === "report" ? "Report" : "Interface"}</Badge>
+                  }
                   <Badge variant="outline" className="text-[10px]">{page.menuSection}</Badge>
-                  {page.publishStatus === "published"
+                  {!isNative && (page.publishStatus === "published"
                     ? <Badge className="bg-emerald-600 text-[10px]">Published</Badge>
                     : <Badge variant="secondary" className="text-[10px]">Draft</Badge>
-                  }
-                  {((page.eventBindings as any[]) || []).length > 0 && (
+                  )}
+                  {!isNative && ((page.eventBindings as any[]) || []).length > 0 && (
                     <Badge variant="outline" className="text-[10px] border-purple-300 text-purple-600">
                       <Zap className="h-2.5 w-2.5 mr-0.5" /> {((page.eventBindings as any[]) || []).length} binding{((page.eventBindings as any[]) || []).length !== 1 ? "s" : ""}
                     </Badge>
@@ -984,12 +999,13 @@ export default function CustomPagesPage() {
 
                 <div className="mt-3">
                   <Button variant="outline" size="sm" className="w-full" onClick={() => openEditor(page)} data-testid={`button-open-editor-${page.id}`}>
-                    <Eye className="h-3.5 w-3.5 mr-1" /> Open Editor
+                    <Eye className="h-3.5 w-3.5 mr-1" /> {isNative ? "View Details & Prompt" : "Open Editor"}
                   </Button>
                 </div>
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1004,16 +1020,43 @@ export default function CustomPagesPage() {
             </DialogTitle>
           </DialogHeader>
 
+          {selectedPage && (selectedPage as any).sourceType === "native" && (
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 dark:bg-blue-950/30 dark:border-blue-900 px-4 py-3 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-blue-600 shrink-0" />
+                <p className="text-sm text-blue-800 dark:text-blue-200">
+                  This is a <strong>system-built page</strong>. It is rendered by native React code and cannot be modified through the visual editor.
+                  The Prompt tab below documents exactly how to recreate it.
+                </p>
+              </div>
+              {(selectedPage.content as any)?.nativeUrl && (
+                <a href={(selectedPage.content as any).nativeUrl} className="shrink-0">
+                  <Button size="sm" variant="outline" className="gap-1.5 text-blue-700 border-blue-300 hover:bg-blue-100">
+                    <ExternalLink className="h-3.5 w-3.5" /> Open Page
+                  </Button>
+                </a>
+              )}
+            </div>
+          )}
           <Tabs value={editTab} onValueChange={setEditTab} className="w-full">
-            <TabsList className="grid grid-cols-5 w-full">
-              <TabsTrigger value="design" data-testid="tab-design">Design</TabsTrigger>
-              <TabsTrigger value="settings" data-testid="tab-settings">Settings</TabsTrigger>
-              <TabsTrigger value="bindings" data-testid="tab-bindings">Bindings ({editEventBindings.length})</TabsTrigger>
-              <TabsTrigger value="prompt" data-testid="tab-prompt">
-                <Sparkles className="h-3.5 w-3.5 mr-1" />Prompt
-              </TabsTrigger>
-              <TabsTrigger value="preview" data-testid="tab-preview">Preview</TabsTrigger>
-            </TabsList>
+            {selectedPage && (selectedPage as any).sourceType === "native" ? (
+              <TabsList className="grid grid-cols-2 w-full">
+                <TabsTrigger value="settings" data-testid="tab-settings">Settings</TabsTrigger>
+                <TabsTrigger value="prompt" data-testid="tab-prompt">
+                  <Sparkles className="h-3.5 w-3.5 mr-1" />Prompt
+                </TabsTrigger>
+              </TabsList>
+            ) : (
+              <TabsList className="grid grid-cols-5 w-full">
+                <TabsTrigger value="design" data-testid="tab-design">Design</TabsTrigger>
+                <TabsTrigger value="settings" data-testid="tab-settings">Settings</TabsTrigger>
+                <TabsTrigger value="bindings" data-testid="tab-bindings">Bindings ({editEventBindings.length})</TabsTrigger>
+                <TabsTrigger value="prompt" data-testid="tab-prompt">
+                  <Sparkles className="h-3.5 w-3.5 mr-1" />Prompt
+                </TabsTrigger>
+                <TabsTrigger value="preview" data-testid="tab-preview">Preview</TabsTrigger>
+              </TabsList>
+            )}
 
             <TabsContent value="design" className="space-y-4 mt-4">
               <div className="space-y-2">
@@ -1297,6 +1340,7 @@ export default function CustomPagesPage() {
               )}
 
               <div className="flex justify-between items-center gap-2">
+                {selectedPage && (selectedPage as any).sourceType !== "native" && (
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -1316,6 +1360,7 @@ export default function CustomPagesPage() {
                     </TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
+                )}
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
@@ -1330,17 +1375,19 @@ export default function CustomPagesPage() {
                   >
                     Save Prompt
                   </Button>
-                  <Button
-                    onClick={() => reGenerateMutation.mutate({ prompt: editGenerationPrompt, pageType: editPageType })}
-                    disabled={!editGenerationPrompt.trim() || reGenerateMutation.isPending}
-                    data-testid="button-regenerate-page"
-                  >
-                    {reGenerateMutation.isPending ? (
-                      <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Re-generating...</>
-                    ) : (
-                      <><Sparkles className="h-4 w-4 mr-2" />Re-generate Page</>
-                    )}
-                  </Button>
+                  {selectedPage && (selectedPage as any).sourceType !== "native" && (
+                    <Button
+                      onClick={() => reGenerateMutation.mutate({ prompt: editGenerationPrompt, pageType: editPageType })}
+                      disabled={!editGenerationPrompt.trim() || reGenerateMutation.isPending}
+                      data-testid="button-regenerate-page"
+                    >
+                      {reGenerateMutation.isPending ? (
+                        <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Re-generating...</>
+                      ) : (
+                        <><Sparkles className="h-4 w-4 mr-2" />Re-generate Page</>
+                      )}
+                    </Button>
+                  )}
                 </div>
               </div>
             </TabsContent>
