@@ -5435,16 +5435,19 @@ Current month: ${currentMonth} ${currentYear}
 Supported action types:
 1. "add_attendance" - Add one or more attendance days for an employee
    Fields: { type: "add_attendance", employeeId, employeeName, date, hoursWorked (default 8), notes }
-2. "add_other_earnings" - Add other earnings (bonus, incentive, allowance, etc.) for an employee
+2. "add_other_earnings" - Add other earnings (bonus, incentive, allowance, extra pay, reimbursement, etc.) for an employee
    Fields: { type: "add_other_earnings", employeeId, employeeName, amount, description, month, year }
-3. "add_salary_advance" - Record a salary advance for an employee
+3. "add_other_deductions" - Add a deduction (fine, penalty, recovery, loan deduction, other deduction, etc.) for an employee
+   Fields: { type: "add_other_deductions", employeeId, employeeName, amount, description, month, year }
+   IMPORTANT: When user mentions any kind of deduction (fine, penalty, deduct, cut from salary, recovery), always use this type — NEVER use add_other_earnings.
+4. "add_salary_advance" - Record a salary advance for an employee
    Fields: { type: "add_salary_advance", employeeId, employeeName, amount, reason }
-4. "salary_increment" - Apply a salary increment for one or more employees
+5. "salary_increment" - Apply a salary increment for one or more employees
    Fields: { type: "salary_increment", employeeId, employeeName, currentSalary, newSalary, incrementPercent, incrementAmount, notes }
-5. "generate_report" - Generate and download a report using an available template
+6. "generate_report" - Generate and download a report using an available template
    Fields: { type: "generate_report", templateId, templateName, reportScope: "all" | "department", department? }
    Use this when the user asks to generate, download, or export a report. Match the template by name fuzzy.
-6. "show_computation" - Show a full salary computation/breakdown for an employee for the current month
+7. "show_computation" - Show a full salary computation/breakdown for an employee for the current month
    Fields: { type: "show_computation", employeeId, employeeName }
    Use this when the user asks to "show the computation", "show the breakdown", "show the final computation", "show net pay", "show salary breakdown", or any similar phrase. If the user asks to perform an action AND show computation for the same employees, include both the action item AND a show_computation item for each affected employee.
 
@@ -5503,6 +5506,18 @@ Rules:
               year: action.year || currentYear,
             });
             results.push({ ...action, status: "success", recordId: adj.id, message: `Other earnings of ${action.amount} added for ${action.employeeName}` });
+
+          } else if (action.type === "add_other_deductions") {
+            const adj = await storage.createPayrollAdjustment({
+              employeeId: action.employeeId,
+              companyId: companyId || null,
+              adjustmentType: "other_deductions",
+              amount: String(action.amount),
+              description: action.description || `Deduction via command`,
+              month: action.month || currentMonth,
+              year: action.year || currentYear,
+            });
+            results.push({ ...action, status: "success", recordId: adj.id, message: `Deduction of ${action.amount} added for ${action.employeeName}` });
 
           } else if (action.type === "add_salary_advance") {
             const advance = await storage.createSalaryAdvance({
@@ -5743,6 +5758,7 @@ Rules:
               const amt = Number(adj.total) || 0;
               if (amt <= 0) continue;
               if (adj.adjustment_type === "other_earnings") otherEarnings.push({ name: "Other Earnings", amount: amt });
+              else if (adj.adjustment_type === "other_deductions") deductionAdj.push({ name: "Other Deductions", amount: amt });
               else if (adj.adjustment_type === "salary_advance") deductionAdj.push({ name: "Salary Advance Recovery", amount: amt });
               else if (adj.adjustment_type === "salary_increment") { /* already in base salary */ }
             }
@@ -5783,6 +5799,13 @@ Rules:
                   netSalary: finalNet,
                 },
               },
+            });
+          } else {
+            // Unknown action type — give a clear error instead of silently failing
+            results.push({
+              ...action,
+              status: "error",
+              reason: `Unknown action type: "${action.type}". Supported: add_attendance, add_other_earnings, add_other_deductions, add_salary_advance, salary_increment, generate_report, show_computation.`,
             });
           }
         } catch (err: any) {

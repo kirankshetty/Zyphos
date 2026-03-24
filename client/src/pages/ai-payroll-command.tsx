@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import {
   CheckCircle2, XCircle, Loader2, Plus, Sparkles,
   CalendarDays, TrendingUp, CreditCard, DollarSign,
-  Clock, User, ChevronRight, RotateCcw,
+  Clock, User, ChevronRight, RotateCcw, FileSpreadsheet, Calculator,
 } from "lucide-react";
 
 const EXAMPLE_COMMANDS = [
@@ -22,8 +22,11 @@ const EXAMPLE_COMMANDS = [
 const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: string }> = {
   add_attendance: { label: "Attendance Added", icon: CalendarDays, color: "text-blue-600" },
   add_other_earnings: { label: "Other Earnings Added", icon: DollarSign, color: "text-emerald-600" },
+  add_other_deductions: { label: "Deduction Added", icon: DollarSign, color: "text-red-500" },
   add_salary_advance: { label: "Salary Advance Recorded", icon: CreditCard, color: "text-violet-600" },
   salary_increment: { label: "Salary Incremented", icon: TrendingUp, color: "text-amber-600" },
+  generate_report: { label: "Report Generated", icon: FileSpreadsheet, color: "text-teal-600" },
+  show_computation: { label: "Salary Computation", icon: Calculator, color: "text-indigo-600" },
   error: { label: "Action Failed", icon: XCircle, color: "text-red-600" },
 };
 

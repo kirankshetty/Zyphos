@@ -26,6 +26,7 @@ const EXAMPLE_COMMANDS = [
 const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: string }> = {
   add_attendance: { label: "Attendance Added", icon: CalendarDays, color: "text-blue-600" },
   add_other_earnings: { label: "Other Earnings Added", icon: DollarSign, color: "text-emerald-600" },
+  add_other_deductions: { label: "Deduction Added", icon: DollarSign, color: "text-red-500" },
   add_salary_advance: { label: "Salary Advance Recorded", icon: CreditCard, color: "text-violet-600" },
   salary_increment: { label: "Salary Incremented", icon: TrendingUp, color: "text-amber-600" },
   generate_report: { label: "Report Generated", icon: FileSpreadsheet, color: "text-teal-600" },
@@ -120,6 +121,9 @@ function ActionResultCard({ result }: { result: any }) {
               )}
               {result.type === "add_other_earnings" && result.amount && (
                 <span className="text-emerald-600 dark:text-emerald-400 font-medium ml-1">₹{Number(result.amount).toLocaleString("en-IN")}</span>
+              )}
+              {result.type === "add_other_deductions" && result.amount && (
+                <span className="text-red-600 dark:text-red-400 font-medium ml-1">−₹{Number(result.amount).toLocaleString("en-IN")}</span>
               )}
               {result.type === "add_salary_advance" && result.amount && (
                 <span className="text-violet-600 dark:text-violet-400 font-medium ml-1">₹{Number(result.amount).toLocaleString("en-IN")}</span>
