@@ -159,6 +159,15 @@ export function AppSidebar() {
     queryKey: ["/api/my-sections"],
   });
 
+  // Build set of native-page URLs the current user is allowed to access
+  // (from publishedPages returned by the server, which already applies access-control)
+  const allowedNativeUrls = new Set<string>(
+    publishedPages
+      .filter(p => (p as any).sourceType === "native")
+      .map(p => (p.content as any)?.nativeUrl)
+      .filter(Boolean)
+  );
+
   const hasModuleAccess = (url: string): boolean => {
     if (!isPlatformUser) return true;
     const mod = URL_TO_PERMISSION_MODULE[url];
@@ -166,11 +175,27 @@ export function AppSidebar() {
     return userPermissions.some(p => p.startsWith(`${mod}:`));
   };
 
+  // For native pages in commandCentreNav / configurationNav, platform users are
+  // additionally filtered by resource-access-mappings (via allowedNativeUrls).
+  const hasNativeAccess = (url: string): boolean => {
+    if (!isPlatformUser) return true;           // admins always see all
+    if (!allowedNativeUrls.has(url)) return false; // access control denied
+    return true;
+  };
+
   const filterNav = (items: typeof mainNav) => {
     const filtered = isPlatformUser
       ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url))
       : items.filter(i => !PLATFORM_USER_ONLY_URLS.includes(i.url));
     return filtered.filter(i => hasModuleAccess(i.url));
+  };
+
+  // For sections whose items are native pages (Control Room), apply native-access check
+  const filterNativeNav = (items: typeof commandCentreNav) => {
+    const filtered = isPlatformUser
+      ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url))
+      : items.filter(i => !PLATFORM_USER_ONLY_URLS.includes(i.url));
+    return filtered.filter(i => hasModuleAccess(i.url) && hasNativeAccess(i.url));
   };
 
   return (
@@ -213,12 +238,12 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {filterNav(commandCentreNav).length > 0 && (
+        {filterNativeNav(commandCentreNav).length > 0 && (
         <SidebarGroup>
           <SidebarGroupLabel>Control Room</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {filterNav(commandCentreNav).map((item) => {
+              {filterNativeNav(commandCentreNav).map((item) => {
                 const isActive = location.startsWith(item.url);
                 return (
                   <SidebarMenuItem key={item.title}>

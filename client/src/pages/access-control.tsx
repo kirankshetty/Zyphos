@@ -13,7 +13,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
 import {
-  GitBranch, Bot, FileText, LayoutGrid, Users, ShieldCheck, Plus, Trash2, Search, Save, Lock,
+  GitBranch, Bot, FileText, LayoutGrid, Users, ShieldCheck, Plus, Trash2, Search, Save, Lock, Info,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
@@ -357,14 +357,18 @@ function CustomResourcePanel({
   return (
     <div className="space-y-3">
       <Label className="text-sm font-semibold">Custom Resource Access</Label>
-      <p className="text-xs text-muted-foreground">Grant this role access to specific custom pages and sections.</p>
+      <p className="text-xs text-muted-foreground">
+        Grant this role access to specific pages and sections. System pages (marked below) also
+        control sidebar sections — e.g. enabling Control Panel or Payroll Command Centre shows the
+        <strong> Control Room</strong> section for this role.
+      </p>
 
       {customPages.length > 0 && (
         <div className="rounded-md border">
           <div className="flex items-center justify-between px-3 py-2 bg-muted/40 border-b">
             <div className="flex items-center gap-2">
               <FileText className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Custom Pages</span>
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Pages</span>
             </div>
             <label className="flex items-center gap-1.5 cursor-pointer text-xs text-muted-foreground" data-testid="checkbox-all-pages">
               <Checkbox
@@ -379,25 +383,35 @@ function CustomResourcePanel({
             </label>
           </div>
           <div className="divide-y">
-            {customPages.map((page, idx) => (
-              <label
-                key={page.id}
-                className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/10"}`}
-                data-testid={`checkbox-page-${page.id}`}
-              >
-                <Checkbox
-                  checked={selectedPageIds.has(page.id)}
-                  onCheckedChange={() => togglePage(page.id)}
-                  className="h-3.5 w-3.5"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium truncate">{page.name}</p>
-                  {page.description && (
-                    <p className="text-[10px] text-muted-foreground truncate">{page.description}</p>
-                  )}
-                </div>
-              </label>
-            ))}
+            {customPages.map((page, idx) => {
+              const isNative = (page as any).sourceType === "native";
+              return (
+                <label
+                  key={page.id}
+                  className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors ${idx % 2 === 0 ? "" : "bg-muted/10"}`}
+                  data-testid={`checkbox-page-${page.id}`}
+                >
+                  <Checkbox
+                    checked={selectedPageIds.has(page.id)}
+                    onCheckedChange={() => togglePage(page.id)}
+                    className="h-3.5 w-3.5"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="text-xs font-medium truncate">{page.name}</p>
+                      {isNative && (
+                        <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-blue-400 text-blue-500 dark:text-blue-400 shrink-0">
+                          System
+                        </Badge>
+                      )}
+                    </div>
+                    {page.description && (
+                      <p className="text-[10px] text-muted-foreground truncate">{page.description}</p>
+                    )}
+                  </div>
+                </label>
+              );
+            })}
           </div>
         </div>
       )}
