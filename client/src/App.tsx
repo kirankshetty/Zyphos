@@ -49,6 +49,7 @@ import NotificationsPage from "@/pages/notifications";
 import CommandCentrePage from "@/pages/command-centre";
 import PayrollCommandCentrePage from "@/pages/payroll-command-centre";
 import ControlPanelPage from "@/pages/control-panel";
+import TemplatesPage from "@/pages/templates";
 import CompanyLoginPage from "@/pages/company-login";
 import AccessControlPage from "@/pages/access-control";
 import BiometricCapturePage from "@/pages/biometric-capture";
@@ -60,7 +61,7 @@ const RESERVED_PATHS = [
   "/announcements", "/observability", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
   "/orchestrator", "/execution-logs", "/custom-pages", "/page-sections", "/pages", "/sub-companies", "/customer-profile",
-  "/account-statement", "/notifications", "/pay-now", "/auto-pay",
+  "/templates", "/account-statement", "/notifications", "/pay-now", "/auto-pay",
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
   "/biometric-capture", "/payroll-command-centre", "/control-panel",
@@ -224,6 +225,7 @@ function AuthenticatedLayout() {
               <Route path="/command-centre" component={CommandCentrePage} />
               <Route path="/control-panel" component={ControlPanelPage} />
               <Route path="/payroll-command-centre" component={PayrollCommandCentrePage} />
+              <Route path="/templates" component={TemplatesPage} />
               <Route path="/access-control" component={AccessControlPage} />
               <Route path="/biometric-capture" component={BiometricCapturePage} />
               <Route path="/pages/:slug">

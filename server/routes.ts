@@ -17,7 +17,7 @@ import {
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
-  userRoles, creditNotes,
+  userRoles, creditNotes, documentTemplates,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -5517,6 +5517,92 @@ Rules:
       console.error("Payroll command error:", error);
       res.status(500).json({ message: error.message || "Failed to process command" });
     }
+  });
+
+  const templateUpload = multer({
+    storage: multer.diskStorage({
+      destination: path.join(process.cwd(), "client/public/uploads"),
+      filename: (_req, file, cb) => {
+        const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+        cb(null, "tpl-" + uniqueSuffix + path.extname(file.originalname));
+      },
+    }),
+    limits: { fileSize: 20 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      const allowed = [".xlsx", ".xls", ".docx", ".doc", ".csv", ".pdf"];
+      const ext = path.extname(file.originalname).toLowerCase();
+      cb(null, allowed.includes(ext));
+    },
+  });
+
+  app.get("/api/templates", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(400).json({ message: "No company context" });
+      const rows = await db.select().from(documentTemplates)
+        .where(eq(documentTemplates.companyId, companyId))
+        .orderBy(documentTemplates.createdAt);
+      res.json(rows);
+    } catch (error: any) { res.status(500).json({ message: error.message }); }
+  });
+
+  app.post("/api/templates", requireAdmin, templateUpload.single("file"), async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(400).json({ message: "No company context" });
+      if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+      const ext = path.extname(req.file.originalname).toLowerCase();
+      const fileType = [".xlsx", ".xls", ".csv"].includes(ext) ? "excel" : [".docx", ".doc"].includes(ext) ? "word" : "pdf";
+      const [row] = await db.insert(documentTemplates).values({
+        companyId,
+        name: req.body.name || req.file.originalname.replace(/\.[^.]+$/, ""),
+        description: req.body.description || null,
+        fileType,
+        fileName: req.file.originalname,
+        fileUrl: `/uploads/${req.file.filename}`,
+        fileSize: req.file.size,
+        category: req.body.category || null,
+      }).returning();
+      res.json(row);
+    } catch (error: any) { res.status(500).json({ message: error.message }); }
+  });
+
+  app.patch("/api/templates/:id", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(400).json({ message: "No company context" });
+      const { name, description, category } = req.body;
+      const [row] = await db.update(documentTemplates)
+        .set({ name, description, category, updatedAt: new Date() })
+        .where(eq(documentTemplates.id, req.params.id))
+        .returning();
+      if (!row) return res.status(404).json({ message: "Template not found" });
+      res.json(row);
+    } catch (error: any) { res.status(500).json({ message: error.message }); }
+  });
+
+  app.post("/api/templates/:id/replace", requireAdmin, templateUpload.single("file"), async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(400).json({ message: "No company context" });
+      if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+      const ext = path.extname(req.file.originalname).toLowerCase();
+      const fileType = [".xlsx", ".xls", ".csv"].includes(ext) ? "excel" : [".docx", ".doc"].includes(ext) ? "word" : "pdf";
+      const [row] = await db.update(documentTemplates)
+        .set({ fileName: req.file.originalname, fileUrl: `/uploads/${req.file.filename}`, fileType, fileSize: req.file.size, updatedAt: new Date() })
+        .where(eq(documentTemplates.id, req.params.id))
+        .returning();
+      if (!row) return res.status(404).json({ message: "Template not found" });
+      res.json(row);
+    } catch (error: any) { res.status(500).json({ message: error.message }); }
+  });
+
+  app.delete("/api/templates/:id", requireAdmin, async (req, res) => {
+    try {
+      const [row] = await db.delete(documentTemplates).where(eq(documentTemplates.id, req.params.id)).returning();
+      if (!row) return res.status(404).json({ message: "Template not found" });
+      res.json({ success: true });
+    } catch (error: any) { res.status(500).json({ message: error.message }); }
   });
 
   app.get("/api/payroll/dashboard-chart-data", requireAuth, async (req, res) => {

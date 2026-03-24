@@ -96,6 +96,7 @@ const configurationNav = [
   { title: "AI Agents", url: "/ai-agents", icon: Bot },
   { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
   { title: "Command Centre", url: "/command-centre", icon: Radar },
+  { title: "Templates", url: "/templates", icon: FileText },
   { title: "Pages", url: "/custom-pages", icon: FileText },
   { title: "Sections", url: "/page-sections", icon: LayoutGrid },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
