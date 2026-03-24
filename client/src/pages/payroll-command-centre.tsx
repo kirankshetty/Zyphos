@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import {
   CheckCircle2, XCircle, Loader2, Plus, Sparkles,
   CalendarDays, TrendingUp, CreditCard, DollarSign,
-  Clock, User, ChevronRight, RotateCcw,
+  Clock, User, ChevronRight, RotateCcw, FileDown, FileSpreadsheet,
 } from "lucide-react";
 
 const EXAMPLE_COMMANDS = [
@@ -17,6 +17,7 @@ const EXAMPLE_COMMANDS = [
   { label: "Add Other Earnings of ₹1,000 for Priya", icon: DollarSign, color: "text-emerald-600 dark:text-emerald-400" },
   { label: "Add Salary Advance of ₹10,000 for Neha", icon: CreditCard, color: "text-violet-600 dark:text-violet-400" },
   { label: "Process 10% salary increment for Priya and Rahul without changing any existing pay components", icon: TrendingUp, color: "text-amber-600 dark:text-amber-400" },
+  { label: "Generate the Employee Master Report", icon: FileSpreadsheet, color: "text-teal-600 dark:text-teal-400" },
 ];
 
 const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: string }> = {
@@ -24,6 +25,7 @@ const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: stri
   add_other_earnings: { label: "Other Earnings Added", icon: DollarSign, color: "text-emerald-600" },
   add_salary_advance: { label: "Salary Advance Recorded", icon: CreditCard, color: "text-violet-600" },
   salary_increment: { label: "Salary Incremented", icon: TrendingUp, color: "text-amber-600" },
+  generate_report: { label: "Report Generated", icon: FileSpreadsheet, color: "text-teal-600" },
   error: { label: "Action Failed", icon: XCircle, color: "text-red-600" },
 };
 
@@ -65,6 +67,17 @@ function ActionResultCard({ result }: { result: any }) {
                 <span className="ml-1 flex items-center gap-1"><Clock className="h-3 w-3" />{result.date}</span>
               )}
             </div>
+          )}
+          {result.type === "generate_report" && result.downloadUrl && (
+            <a
+              href={result.downloadUrl}
+              download={result.fileName || "report.xlsx"}
+              className="inline-flex items-center gap-1.5 mt-2 text-xs font-medium text-teal-600 dark:text-teal-400 hover:underline"
+              data-testid="link-download-report"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              Download {result.fileName || "report.xlsx"}
+            </a>
           )}
         </div>
         {isSuccess && (

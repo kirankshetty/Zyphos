@@ -5392,14 +5392,24 @@ Be concise, action-oriented, and confirm resolution clearly.`;
         designation: e.designation,
       }));
 
+      // Fetch available report templates
+      let availableTemplates: any[] = [];
+      if (companyId) {
+        availableTemplates = await db.select().from(documentTemplates).where(eq(documentTemplates.companyId, companyId));
+      }
+      const templateList = availableTemplates.map(t => ({ id: t.id, name: t.name, description: t.description }));
+
       const today = new Date().toISOString().split("T")[0];
       const currentMonth = new Date().toLocaleString("en-US", { month: "long" });
       const currentYear = new Date().getFullYear();
 
-      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AgentHR. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan.
+      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AgentHR. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
 
-Available employees:
-${JSON.stringify(employeeList, null, 2)}
+Available employees (${employeeList.length} total):
+${JSON.stringify(employeeList.map(e => ({ id: e.id, name: e.name, department: e.department, designation: e.designation, salary: e.salary })))}
+
+Available report templates:
+${JSON.stringify(templateList)}
 
 Today's date: ${today}
 Current month: ${currentMonth} ${currentYear}
@@ -5413,12 +5423,16 @@ Supported action types:
    Fields: { type: "add_salary_advance", employeeId, employeeName, amount, reason }
 4. "salary_increment" - Apply a salary increment for one or more employees
    Fields: { type: "salary_increment", employeeId, employeeName, currentSalary, newSalary, incrementPercent, incrementAmount, notes }
+5. "generate_report" - Generate and download a report using an available template
+   Fields: { type: "generate_report", templateId, templateName, reportScope: "all" | "department", department? }
+   Use this when the user asks to generate, download, or export a report. Match the template by name fuzzy.
 
 Rules:
-- Always match employee names fuzzy (e.g., "Rahul" matches "Rahul Kumar", "Priya" matches "Priya Sharma")
+- Always match employee names fuzzy (e.g., "Rahul" matches "Rahul Kumar")
 - For salary_increment with percentage: newSalary = Math.round(currentSalary * (1 + percent/100))
 - If multiple employees are mentioned, return multiple action items
 - If employee not found, include { type: "error", employeeName, reason: "Employee not found" }
+- If asked to generate a report but no matching template found, include { type: "error", reason: "No matching template found" }
 - Return ONLY valid JSON in this exact format: { "summary": "...", "actions": [...] }
 - The summary should be a concise, human-readable description of what will be done`;
 
@@ -5430,7 +5444,7 @@ Rules:
         ],
         response_format: { type: "json_object" },
         temperature: 0.1,
-        max_tokens: 2000,
+        max_tokens: 1000,
       });
 
       const parsed = JSON.parse(response.choices[0]?.message?.content || "{}");
@@ -5462,7 +5476,7 @@ Rules:
               companyId: companyId || null,
               adjustmentType: "other_earnings",
               amount: String(action.amount),
-              description: action.description || `Other earnings via command: "${command}"`,
+              description: action.description || `Other earnings via command`,
               month: action.month || currentMonth,
               year: action.year || currentYear,
             });
@@ -5473,7 +5487,7 @@ Rules:
               employeeId: action.employeeId,
               companyId: companyId || null,
               amount: String(action.amount),
-              reason: action.reason || `Salary advance via command: "${command}"`,
+              reason: action.reason || `Salary advance via command`,
               status: "approved",
             });
             results.push({ ...action, status: "success", recordId: advance.id, message: `Salary advance of ${action.amount} recorded for ${action.employeeName}` });
@@ -5483,7 +5497,7 @@ Rules:
               salary: String(action.newSalary),
             });
             if (updated) {
-              const adj = await storage.createPayrollAdjustment({
+              await storage.createPayrollAdjustment({
                 employeeId: action.employeeId,
                 companyId: companyId || null,
                 adjustmentType: "salary_increment",
@@ -5492,10 +5506,57 @@ Rules:
                 month: currentMonth,
                 year: currentYear,
               });
-              results.push({ ...action, status: "success", message: `Salary updated for ${action.employeeName}: ${action.currentSalary} → ${action.newSalary} (+${action.incrementPercent}%)` });
+              results.push({ ...action, status: "success", message: `Salary updated for ${action.employeeName}: ${action.currentSalary} to ${action.newSalary} (+${action.incrementPercent}%)` });
             } else {
               results.push({ ...action, status: "error", reason: "Employee update failed" });
             }
+
+          } else if (action.type === "generate_report") {
+            const XLSX = await import("xlsx");
+            const reportEmployees = action.reportScope === "department" && action.department
+              ? allEmployees.filter(e => e.department?.toLowerCase() === action.department?.toLowerCase())
+              : allEmployees;
+
+            const rows = reportEmployees.map((e, idx) => ({
+              "Sr No": idx + 1,
+              "Employee ID": e.employeeId,
+              "First Name": e.firstName,
+              "Last Name": e.lastName,
+              "Full Name": `${e.firstName} ${e.lastName}`,
+              "Email": e.email,
+              "Phone": e.phone || "",
+              "Department": e.department,
+              "Designation": e.designation,
+              "Gender": e.gender || "",
+              "Date of Birth": e.dateOfBirth || "",
+              "Date of Joining": (e as any).dateOfJoining || "",
+              "PAN": e.pan || "",
+              "Bank Account": e.bankAccount || "",
+              "Salary": e.salary,
+              "Status": e.status,
+            }));
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.json_to_sheet(rows);
+            ws["!cols"] = [
+              { wch: 6 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 24 },
+              { wch: 28 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 10 },
+              { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 18 }, { wch: 12 }, { wch: 10 },
+            ];
+            XLSX.utils.book_append_sheet(wb, ws, "Employee Master");
+
+            const fileName = `report-employee-master-${Date.now()}.xlsx`;
+            const filePath = path.join(process.cwd(), "client/public/uploads", fileName);
+            XLSX.writeFile(wb, filePath);
+            const downloadUrl = `/uploads/${fileName}`;
+
+            results.push({
+              ...action,
+              status: "success",
+              downloadUrl,
+              fileName,
+              message: `Employee Master Report generated — ${rows.length} employees`,
+            });
           }
         } catch (err: any) {
           results.push({ ...action, status: "error", reason: err.message });
