@@ -504,7 +504,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
         )}
-        {(() => {
+        {isPlatformUser && (() => {
           const activeSections = pageSectionsData.filter(s => s.status === "active");
           const sectionedPages = publishedPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
           const unsectionedPages = publishedPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
