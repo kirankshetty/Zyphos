@@ -110,6 +110,7 @@ const settingsNav = [
 const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
+  "/biometric-capture",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
   "/command-centre", "/control-panel", "/payroll-command-centre", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
@@ -149,7 +150,6 @@ export function AppSidebar() {
   const { user, logout } = useAuth();
   const isPlatformUser = !!(user as any)?._isPlatformUser;
   const isAdmin = !!(user as any)?._isAdmin;
-  const isSuperAdmin = !isPlatformUser && (user as any)?.role === "super-admin";
   const userPermissions: string[] = (user as any)?.permissions || [];
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
@@ -184,16 +184,11 @@ export function AppSidebar() {
     return true;
   };
 
-  const SUPER_ADMIN_HIDDEN_URLS = ["/biometric-capture"];
-
   const filterNav = (items: typeof mainNav) => {
     const filtered = isPlatformUser
       ? items.filter(i => !SUPER_ADMIN_ONLY_URLS.includes(i.url))
       : items.filter(i => !PLATFORM_USER_ONLY_URLS.includes(i.url));
-    const withSuperAdminFilter = isSuperAdmin
-      ? filtered.filter(i => !SUPER_ADMIN_HIDDEN_URLS.includes(i.url))
-      : filtered;
-    return withSuperAdminFilter.filter(i => hasModuleAccess(i.url));
+    return filtered.filter(i => hasModuleAccess(i.url));
   };
 
   // For sections whose items are native pages (Control Room), apply native-access check
