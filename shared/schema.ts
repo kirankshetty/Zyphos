@@ -709,4 +709,13 @@ export const insertDocumentTemplateSchema = createInsertSchema(documentTemplates
 export type InsertDocumentTemplate = z.infer<typeof insertDocumentTemplateSchema>;
 export type DocumentTemplate = typeof documentTemplates.$inferSelect;
 
+export const commandCentreInstructions = pgTable("command_centre_instructions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().unique(),
+  instructions: text("instructions").notNull().default(""),
+  updatedAt: timestamp("updated_at").defaultNow(),
+  updatedBy: varchar("updated_by"),
+});
+export type CommandCentreInstructions = typeof commandCentreInstructions.$inferSelect;
+
 export { conversations, messages } from "./models/chat";

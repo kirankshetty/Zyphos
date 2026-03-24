@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -7,11 +7,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { useToast } from "@/hooks/use-toast";
 import {
   CheckCircle2, XCircle, Loader2, Plus, Sparkles,
   CalendarDays, TrendingUp, CreditCard, DollarSign,
   Clock, User, ChevronRight, RotateCcw, FileDown, FileSpreadsheet,
-  Calculator,
+  Calculator, Settings2, ChevronDown, ChevronUp, Save,
 } from "lucide-react";
 
 const EXAMPLE_COMMANDS = [
@@ -160,10 +161,36 @@ interface CommandResult {
 
 export default function PayrollCommandCentrePage() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const isAdmin = !!(user as any)?._isAdmin;
+
   const [command, setCommand] = useState("");
   const [lastResult, setLastResult] = useState<CommandResult | null>(null);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [draftInstructions, setDraftInstructions] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+
+  const { data: instrData } = useQuery<{ instructions: string; updatedAt: string | null }>({
+    queryKey: ["/api/command-centre/instructions"],
+    enabled: isAdmin,
+  });
+
+  const saveInstructionsMutation = useMutation({
+    mutationFn: async (instructions: string) => {
+      const res = await apiRequest("PUT", "/api/command-centre/instructions", { instructions });
+      return res.json();
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["/api/command-centre/instructions"] });
+      setDraftInstructions(null);
+      toast({ title: "Instructions saved", description: "The AI will follow these instructions on all future commands." });
+    },
+    onError: () => toast({ title: "Save failed", variant: "destructive" }),
+  });
+
+  const currentInstructions = draftInstructions ?? instrData?.instructions ?? "";
 
   const displayName = (user as any)?.firstName
     ? (user as any).firstName
@@ -209,7 +236,71 @@ export default function PayrollCommandCentrePage() {
 
   return (
     <div className="min-h-screen bg-background flex flex-col" data-testid="page-payroll-command-centre">
-      <div className="flex-1 flex flex-col items-center justify-start px-4 pt-16 pb-8">
+
+      {/* Admin Instructions Panel */}
+      {isAdmin && (
+        <div className="border-b border-border bg-muted/30">
+          <div className="max-w-2xl mx-auto px-4">
+            <button
+              className="w-full flex items-center justify-between py-3 text-left group"
+              onClick={() => setInstructionsOpen(o => !o)}
+              data-testid="button-toggle-instructions"
+            >
+              <div className="flex items-center gap-2">
+                <Settings2 className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                  AI Instructions
+                </span>
+                {instrData?.instructions && (
+                  <Badge variant="secondary" className="text-[10px] h-4 px-1.5">Active</Badge>
+                )}
+              </div>
+              {instructionsOpen ? (
+                <ChevronUp className="h-4 w-4 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              )}
+            </button>
+            {instructionsOpen && (
+              <div className="pb-4 space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                <p className="text-xs text-muted-foreground">
+                  Write instructions the AI should always follow when executing payroll commands — e.g. default country, rounding rules, currency, policies.
+                </p>
+                <Textarea
+                  value={currentInstructions}
+                  onChange={e => setDraftInstructions(e.target.value)}
+                  placeholder="e.g. All employees belong to India. Always use INR currency. Use India payroll config for salary computations. Round all amounts to nearest rupee."
+                  className="min-h-[100px] text-sm resize-none"
+                  data-testid="textarea-instructions"
+                />
+                <div className="flex items-center justify-between">
+                  {instrData?.updatedAt && (
+                    <span className="text-[11px] text-muted-foreground">
+                      Last saved {new Date(instrData.updatedAt).toLocaleString()}
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() => saveInstructionsMutation.mutate(currentInstructions)}
+                    disabled={saveInstructionsMutation.isPending || draftInstructions === null}
+                    className="ml-auto"
+                    data-testid="button-save-instructions"
+                  >
+                    {saveInstructionsMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5 mr-1.5" />
+                    )}
+                    Save Instructions
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 flex flex-col items-center justify-start px-4 pt-12 pb-8">
 
         {!lastResult && !executeMutation.isPending && (
           <div className="w-full max-w-2xl space-y-8 animate-in fade-in duration-500">

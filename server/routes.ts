@@ -5394,6 +5394,8 @@ Be concise, action-oriented, and confirm resolution clearly.`;
         salary: e.salary,
         department: e.department,
         designation: e.designation,
+        location: e.location || "",
+        cityState: (e as any).cityState || (e as any).city_state || "",
       }));
 
       // Fetch available report templates
@@ -5403,14 +5405,26 @@ Be concise, action-oriented, and confirm resolution clearly.`;
       }
       const templateList = availableTemplates.map(t => ({ id: t.id, name: t.name, description: t.description }));
 
+      // Load saved admin instructions for this company
+      let savedInstructions = "";
+      if (companyId) {
+        const instrRecord = await storage.getCommandCentreInstructions(companyId);
+        savedInstructions = instrRecord?.instructions?.trim() || "";
+      }
+
+      // Detect dominant country from employee locations for payroll config selection
+      const INDIA_CITIES = ["mumbai", "delhi", "bangalore", "bengaluru", "hyderabad", "chennai", "pune", "ahmedabad", "kolkata", "cuttack", "surat", "jaipur", "lucknow", "kanpur", "nagpur", "indore", "thane", "bhopal", "visakhapatnam", "vadodara", "india", "maharashtra", "gujarat", "karnataka", "tamilnadu", "telangana", "rajasthan", "odisha"];
+      const locationTexts = employeeList.map(e => `${e.location} ${e.cityState}`.toLowerCase()).join(" ");
+      const dominantCountry = INDIA_CITIES.some(c => locationTexts.includes(c)) ? "IN" : "OTHER";
+
       const today = new Date().toISOString().split("T")[0];
       const currentMonth = new Date().toLocaleString("en-US", { month: "long" });
       const currentYear = new Date().getFullYear();
 
       const systemPrompt = `You are an intelligent Payroll Command Interpreter for AgentHR. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
-
+${savedInstructions ? `\n== ADMIN INSTRUCTIONS (always follow these) ==\n${savedInstructions}\n== END ADMIN INSTRUCTIONS ==\n` : ""}
 Available employees (${employeeList.length} total):
-${JSON.stringify(employeeList.map(e => ({ id: e.id, name: e.name, department: e.department, designation: e.designation, salary: e.salary })))}
+${JSON.stringify(employeeList.map(e => ({ id: e.id, name: e.name, department: e.department, designation: e.designation, salary: e.salary, location: e.location })))}
 
 Available report templates:
 ${JSON.stringify(templateList)}
@@ -5678,11 +5692,21 @@ Rules:
             }
             const grossSalary = Number(emp.salary) || 0;
 
-            // Fetch published payroll config for this company
+            // Fetch published payroll config — prefer company subscription, then country match, then first
             let payrollConfig: any = null;
+            const allConfigs = await storage.getPublishedPayrollConfigs();
             if (companyId) {
-              const allConfigs = await storage.getPublishedPayrollConfigs();
-              payrollConfig = allConfigs.find((c: any) => c.companyId === companyId) ?? allConfigs[0] ?? null;
+              const companySubs = await storage.getPayrollConfigSubscriptionsByCompany(companyId);
+              if (companySubs.length > 0) {
+                payrollConfig = allConfigs.find((c: any) => c.id === companySubs[0].configId) ?? null;
+              }
+            }
+            if (!payrollConfig) {
+              // Use country detected from employee locations
+              payrollConfig = allConfigs.find((c: any) => c.countryCode === dominantCountry)
+                ?? allConfigs.find((c: any) => c.companyId === companyId)
+                ?? allConfigs[0]
+                ?? null;
             }
 
             // Compute base salary breakdown
@@ -5956,6 +5980,32 @@ Rules:
       res.json({ advances, adjustments });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to fetch history" });
+    }
+  });
+
+  // Command Centre Instructions — GET/PUT for admins
+  app.get("/api/command-centre/instructions", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.json({ instructions: "" });
+      const record = await storage.getCommandCentreInstructions(companyId);
+      res.json({ instructions: record?.instructions || "", updatedAt: record?.updatedAt || null });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.put("/api/command-centre/instructions", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(400).json({ message: "Company context required" });
+      const { instructions } = req.body;
+      if (typeof instructions !== "string") return res.status(400).json({ message: "Instructions must be a string" });
+      const platformUser = await storage.getPlatformUser(req.session.userId!);
+      const record = await storage.upsertCommandCentreInstructions(companyId, instructions.trim(), platformUser?.id);
+      res.json({ instructions: record.instructions, updatedAt: record.updatedAt });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

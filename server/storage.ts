@@ -7,7 +7,8 @@ import {
   paymentMethods, platformAlerts, helpdeskTickets, helpdeskMessages, emailConfigs,
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
-  salaryAdvances, payrollAdjustments,
+  salaryAdvances, payrollAdjustments, commandCentreInstructions,
+  type CommandCentreInstructions,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -255,6 +256,9 @@ export interface IStorage {
   getPayrollAdjustments(companyId?: string | null): Promise<PayrollAdjustment[]>;
   getPayrollAdjustmentsByEmployee(employeeId: string): Promise<PayrollAdjustment[]>;
   createPayrollAdjustment(adj: InsertPayrollAdjustment): Promise<PayrollAdjustment>;
+
+  getCommandCentreInstructions(companyId: string): Promise<CommandCentreInstructions | undefined>;
+  upsertCommandCentreInstructions(companyId: string, instructions: string, updatedBy?: string): Promise<CommandCentreInstructions>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1095,6 +1099,25 @@ export class DatabaseStorage implements IStorage {
   }
   async createPayrollAdjustment(adj: InsertPayrollAdjustment): Promise<PayrollAdjustment> {
     const [created] = await db.insert(payrollAdjustments).values(adj).returning();
+    return created;
+  }
+
+  async getCommandCentreInstructions(companyId: string): Promise<CommandCentreInstructions | undefined> {
+    const [row] = await db.select().from(commandCentreInstructions).where(eq(commandCentreInstructions.companyId, companyId));
+    return row;
+  }
+  async upsertCommandCentreInstructions(companyId: string, instructions: string, updatedBy?: string): Promise<CommandCentreInstructions> {
+    const existing = await this.getCommandCentreInstructions(companyId);
+    if (existing) {
+      const [updated] = await db.update(commandCentreInstructions)
+        .set({ instructions, updatedAt: new Date(), updatedBy: updatedBy ?? null })
+        .where(eq(commandCentreInstructions.companyId, companyId))
+        .returning();
+      return updated;
+    }
+    const [created] = await db.insert(commandCentreInstructions)
+      .values({ companyId, instructions, updatedBy: updatedBy ?? null })
+      .returning();
     return created;
   }
 }
