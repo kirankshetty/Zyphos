@@ -5513,49 +5513,148 @@ Rules:
 
           } else if (action.type === "generate_report") {
             const XLSX = await import("xlsx");
-            const reportEmployees = action.reportScope === "department" && action.department
-              ? allEmployees.filter(e => e.department?.toLowerCase() === action.department?.toLowerCase())
-              : allEmployees;
 
-            const rows = reportEmployees.map((e, idx) => ({
-              "Sr No": idx + 1,
-              "Employee ID": e.employeeId,
-              "First Name": e.firstName,
-              "Last Name": e.lastName,
-              "Full Name": `${e.firstName} ${e.lastName}`,
-              "Email": e.email,
-              "Phone": e.phone || "",
-              "Department": e.department,
-              "Designation": e.designation,
-              "Gender": e.gender || "",
-              "Date of Birth": e.dateOfBirth || "",
-              "Date of Joining": (e as any).dateOfJoining || "",
-              "PAN": e.pan || "",
-              "Bank Account": e.bankAccount || "",
-              "Salary": e.salary,
-              "Status": e.status,
-            }));
+            // Resolve which template to use (prefer templateId, fall back to name match)
+            let templateRecord = availableTemplates.find(t => t.id === action.templateId);
+            if (!templateRecord && action.templateName) {
+              const needle = action.templateName.toLowerCase();
+              templateRecord = availableTemplates.find(t =>
+                t.name.toLowerCase().includes(needle) || needle.includes(t.name.toLowerCase())
+              );
+            }
+            if (!templateRecord) {
+              results.push({ ...action, status: "error", reason: "No matching template found in the system" });
+              continue;
+            }
 
-            const wb = XLSX.utils.book_new();
-            const ws = XLSX.utils.json_to_sheet(rows);
-            ws["!cols"] = [
-              { wch: 6 }, { wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 24 },
-              { wch: 28 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 10 },
-              { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 18 }, { wch: 12 }, { wch: 10 },
-            ];
-            XLSX.utils.book_append_sheet(wb, ws, "Employee Master");
+            // Fetch employees with manager name resolved via SQL join
+            const empRows = await db.execute(sql`
+              SELECT
+                e.employee_id,
+                e.first_name, e.last_name,
+                e.date_of_birth, e.gender, e.department, e.designation,
+                e.location, e.city_state,
+                e.father_name, e.blood_group,
+                e.join_date,
+                e.pan, e.aadhaar, e.uan,
+                e.account_holder_name, e.bank_name, e.bank_account, e.ifsc_code,
+                e.phone, e.email,
+                e.employment_type, e.status,
+                e.present_address, e.permanent_address,
+                COALESCE(m.first_name || ' ' || m.last_name, '') AS manager_name
+              FROM employees e
+              LEFT JOIN employees m ON e.manager_id = m.id
+              WHERE e.company_id = ${companyId}
+              ORDER BY e.employee_id
+            `);
+            const empData: any[] = (empRows as any).rows ?? (empRows as any);
 
-            const fileName = `report-employee-master-${Date.now()}.xlsx`;
-            const filePath = path.join(process.cwd(), "client/public/uploads", fileName);
-            XLSX.writeFile(wb, filePath);
-            const downloadUrl = `/uploads/${fileName}`;
+            // Scope filter
+            const scopedEmps = action.reportScope === "department" && action.department
+              ? empData.filter(e => e.department?.toLowerCase() === action.department?.toLowerCase())
+              : empData;
+
+            // Read the actual uploaded template file to get exact headers and sheet structure
+            const templateFilePath = path.join(process.cwd(), "client/public", templateRecord.fileUrl);
+            const templateWb = XLSX.readFile(templateFilePath);
+            const templateSheetName = templateWb.SheetNames[0];
+            const templateWs = templateWb.Sheets[templateSheetName];
+
+            // Extract column headers from row 1 of the template
+            const templateRange = XLSX.utils.decode_range(templateWs["!ref"] || "A1:A1");
+            const templateHeaders: string[] = [];
+            for (let C = templateRange.s.c; C <= templateRange.e.c; C++) {
+              const cellAddr = XLSX.utils.encode_cell({ r: 0, c: C });
+              const cell = templateWs[cellAddr];
+              if (cell) templateHeaders.push(String(cell.v));
+            }
+
+            // Map each template column header to the corresponding employee field value
+            const mapColumnToValue = (header: string, e: any): string => {
+              const h = header.toLowerCase().replace(/\s+/g, "");
+              const mapping: Record<string, () => string> = {
+                "employeecode": () => e.employee_id || "",
+                "employeename": () => `${e.first_name || ""} ${e.last_name || ""}`.trim(),
+                "dateofbirth": () => e.date_of_birth || "",
+                "dob": () => e.date_of_birth || "",
+                "gender": () => e.gender || "",
+                "department": () => e.department || "",
+                "designation": () => e.designation || "",
+                "locationname": () => e.location || "",
+                "worklocation": () => e.location || "",
+                "statename": () => e.city_state || "",
+                "ptstatename": () => e.city_state || "",
+                "fathername": () => e.father_name || "",
+                "bloodgroup": () => e.blood_group || "",
+                "doj": () => e.join_date || "",
+                "dateofjoining": () => e.join_date || "",
+                "pan": () => e.pan || "",
+                "aadhaar": () => e.aadhaar || "",
+                "uan": () => e.uan || "",
+                "esicno": () => "",
+                "accountholdername": () => e.account_holder_name || "",
+                "bankname": () => e.bank_name || "",
+                "accountnumber": () => e.bank_account || "",
+                "ifsccode": () => e.ifsc_code || "",
+                "mobileno": () => e.phone || "",
+                "mobile": () => e.phone || "",
+                "phone": () => e.phone || "",
+                "primaryemail": () => e.email || "",
+                "email": () => e.email || "",
+                "lwd": () => "",
+                "manager": () => e.manager_name || "",
+                "employmentcontractstatus": () => e.status || "",
+                "pfgrosslogic": () => "",
+                "pf gross logic": () => "",
+                "pfgross": () => "",
+                "presentaddress": () => e.present_address || "",
+                "permanentaddress": () => e.permanent_address || "",
+              };
+              const fn = mapping[h];
+              return fn ? fn() : "";
+            };
+
+            // Build output workbook starting from the template (preserves header styling)
+            const outWb = XLSX.utils.book_new();
+            // Start with just the header row copied from the template
+            const outWs: any = {};
+            // Copy header row cells (row 0) from the template including any cell styles
+            for (let C = templateRange.s.c; C <= templateRange.e.c; C++) {
+              const srcAddr = XLSX.utils.encode_cell({ r: 0, c: C });
+              const dstAddr = XLSX.utils.encode_cell({ r: 0, c: C });
+              outWs[dstAddr] = { ...templateWs[srcAddr] };
+            }
+
+            // Fill data rows starting from row 2 (index 1)
+            scopedEmps.forEach((e, rowIdx) => {
+              for (let C = 0; C < templateHeaders.length; C++) {
+                const cellAddr = XLSX.utils.encode_cell({ r: rowIdx + 1, c: C });
+                const value = mapColumnToValue(templateHeaders[C], e);
+                outWs[cellAddr] = { v: value, t: "s" };
+              }
+            });
+
+            // Set sheet range and column widths
+            outWs["!ref"] = XLSX.utils.encode_range({
+              s: { r: 0, c: 0 },
+              e: { r: scopedEmps.length, c: templateHeaders.length - 1 },
+            });
+            if (templateWs["!cols"]) outWs["!cols"] = templateWs["!cols"];
+            if (templateWs["!rows"]) outWs["!rows"] = templateWs["!rows"];
+
+            XLSX.utils.book_append_sheet(outWb, outWs, templateSheetName);
+
+            const safeName = templateRecord.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            const fileName = `report-${safeName}-${Date.now()}.xlsx`;
+            const outputPath = path.join(process.cwd(), "client/public/uploads", fileName);
+            XLSX.writeFile(outWb, outputPath);
 
             results.push({
               ...action,
               status: "success",
-              downloadUrl,
+              downloadUrl: `/uploads/${fileName}`,
               fileName,
-              message: `Employee Master Report generated — ${rows.length} employees`,
+              message: `${templateRecord.name} report generated — ${scopedEmps.length} employees, ${templateHeaders.length} columns`,
             });
           }
         } catch (err: any) {
