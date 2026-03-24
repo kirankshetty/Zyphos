@@ -54,10 +54,10 @@ export default function LoginPage() {
 
         <div className="relative z-10 space-y-8">
           <h2 className="text-3xl font-bold text-white leading-tight">
-            Intelligent HR Management,<br />Reimagined.
+            Intelligent Business<br />Operations, Reimagined.
           </h2>
           <p className="text-primary-foreground/80 text-base leading-relaxed max-w-md">
-            From hire to retire, our agentic platform orchestrates every HR function with AI-driven workflows, ensuring compliance and operational excellence.
+            Our agentic platform orchestrates every business function with AI-driven workflows, delivering automation, insight, and operational excellence at scale.
           </p>
           <div className="space-y-4">
             <div className="flex items-center gap-4">
@@ -66,7 +66,7 @@ export default function LoginPage() {
               </div>
               <div>
                 <p className="text-white font-medium text-sm">AI-Orchestrated Workflows</p>
-                <p className="text-primary-foreground/60 text-xs">Automated processes across all HR modules</p>
+                <p className="text-primary-foreground/60 text-xs">Automated processes across all business functions</p>
               </div>
             </div>
             <div className="flex items-center gap-4">
@@ -74,8 +74,8 @@ export default function LoginPage() {
                 <Users className="w-5 h-5 text-white" />
               </div>
               <div>
-                <p className="text-white font-medium text-sm">Complete Lifecycle Management</p>
-                <p className="text-primary-foreground/60 text-xs">Recruitment, onboarding, payroll & more</p>
+                <p className="text-white font-medium text-sm">End-to-End Process Management</p>
+                <p className="text-primary-foreground/60 text-xs">Finance, operations, people & more</p>
               </div>
             </div>
             <div className="flex items-center gap-4">
