@@ -2507,6 +2507,8 @@ Ticket Details:
     if (!platformUser || !platformUser.companyId) return res.json(allPages);
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map(r => r.roleId);
+    const permsPages = await getPlatformUserPermissions(platformUser.id);
+    if (permsPages.some(p => p.startsWith("roles:"))) return res.json(allPages);
     const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
     const filtered = allPages.filter(page => {
       const mappingsForPage = pageMappings.filter(m => m.resourceId === page.id);
@@ -2528,6 +2530,8 @@ Ticket Details:
     if (!platformUser || !platformUser.companyId) return res.json(allSections);
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map(r => r.roleId);
+    const permsSections = await getPlatformUserPermissions(platformUser.id);
+    if (permsSections.some(p => p.startsWith("roles:"))) return res.json(allSections);
     const sectionMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "section");
     const filtered = allSections.filter(section => {
       const mappingsForSection = sectionMappings.filter(m => m.resourceId === section.id);

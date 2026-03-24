@@ -170,8 +170,8 @@ export function AppSidebar() {
       .filter(p => {
         const nativeUrl = (p.content as any)?.nativeUrl;
         if (!nativeUrl) return false;
-        // Platform users must also have access to the page's section
-        if (isPlatformUser && (p as any).sectionId) {
+        // Non-admin platform users must also have section-level access to the page's section
+        if (isPlatformUser && !isAdmin && (p as any).sectionId) {
           return accessibleSectionIds.has((p as any).sectionId);
         }
         return true;
