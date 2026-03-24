@@ -956,11 +956,6 @@ export default function CustomPagesPage() {
                       <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}>
                         <Pencil className="h-4 w-4 mr-2" /> Edit
                       </DropdownMenuItem>
-                      {nativeUrl && (
-                        <DropdownMenuItem onClick={() => window.location.href = nativeUrl} data-testid={`menu-view-native-${page.id}`}>
-                          <ExternalLink className="h-4 w-4 mr-2" /> Open Page
-                        </DropdownMenuItem>
-                      )}
                       <DropdownMenuItem
                         onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })}
                         data-testid={`menu-publish-${page.id}`}
@@ -1015,19 +1010,12 @@ export default function CustomPagesPage() {
           </DialogHeader>
 
           {selectedPage && (selectedPage.content as any)?.nativeUrl && (
-            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 dark:bg-blue-950/30 dark:border-blue-900 px-4 py-3 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-blue-600 shrink-0" />
-                <p className="text-sm text-blue-800 dark:text-blue-200">
-                  This page is rendered by a <strong>built-in React component</strong>. The Design tab shows its raw configuration.
-                  Use Settings to update its name, description, section, or publish status.
-                </p>
-              </div>
-              <a href={(selectedPage.content as any).nativeUrl} className="shrink-0">
-                <Button size="sm" variant="outline" className="gap-1.5 text-blue-700 border-blue-300 hover:bg-blue-100">
-                  <ExternalLink className="h-3.5 w-3.5" /> Open Page
-                </Button>
-              </a>
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 dark:bg-blue-950/30 dark:border-blue-900 px-4 py-3 flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-blue-600 shrink-0" />
+              <p className="text-sm text-blue-800 dark:text-blue-200">
+                This page is rendered by a <strong>built-in React component</strong>. The Design tab shows its raw configuration.
+                Use Settings to update its name, description, section, or publish status.
+              </p>
             </div>
           )}
           <Tabs value={editTab} onValueChange={setEditTab} className="w-full">
