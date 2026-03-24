@@ -218,8 +218,8 @@ export function AppSidebar() {
             <Shield className="w-5 h-5 text-primary-foreground" />
           </div>
           <div className="min-w-0">
-            <p className="font-bold text-sm tracking-tight truncate">AgentHR</p>
-            <p className="text-xs text-muted-foreground truncate">AI-Powered HRMS</p>
+            <p className="font-bold text-sm tracking-tight truncate">AppEx</p>
+            <p className="text-xs text-muted-foreground truncate">AI-Powered Business Apps</p>
           </div>
         </div>
       </SidebarHeader>

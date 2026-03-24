@@ -1,4 +1,4 @@
-# AgentHR - AI-Powered HRMS Platform
+# AppEx - AI-Powered Business Apps Platform
 
 ## Overview
 An agentic HRMS platform covering hire-to-retire functions with AI-driven orchestration capabilities. Built with React, Node.js/Express, and PostgreSQL.

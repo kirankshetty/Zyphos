@@ -627,9 +627,9 @@ export async function registerRoutes(
 
       const openai = getOpenAIClient();
 
-      const systemPrompt = `You are the AgentHR Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
+      const systemPrompt = `You are the AppEx Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
 
-The user "${userName || "there"}" just registered for "${companyName || "their organisation"}" on the AgentHR platform.
+The user "${userName || "there"}" just registered for "${companyName || "their organisation"}" on the AppEx platform.
 
 Your role:
 1. Welcome them warmly and make them feel excited about the platform
@@ -2374,7 +2374,7 @@ Return ONLY valid JSON (no markdown):
         messages: [
           {
             role: "system",
-            content: `You are an AI helpdesk agent for AgentHR, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
+            content: `You are an AI helpdesk agent for AppEx, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
 
 Guidelines:
 - Be professional, helpful, and concise
@@ -3145,7 +3145,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
       const agentRegistry = (agentRows.rows as any[]).map((r: any) => `id:"${r.id}" name:"${r.name}"`).join("\n");
       const pageCtx = JSON.stringify({ content: page.content, eventBindings: page.eventBindings }, null, 2);
 
-      const aiPrompt = `You are a page configuration auditor for AgentHR. The deterministic scanner has already handled all event binding checks (elementId, outputSectionId, outputTransform, wrong agent IDs). Do NOT report those.
+      const aiPrompt = `You are a page configuration auditor for AppEx. The deterministic scanner has already handled all event binding checks (elementId, outputSectionId, outputTransform, wrong agent IDs). Do NOT report those.
 
 Your job is to check FIELD and SECTION issues only:
 
@@ -3251,7 +3251,7 @@ If no field/section issues found, return: { "issues": [] }`;
       ).join("\n");
 
       const isVerification = mode === "verify";
-      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AgentHR, an HR platform.
+      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AppEx, an HR platform.
 You understand the full runtime behavior of the page renderer — not just the JSON schema — and can identify root causes in both configuration AND code behavior.
 
 CURRENT PAGE DEFINITION (live, post-fix state):
@@ -4326,9 +4326,9 @@ Provide a consolidated summary with key findings, recommendations, and any items
       await transporter.sendMail({
         from: `"${config.fromName}" <${config.fromEmail}>`,
         to: testEmail,
-        subject: "AgentHR - Email Service Test",
-        text: "This is a test email from AgentHR. Your email service configuration is working correctly.",
-        html: `<div style="font-family:sans-serif;padding:20px;"><h2>AgentHR Email Test</h2><p>This is a test email. Your email service configuration <strong>${config.name}</strong> is working correctly.</p><p style="color:#666;font-size:12px;">Sent at ${new Date().toISOString()}</p></div>`,
+        subject: "AppEx - Email Service Test",
+        text: "This is a test email from AppEx. Your email service configuration is working correctly.",
+        html: `<div style="font-family:sans-serif;padding:20px;"><h2>AppEx Email Test</h2><p>This is a test email. Your email service configuration <strong>${config.name}</strong> is working correctly.</p><p style="color:#666;font-size:12px;">Sent at ${new Date().toISOString()}</p></div>`,
       });
       res.json({ success: true, message: "Test email sent successfully" });
     } catch (error: any) {
@@ -5287,7 +5287,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
       const openai = getOpenAIClient();
 
-      const systemPrompt = `You are the AgentHR Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
+      const systemPrompt = `You are the AppEx Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
 
 Your capabilities:
 - Analyze execution anomalies (high error rates, latency spikes, agent failures)
@@ -5421,7 +5421,7 @@ Be concise, action-oriented, and confirm resolution clearly.`;
       const currentMonth = new Date().toLocaleString("en-US", { month: "long" });
       const currentYear = new Date().getFullYear();
 
-      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AgentHR. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
+      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AppEx. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
 ${savedInstructions ? `\n== ADMIN INSTRUCTIONS (always follow these) ==\n${savedInstructions}\n== END ADMIN INSTRUCTIONS ==\n` : ""}
 Available employees (${employeeList.length} total):
 ${JSON.stringify(employeeList.map(e => ({ id: e.id, name: e.name, department: e.department, designation: e.designation, salary: e.salary, location: e.location })))}

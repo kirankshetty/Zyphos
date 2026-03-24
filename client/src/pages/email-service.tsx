@@ -292,7 +292,7 @@ export default function EmailServicePage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="fromName">From Name *</Label>
-                  <Input id="fromName" name="fromName" required defaultValue={editingConfig?.fromName || ""} placeholder="AgentHR" data-testid="input-email-from-name" />
+                  <Input id="fromName" name="fromName" required defaultValue={editingConfig?.fromName || ""} placeholder="AppEx" data-testid="input-email-from-name" />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="fromEmail">From Email *</Label>

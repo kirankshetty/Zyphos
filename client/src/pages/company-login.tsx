@@ -143,7 +143,7 @@ function OnboardingAgent({ userName, companyName, onClose }: { userName: string;
             </div>
             <div>
               <p className="text-sm font-semibold">Onboarding Co-Pilot</p>
-              <p className="text-[10px] text-muted-foreground">Your personal guide to AgentHR</p>
+              <p className="text-[10px] text-muted-foreground">Your personal guide to AppEx</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -356,7 +356,7 @@ export default function CompanyLoginPage() {
             <div className="w-10 h-10 rounded-lg bg-white/10 backdrop-blur flex items-center justify-center border border-white/10">
               <Zap className="w-5 h-5 text-indigo-300" />
             </div>
-            <span className="text-xl font-bold text-white tracking-tight">AgentHR</span>
+            <span className="text-xl font-bold text-white tracking-tight">AppEx</span>
           </div>
           <p className="text-indigo-200/60 text-sm">Where imagination meets intelligent automation</p>
         </div>
