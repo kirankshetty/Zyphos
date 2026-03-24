@@ -160,11 +160,11 @@ export function AppSidebar() {
     queryKey: ["/api/my-sections"],
   });
 
-  // Build set of native-page URLs the current user is allowed to access
-  // (from publishedPages returned by the server, which already applies access-control)
+  // Build set of native-page URLs the current user is allowed to access.
+  // Works for any page that has a nativeUrl in content (regardless of sourceType),
+  // so pages converted from native to prompt still control sidebar access.
   const allowedNativeUrls = new Set<string>(
     publishedPages
-      .filter(p => (p as any).sourceType === "native")
       .map(p => (p.content as any)?.nativeUrl)
       .filter(Boolean)
   );
@@ -505,8 +505,9 @@ export function AppSidebar() {
         </SidebarGroup>
         )}
         {isPlatformUser && (() => {
-          // Exclude native pages — they're already rendered via commandCentreNav (Control Room section)
-          const customOnlyPages = publishedPages.filter(p => (p as any).sourceType !== "native");
+          // Exclude pages with a nativeUrl — they're rendered via commandCentreNav (Control Room section)
+          // This covers both legacy sourceType="native" and pages converted to prompt with nativeUrl.
+          const customOnlyPages = publishedPages.filter(p => !((p.content as any)?.nativeUrl));
           const activeSections = pageSectionsData.filter(s => s.status === "active");
           const sectionedPages = customOnlyPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
           const unsectionedPages = customOnlyPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
