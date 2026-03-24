@@ -501,7 +501,7 @@ export default function AccessControlPage() {
 
   const resourceQuery = useResourceData(resourceTab);
   const resources: ResourceItem[] = (resourceQuery.data || [])
-    .filter((r: any) => !(resourceTab === "page" && r.slug === "templates"))
+    .filter((r: any) => !(resourceTab === "page" && r.slug === "native-templates"))
     .map((r: any) => ({
       id: r.id,
       name: r.name || r.title || r.slug || "Unnamed",
@@ -706,7 +706,7 @@ export default function AccessControlPage() {
                     setSelectedPerms={perms => { setSelectedPerms(perms); setPermsDirty(true); }}
                   />
                   <CustomResourcePanel
-                    customPages={customPages.filter(p => (p as any).slug !== "templates")}
+                    customPages={customPages.filter(p => (p as any).slug !== "native-templates")}
                     pageSections={pageSections}
                     selectedPageIds={selectedPageIds}
                     setSelectedPageIds={ids => { setSelectedPageIds(ids); setPermsDirty(true); }}
