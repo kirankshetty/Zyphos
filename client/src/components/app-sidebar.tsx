@@ -161,10 +161,21 @@ export function AppSidebar() {
   });
 
   // Build set of native-page URLs the current user is allowed to access.
-  // Works for any page that has a nativeUrl in content (regardless of sourceType),
-  // so pages converted from native to prompt still control sidebar access.
+  // Works for any page that has a nativeUrl in content (regardless of sourceType).
+  // For platform users, ALSO enforce section-level access: if the page belongs to a section
+  // that is not in pageSectionsData (i.e. the user lacks section access), hide that URL.
+  const accessibleSectionIds = new Set(pageSectionsData.map(s => s.id));
   const allowedNativeUrls = new Set<string>(
     publishedPages
+      .filter(p => {
+        const nativeUrl = (p.content as any)?.nativeUrl;
+        if (!nativeUrl) return false;
+        // Platform users must also have access to the page's section
+        if (isPlatformUser && (p as any).sectionId) {
+          return accessibleSectionIds.has((p as any).sectionId);
+        }
+        return true;
+      })
       .map(p => (p.content as any)?.nativeUrl)
       .filter(Boolean)
   );
