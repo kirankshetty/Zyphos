@@ -5430,6 +5430,9 @@ Supported action types:
 5. "generate_report" - Generate and download a report using an available template
    Fields: { type: "generate_report", templateId, templateName, reportScope: "all" | "department", department? }
    Use this when the user asks to generate, download, or export a report. Match the template by name fuzzy.
+6. "show_computation" - Show a full salary computation/breakdown for an employee for the current month
+   Fields: { type: "show_computation", employeeId, employeeName }
+   Use this when the user asks to "show the computation", "show the breakdown", "show the final computation", "show net pay", "show salary breakdown", or any similar phrase. If the user asks to perform an action AND show computation for the same employees, include both the action item AND a show_computation item for each affected employee.
 
 Rules:
 - Always match employee names fuzzy (e.g., "Rahul" matches "Rahul Kumar")
@@ -5437,6 +5440,7 @@ Rules:
 - If multiple employees are mentioned, return multiple action items
 - If employee not found, include { type: "error", employeeName, reason: "Employee not found" }
 - If asked to generate a report but no matching template found, include { type: "error", reason: "No matching template found" }
+- When the user asks to show computation, always include a show_computation action for each relevant employee
 - Return ONLY valid JSON in this exact format: { "summary": "...", "actions": [...] }
 - The summary should be a concise, human-readable description of what will be done`;
 
@@ -5663,6 +5667,98 @@ Rules:
               downloadUrl: `/uploads/${fileName}`,
               fileName,
               message: `${templateRecord.name} report generated — ${scopedEmps.length} employees, ${templateHeaders.length} columns`,
+            });
+
+          } else if (action.type === "show_computation") {
+            // Find employee in list
+            const emp = employeeList.find(e => e.id === action.employeeId);
+            if (!emp) {
+              results.push({ ...action, status: "error", reason: `Employee not found: ${action.employeeName}` });
+              continue;
+            }
+            const grossSalary = Number(emp.salary) || 0;
+
+            // Fetch published payroll config for this company
+            let payrollConfig: any = null;
+            if (companyId) {
+              const allConfigs = await storage.getPublishedPayrollConfigs();
+              payrollConfig = allConfigs.find((c: any) => c.companyId === companyId) ?? allConfigs[0] ?? null;
+            }
+
+            // Compute base salary breakdown
+            let baseComputation: any = null;
+            if (payrollConfig && grossSalary > 0) {
+              try {
+                baseComputation = computeSalaryDeterministic(payrollConfig, grossSalary, payrollConfig.payFrequency || "monthly");
+              } catch (_) { /* ignore */ }
+            }
+
+            // Fetch this employee's other earnings and advances for current month
+            const adjRows = await db.execute(sql`
+              SELECT adjustment_type, SUM(amount::numeric) as total
+              FROM payroll_adjustments
+              WHERE employee_id = ${emp.id}
+                AND (month = ${currentMonth} OR month = ${String(new Date().getMonth() + 1).padStart(2, "0")})
+                AND year = ${currentYear}
+              GROUP BY adjustment_type
+            `);
+            const adjustments: any[] = (adjRows as any).rows ?? (adjRows as any);
+
+            const advRows = await db.execute(sql`
+              SELECT SUM(amount::numeric) as total
+              FROM salary_advances
+              WHERE employee_id = ${emp.id} AND status = 'approved'
+              LIMIT 1
+            `);
+            const advTotal = Number(((advRows as any).rows ?? (advRows as any))[0]?.total) || 0;
+
+            // Build earnings and deductions from adjustments
+            const otherEarnings: { name: string; amount: number }[] = [];
+            const deductionAdj: { name: string; amount: number }[] = [];
+            for (const adj of adjustments) {
+              const amt = Number(adj.total) || 0;
+              if (amt <= 0) continue;
+              if (adj.adjustment_type === "other_earnings") otherEarnings.push({ name: "Other Earnings", amount: amt });
+              else if (adj.adjustment_type === "salary_advance") deductionAdj.push({ name: "Salary Advance Recovery", amount: amt });
+              else if (adj.adjustment_type === "salary_increment") { /* already in base salary */ }
+            }
+            if (advTotal > 0) deductionAdj.push({ name: "Salary Advance", amount: advTotal });
+
+            const round2 = (n: number) => Math.round(n * 100) / 100;
+            const otherEarningsTotal = round2(otherEarnings.reduce((s, e) => s + e.amount, 0));
+            const adjDeductionsTotal = round2(deductionAdj.reduce((s, d) => s + d.amount, 0));
+
+            const currency = baseComputation?.summary?.currency || payrollConfig?.currency || "₹";
+            const baseEarnings = baseComputation ? baseComputation.earnings : [{ name: "Gross Salary", amount: grossSalary }];
+            const baseDeductions = baseComputation ? baseComputation.employeeDeductions : [];
+            const baseNet = baseComputation ? baseComputation.summary.netSalary : grossSalary;
+
+            const finalNet = round2(baseNet + otherEarningsTotal - adjDeductionsTotal);
+
+            results.push({
+              ...action,
+              status: "success",
+              message: `Salary computation for ${emp.name} — ${currentMonth} ${currentYear}`,
+              computation: {
+                employeeName: emp.name,
+                period: `${currentMonth} ${currentYear}`,
+                currency,
+                grossSalary,
+                earnings: [
+                  ...baseEarnings,
+                  ...otherEarnings,
+                ],
+                deductions: [
+                  ...baseDeductions,
+                  ...deductionAdj,
+                ],
+                netSalary: finalNet,
+                summary: {
+                  totalEarnings: round2((baseComputation?.summary?.totalEarnings ?? grossSalary) + otherEarningsTotal),
+                  totalDeductions: round2((baseComputation?.summary?.totalDeductions ?? 0) + adjDeductionsTotal),
+                  netSalary: finalNet,
+                },
+              },
             });
           }
         } catch (err: any) {

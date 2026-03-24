@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import {
   CheckCircle2, XCircle, Loader2, Plus, Sparkles,
   CalendarDays, TrendingUp, CreditCard, DollarSign,
   Clock, User, ChevronRight, RotateCcw, FileDown, FileSpreadsheet,
+  Calculator,
 } from "lucide-react";
 
 const EXAMPLE_COMMANDS = [
@@ -26,8 +28,66 @@ const ACTION_TYPE_LABELS: Record<string, { label: string; icon: any; color: stri
   add_salary_advance: { label: "Salary Advance Recorded", icon: CreditCard, color: "text-violet-600" },
   salary_increment: { label: "Salary Incremented", icon: TrendingUp, color: "text-amber-600" },
   generate_report: { label: "Report Generated", icon: FileSpreadsheet, color: "text-teal-600" },
+  show_computation: { label: "Salary Computation", icon: Calculator, color: "text-indigo-600" },
   error: { label: "Action Failed", icon: XCircle, color: "text-red-600" },
 };
+
+function fmt(amount: number, currency = "₹") {
+  return `${currency}${Number(amount).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+function ComputationBreakdown({ computation }: { computation: any }) {
+  const { earnings = [], deductions = [], summary, currency = "₹", period } = computation;
+  return (
+    <div className="mt-3 rounded-lg border border-indigo-100 dark:border-indigo-900/40 bg-indigo-50/50 dark:bg-indigo-950/20 overflow-hidden" data-testid="computation-breakdown">
+      <div className="px-3 py-2 bg-indigo-100/60 dark:bg-indigo-900/30 flex items-center justify-between">
+        <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 uppercase tracking-wide">Pay Computation — {period}</span>
+        <span className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">{computation.employeeName}</span>
+      </div>
+      <div className="p-3 space-y-3">
+        {earnings.length > 0 && (
+          <div>
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Earnings</p>
+            <div className="space-y-1">
+              {earnings.map((e: any, i: number) => (
+                <div key={i} className="flex justify-between text-xs">
+                  <span className="text-foreground/80">{e.name}</span>
+                  <span className="font-medium tabular-nums">{fmt(e.amount, currency)}</span>
+                </div>
+              ))}
+              <div className="flex justify-between text-xs font-semibold text-emerald-700 dark:text-emerald-400 pt-1 border-t border-border/50">
+                <span>Total Earnings</span>
+                <span className="tabular-nums">{fmt(summary?.totalEarnings ?? 0, currency)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        {deductions.length > 0 && (
+          <div>
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Deductions</p>
+            <div className="space-y-1">
+              {deductions.map((d: any, i: number) => (
+                <div key={i} className="flex justify-between text-xs">
+                  <span className="text-foreground/80">{d.name}</span>
+                  <span className="font-medium tabular-nums text-red-600 dark:text-red-400">−{fmt(d.amount, currency)}</span>
+                </div>
+              ))}
+              <div className="flex justify-between text-xs font-semibold text-red-700 dark:text-red-400 pt-1 border-t border-border/50">
+                <span>Total Deductions</span>
+                <span className="tabular-nums">−{fmt(summary?.totalDeductions ?? 0, currency)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+        <Separator className="opacity-40" />
+        <div className="flex justify-between items-center">
+          <span className="text-sm font-bold">Net Pay</span>
+          <span className="text-base font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">{fmt(summary?.netSalary ?? 0, currency)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function ActionResultCard({ result }: { result: any }) {
   const meta = ACTION_TYPE_LABELS[result.type] || ACTION_TYPE_LABELS.error;
@@ -50,7 +110,7 @@ function ActionResultCard({ result }: { result: any }) {
           <p className="text-sm text-muted-foreground">
             {result.message || result.reason || "Action processed"}
           </p>
-          {result.employeeName && (
+          {result.employeeName && result.type !== "show_computation" && (
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground pt-0.5">
               <User className="h-3 w-3" />
               <span>{result.employeeName}</span>
@@ -79,6 +139,7 @@ function ActionResultCard({ result }: { result: any }) {
               Download {result.fileName || "report.xlsx"}
             </a>
           )}
+          {result.computation && <ComputationBreakdown computation={result.computation} />}
         </div>
         {isSuccess && (
           <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
