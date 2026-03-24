@@ -6013,21 +6013,22 @@ Rules:
       const dueInHours = Math.max(0, Math.round((endOfMonth.getTime() - now.getTime()) / (1000 * 3600)));
 
       const [
-        totalEmps,         // total employees
-        attendanceSynced,  // attendance records synced this month (distinct employees)
-        lastSyncedRow,     // last synced attendance record
-        salRevProcessed,   // salary revisions processed this month
-        salRevTotal,       // total CTC increment this month
-        newHiresThisMonth, // employees who joined this month
-        docsIncomplete,    // employees missing key documents
-        resignedCount,     // employees with resigned/terminated status
-        variableReceived,  // distinct employees with variable inputs this month
-        variableTotal,     // total value of variable inputs this month
-        variableProcessed, // processed variable inputs (same as received for now)
-        salaryProcessedCount, // payroll records paid this month
-        salaryProcessedValue, // total net salary paid this month
-        varianceCount,     // distinct employees with salary increments this month
-        varianceValue,     // total salary increment amount this month
+        totalEmps,
+        attendanceSynced,
+        lastSyncedRow,
+        salRevProcessed,
+        salRevTotal,
+        newHiresThisMonth,
+        docsIncomplete,
+        resignedCount,
+        variableReceived,
+        variableTotal,
+        variableProcessed,
+        salaryProcessedCount,
+        salaryProcessedValue,
+        varianceCount,
+        varianceValue,
+        avgSalaryRow,
       ] = await Promise.all([
         db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE status = 'active' ${companyFilter}`),
         db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM attendance WHERE date >= ${monthStart} AND date < ${monthEnd} ${companyFilter}`),
@@ -6044,13 +6045,16 @@ Rules:
         db.execute(sql`SELECT COALESCE(SUM(net_salary),0)::numeric as total FROM payroll_records WHERE (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} AND status = 'paid' ${companyFilter}`),
         db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
         db.execute(sql`SELECT COALESCE(SUM(amount),0)::numeric as total FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COALESCE(AVG(salary),0)::numeric as avg FROM employees WHERE status = 'active' ${companyFilter}`),
       ]);
 
       const n = (r: any) => parseInt(String((r?.rows ?? r)?.[0]?.count ?? 0)) || 0;
       const v = (r: any) => parseFloat(String((r?.rows ?? r)?.[0]?.total ?? 0)) || 0;
+      const avg = (r: any) => parseFloat(String((r?.rows ?? r)?.[0]?.avg ?? 0)) || 0;
 
       const total = n(totalEmps);
       const attSynced = n(attendanceSynced);
+      const attPct = total > 0 ? Math.round((attSynced / total) * 100) : 0;
       const lastSync = (lastSyncedRow?.rows ?? lastSyncedRow)?.[0]?.last_sync ?? null;
       const salRevDone = n(salRevProcessed);
       const salRevDue = Math.max(0, total - salRevDone);
@@ -6065,11 +6069,21 @@ Rules:
       const salProcVal = v(salaryProcessedValue);
       const varCountAdj = n(varianceCount);
       const varValueAdj = v(varianceValue);
+      const avgSal = avg(avgSalaryRow);
 
       res.json({
         monthLabel: `${monthName} ${yearParam}`,
         month: monthParam,
         year: yearParam,
+        kpi: {
+          totalEmployees: total,
+          avgSalary: Math.round(avgSal),
+          exits: resigned,
+          attendance: attSynced,
+          attendancePct: attPct,
+          salaryRevisions: salRevDone,
+          newJoiners: newHires,
+        },
         attendance: {
           dueInHours,
           lastSyncedAt: lastSync,

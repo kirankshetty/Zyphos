@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
-import { Clock, RefreshCw, Users, TrendingUp, FileCheck, AlertCircle, UserPlus, UserMinus, DollarSign, CheckCircle2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { RefreshCw, TrendingUp, UserPlus, UserMinus, DollarSign, CheckCircle2, TrendingDown, Minus } from "lucide-react";
 
 const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
@@ -47,7 +46,7 @@ function MiniPieChart({ pct, color }: { pct: number; color: string }) {
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <PieChart width={size} height={size}>
-        <Pie data={data} dataKey="v" cx={size/2 - 0} cy={size/2 - 0} innerRadius={28} outerRadius={40} startAngle={90} endAngle={-270} strokeWidth={0}>
+        <Pie data={data} dataKey="v" cx={size/2} cy={size/2} innerRadius={28} outerRadius={40} startAngle={90} endAngle={-270} strokeWidth={0}>
           <Cell fill={color} />
           <Cell fill="hsl(var(--muted))" />
         </Pie>
@@ -64,6 +63,37 @@ function ProgressBar({ value, max, color = "bg-emerald-500" }: { value: number; 
   return (
     <div className="h-1.5 bg-muted rounded-full overflow-hidden mt-1">
       <div className={`h-full rounded-full transition-all duration-700 ${color}`} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+function KpiStat({
+  label,
+  value,
+  badge,
+  badgeVariant = "green",
+  loading,
+}: {
+  label: string;
+  value: string | number;
+  badge: string;
+  badgeVariant?: "green" | "red" | "muted";
+  loading?: boolean;
+}) {
+  const badgeColors = {
+    green: "text-emerald-600 dark:text-emerald-400",
+    red: "text-red-500 dark:text-red-400",
+    muted: "text-muted-foreground",
+  };
+  const ArrowIcon = badgeVariant === "green" ? TrendingUp : badgeVariant === "red" ? TrendingDown : Minus;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className="text-2xl font-bold text-foreground leading-tight">{loading ? "—" : value}</p>
+      <div className={`flex items-center gap-1 text-[11px] font-medium ${badgeColors[badgeVariant]}`}>
+        <ArrowIcon className="h-3 w-3" />
+        <span>{badge}</span>
+      </div>
     </div>
   );
 }
@@ -90,26 +120,27 @@ export default function ControlPanelPage() {
   });
 
   const period = data?.monthLabel ?? `${MONTH_NAMES[selectedMonth-1]} ${selectedYear}`;
-  const att = data?.attendance ?? {};
-  const sal = data?.salaryRevisions ?? {};
-  const onb = data?.onboarding ?? {};
-  const res = data?.resignations ?? {};
+  const kpi  = data?.kpi ?? {};
+  const att  = data?.attendance ?? {};
+  const sal  = data?.salaryRevisions ?? {};
+  const onb  = data?.onboarding ?? {};
+  const res  = data?.resignations ?? {};
   const vari = data?.variableInputs ?? {};
   const proc = data?.salaryProcessed ?? {};
 
   const varBarData = [
-    { name: "Received", count: vari.receivedCount ?? 0, value: vari.totalValue ?? 0 },
-    { name: "Processed", count: vari.processedCount ?? 0, value: vari.processedValue ?? 0 },
+    { name: "Received",  count: vari.receivedCount  ?? 0 },
+    { name: "Processed", count: vari.processedCount ?? 0 },
   ];
   const procBarData = [
     { name: "Processed", count: proc.processedCount ?? 0 },
-    { name: "Variance", count: proc.varianceCount ?? 0 },
+    { name: "Variance",  count: proc.varianceCount  ?? 0 },
   ];
 
   return (
     <div className="min-h-screen bg-background text-foreground p-4 space-y-4" data-testid="page-control-panel">
 
-      {/* Header */}
+      {/* Page header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-bold text-foreground tracking-tight">Control Panel</h1>
@@ -129,10 +160,73 @@ export default function ControlPanelPage() {
         </select>
       </div>
 
-      {/* 6-card Grid */}
+      {/* Grid: KPI card (full-width) + 6 detail cards */}
       <div className="grid grid-cols-3 gap-4">
 
-        {/* 1 — Attendance Sync */}
+        {/* ── KPI Summary Card (spans all 3 cols) ── */}
+        <div className={`${PANEL} col-span-3`} data-testid="panel-kpi">
+          {/* KPI heading */}
+          <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 mb-4">
+            KPI — {period.toUpperCase()}
+          </p>
+
+          {/* Top row: 3 primary KPIs */}
+          <div className="grid grid-cols-3 gap-6 pb-4 border-b border-border/60">
+            <KpiStat
+              label="Total Employees"
+              value={kpi.totalEmployees ?? 0}
+              badge="Live"
+              badgeVariant="green"
+              loading={isLoading}
+            />
+            <KpiStat
+              label="Avg Salary"
+              value={fmt(kpi.avgSalary ?? 0)}
+              badge="Base"
+              badgeVariant="green"
+              loading={isLoading}
+            />
+            <KpiStat
+              label="Exits"
+              value={kpi.exits ?? 0}
+              badge={kpi.exits > 0 ? "Active" : "None"}
+              badgeVariant={kpi.exits > 0 ? "red" : "muted"}
+              loading={isLoading}
+            />
+          </div>
+
+          {/* Bottom row: 3 secondary KPIs */}
+          <div className="grid grid-cols-3 gap-6 pt-4">
+            <KpiStat
+              label="Attendance"
+              value={kpi.attendance ?? 0}
+              badge={`${kpi.attendancePct ?? 0}%`}
+              badgeVariant={(kpi.attendancePct ?? 0) >= 80 ? "green" : "red"}
+              loading={isLoading}
+            />
+            <KpiStat
+              label="Salary Rev."
+              value={kpi.salaryRevisions ?? 0}
+              badge={kpi.salaryRevisions > 0 ? `${kpi.salaryRevisions} done` : "Nil"}
+              badgeVariant={kpi.salaryRevisions > 0 ? "green" : "muted"}
+              loading={isLoading}
+            />
+            <KpiStat
+              label="New Joiners"
+              value={kpi.newJoiners ?? 0}
+              badge={kpi.newJoiners > 0 ? `This month` : "None"}
+              badgeVariant={kpi.newJoiners > 0 ? "green" : "muted"}
+              loading={isLoading}
+            />
+          </div>
+
+          {/* Footer */}
+          <div className="mt-4 pt-3 border-t border-border/50">
+            <p className="text-[10px] text-muted-foreground">{period} · Payroll Period</p>
+          </div>
+        </div>
+
+        {/* ── 1 — Attendance Sync ── */}
         <div className={PANEL} data-testid="panel-attendance-sync">
           <CardHeader title="Attendance Sync" period={period} icon={RefreshCw} accent="bg-blue-500" />
           <div className="flex items-start gap-4 flex-1">
@@ -161,14 +255,14 @@ export default function ControlPanelPage() {
           </div>
         </div>
 
-        {/* 2 — Appraisal / Salary Revisions */}
+        {/* ── 2 — Appraisal / Salary Revisions ── */}
         <div className={PANEL} data-testid="panel-salary-revisions">
           <CardHeader title="Appraisal / Salary Revisions" period={period} icon={TrendingUp} accent="bg-violet-500" />
           <div className="flex-1 space-y-0">
-            <StatRow label="Due This Month" value={isLoading ? "—" : sal.dueThisMonth ?? 0} sub="employees pending" highlight={sal.dueThisMonth > 0 ? "amber" : "green"} />
-            <StatRow label="Processed So Far" value={isLoading ? "—" : sal.processedSoFar ?? 0} sub="employees revised" highlight={sal.processedSoFar > 0 ? "green" : undefined} />
-            <StatRow label="Total CTC Increment" value={isLoading ? "—" : fmt(sal.totalIncrementalCTC ?? 0)} highlight={sal.totalIncrementalCTC > 0 ? "green" : undefined} />
-            <StatRow label="Total Gross Increment" value={isLoading ? "—" : fmt(sal.totalIncrementalGross ?? 0)} />
+            <StatRow label="Due This Month"      value={isLoading ? "—" : sal.dueThisMonth ?? 0}         sub="employees pending"  highlight={sal.dueThisMonth > 0 ? "amber" : "green"} />
+            <StatRow label="Processed So Far"    value={isLoading ? "—" : sal.processedSoFar ?? 0}       sub="employees revised"  highlight={sal.processedSoFar > 0 ? "green" : undefined} />
+            <StatRow label="Total CTC Increment" value={isLoading ? "—" : fmt(sal.totalIncrementalCTC ?? 0)}                       highlight={sal.totalIncrementalCTC > 0 ? "green" : undefined} />
+            <StatRow label="Total Gross Incr."   value={isLoading ? "—" : fmt(sal.totalIncrementalGross ?? 0)} />
           </div>
           <div className="mt-3 pt-2 border-t border-border/50">
             <div className="flex justify-between text-[10px] text-muted-foreground mb-1">
@@ -179,19 +273,14 @@ export default function ControlPanelPage() {
           </div>
         </div>
 
-        {/* 3 — New Hires / Onboarding */}
+        {/* ── 3 — New Hires / Onboarding ── */}
         <div className={PANEL} data-testid="panel-onboarding">
           <CardHeader title="New Hires / Onboarding" period={period} icon={UserPlus} accent="bg-emerald-500" />
           <div className="flex items-start gap-4 flex-1">
             <div className="flex flex-col gap-0 flex-1">
-              <StatRow label="To Be Onboarded" value={isLoading ? "—" : onb.toBeOnboarded ?? 0} highlight={onb.toBeOnboarded > 0 ? "amber" : "green"} />
-              <StatRow label="Onboarded Till Date" value={isLoading ? "—" : onb.onboardedTillDate ?? 0} highlight={onb.onboardedTillDate > 0 ? "green" : undefined} />
-              <StatRow
-                label="Docs Not Collected"
-                value={isLoading ? "—" : onb.documentsNotCollected ?? 0}
-                sub="employees"
-                highlight={onb.documentsNotCollected > 0 ? "red" : "green"}
-              />
+              <StatRow label="To Be Onboarded"    value={isLoading ? "—" : onb.toBeOnboarded ?? 0}           highlight={onb.toBeOnboarded > 0 ? "amber" : "green"} />
+              <StatRow label="Onboarded Till Date" value={isLoading ? "—" : onb.onboardedTillDate ?? 0}       highlight={onb.onboardedTillDate > 0 ? "green" : undefined} />
+              <StatRow label="Docs Not Collected"  value={isLoading ? "—" : onb.documentsNotCollected ?? 0}  sub="employees" highlight={onb.documentsNotCollected > 0 ? "red" : "green"} />
             </div>
             <div className="shrink-0 pt-1">
               <MiniPieChart
@@ -210,19 +299,19 @@ export default function ControlPanelPage() {
           </div>
         </div>
 
-        {/* 4 — Resignations / Exit */}
+        {/* ── 4 — Resignations / Exit ── */}
         <div className={PANEL} data-testid="panel-resignations">
           <CardHeader title="Resignations / Exit" period={period} icon={UserMinus} accent="bg-red-500" />
           <div className="flex-1 space-y-0">
-            <StatRow label="Resigned Till Date" value={isLoading ? "—" : res.resignedTillDate ?? 0} highlight={res.resignedTillDate > 0 ? "red" : undefined} />
-            <StatRow label="Resignation to Approve" value={isLoading ? "—" : res.resignationToApprove ?? 0} highlight={res.resignationToApprove > 0 ? "amber" : "green"} />
-            <StatRow label="FnF Completed" value={isLoading ? "—" : res.fnfCompleted ?? 0} highlight={res.fnfCompleted > 0 ? "green" : undefined} />
+            <StatRow label="Resigned Till Date"       value={isLoading ? "—" : res.resignedTillDate ?? 0}      highlight={res.resignedTillDate > 0 ? "red" : undefined} />
+            <StatRow label="Resignation to Approve"   value={isLoading ? "—" : res.resignationToApprove ?? 0} highlight={res.resignationToApprove > 0 ? "amber" : "green"} />
+            <StatRow label="FnF Completed"             value={isLoading ? "—" : res.fnfCompleted ?? 0}         highlight={res.fnfCompleted > 0 ? "green" : undefined} />
           </div>
           <div className="mt-4 grid grid-cols-3 gap-2">
             {[
-              { label: "Resigned", value: res.resignedTillDate ?? 0, color: "text-red-500", bg: "bg-red-50 dark:bg-red-950/30" },
-              { label: "Pending", value: res.resignationToApprove ?? 0, color: "text-amber-500", bg: "bg-amber-50 dark:bg-amber-950/30" },
-              { label: "FnF Done", value: res.fnfCompleted ?? 0, color: "text-emerald-500", bg: "bg-emerald-50 dark:bg-emerald-950/30" },
+              { label: "Resigned", value: res.resignedTillDate ?? 0,    color: "text-red-500",     bg: "bg-red-50 dark:bg-red-950/30" },
+              { label: "Pending",  value: res.resignationToApprove ?? 0, color: "text-amber-500",   bg: "bg-amber-50 dark:bg-amber-950/30" },
+              { label: "FnF Done", value: res.fnfCompleted ?? 0,          color: "text-emerald-500", bg: "bg-emerald-50 dark:bg-emerald-950/30" },
             ].map(({ label, value, color, bg }) => (
               <div key={label} className={`${bg} rounded-lg p-2 text-center`}>
                 <p className={`text-lg font-bold ${color}`}>{isLoading ? "—" : value}</p>
@@ -232,14 +321,14 @@ export default function ControlPanelPage() {
           </div>
         </div>
 
-        {/* 5 — Variable Inputs */}
+        {/* ── 5 — Variable Inputs ── */}
         <div className={PANEL} data-testid="panel-variable-inputs">
           <CardHeader title="Variable Inputs" period={period} icon={DollarSign} accent="bg-amber-500" />
           <div className="flex-1 space-y-0">
-            <StatRow label="Received Inputs" value={isLoading ? "—" : vari.receivedCount ?? 0} sub="employees" highlight={vari.receivedCount > 0 ? "green" : undefined} />
-            <StatRow label="Total Value" value={isLoading ? "—" : fmt(vari.totalValue ?? 0)} />
-            <StatRow label="Processed Count" value={isLoading ? "—" : vari.processedCount ?? 0} sub="employees" highlight={vari.processedCount > 0 ? "green" : undefined} />
-            <StatRow label="Processed Value" value={isLoading ? "—" : fmt(vari.processedValue ?? 0)} highlight={vari.processedValue > 0 ? "green" : undefined} />
+            <StatRow label="Received Inputs"  value={isLoading ? "—" : vari.receivedCount ?? 0}   sub="employees"  highlight={vari.receivedCount > 0 ? "green" : undefined} />
+            <StatRow label="Total Value"       value={isLoading ? "—" : fmt(vari.totalValue ?? 0)} />
+            <StatRow label="Processed Count"  value={isLoading ? "—" : vari.processedCount ?? 0}  sub="employees"  highlight={vari.processedCount > 0 ? "green" : undefined} />
+            <StatRow label="Processed Value"  value={isLoading ? "—" : fmt(vari.processedValue ?? 0)}               highlight={vari.processedValue > 0 ? "green" : undefined} />
           </div>
           <div className="mt-3 h-[70px]">
             {!isLoading && (
@@ -247,10 +336,7 @@ export default function ControlPanelPage() {
                 <BarChart data={varBarData} margin={{ top: 5, right: 5, left: -30, bottom: 0 }} barSize={24}>
                   <XAxis dataKey="name" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 10 }}
-                    formatter={(v: any, name: string) => [v, name === "count" ? "Employees" : "Value"]}
-                  />
+                  <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 10 }} />
                   <Bar dataKey="count" fill="#f59e0b" radius={[3,3,0,0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -258,14 +344,14 @@ export default function ControlPanelPage() {
           </div>
         </div>
 
-        {/* 6 — Salary Processed */}
+        {/* ── 6 — Salary Processed ── */}
         <div className={PANEL} data-testid="panel-salary-processed">
           <CardHeader title="Salary Processed" period={period} icon={CheckCircle2} accent="bg-teal-500" />
           <div className="flex-1 space-y-0">
-            <StatRow label="Processed Count" value={isLoading ? "—" : proc.processedCount ?? 0} sub="employees" highlight={proc.processedCount > 0 ? "green" : undefined} />
-            <StatRow label="Total Value" value={isLoading ? "—" : fmt(proc.totalValue ?? 0)} highlight={proc.totalValue > 0 ? "green" : undefined} />
-            <StatRow label="Variance Count" value={isLoading ? "—" : proc.varianceCount ?? 0} sub="employees" highlight={proc.varianceCount > 0 ? "amber" : "green"} />
-            <StatRow label="Variance Value" value={isLoading ? "—" : fmt(proc.varianceValue ?? 0)} highlight={proc.varianceValue > 0 ? "amber" : undefined} />
+            <StatRow label="Processed Count"  value={isLoading ? "—" : proc.processedCount ?? 0}    sub="employees"  highlight={proc.processedCount > 0 ? "green" : undefined} />
+            <StatRow label="Total Value"       value={isLoading ? "—" : fmt(proc.totalValue ?? 0)}                    highlight={proc.totalValue > 0 ? "green" : undefined} />
+            <StatRow label="Variance Count"   value={isLoading ? "—" : proc.varianceCount ?? 0}     sub="employees"  highlight={proc.varianceCount > 0 ? "amber" : "green"} />
+            <StatRow label="Variance Value"   value={isLoading ? "—" : fmt(proc.varianceValue ?? 0)}                  highlight={proc.varianceValue > 0 ? "amber" : undefined} />
           </div>
           <div className="mt-3 h-[70px]">
             {!isLoading && (
@@ -273,9 +359,7 @@ export default function ControlPanelPage() {
                 <BarChart data={procBarData} margin={{ top: 5, right: 5, left: -30, bottom: 0 }} barSize={24}>
                   <XAxis dataKey="name" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 10 }}
-                  />
+                  <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 10 }} />
                   <Bar dataKey="count" radius={[3,3,0,0]}>
                     <Cell fill="#14b8a6" />
                     <Cell fill="#f59e0b" />
