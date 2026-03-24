@@ -5512,7 +5512,9 @@ Rules:
             }
 
           } else if (action.type === "generate_report") {
-            const XLSX = await import("xlsx");
+            const xlsxMod = await import("xlsx");
+            const XLSX = (xlsxMod as any).default ?? xlsxMod;
+            const fs = await import("fs");
 
             // Resolve which template to use (prefer templateId, fall back to name match)
             let templateRecord = availableTemplates.find(t => t.id === action.templateId);
@@ -5556,7 +5558,8 @@ Rules:
 
             // Read the actual uploaded template file to get exact headers and sheet structure
             const templateFilePath = path.join(process.cwd(), "client/public", templateRecord.fileUrl);
-            const templateWb = XLSX.readFile(templateFilePath);
+            const templateBuffer = fs.readFileSync(templateFilePath);
+            const templateWb = XLSX.read(templateBuffer, { type: "buffer" });
             const templateSheetName = templateWb.SheetNames[0];
             const templateWs = templateWb.Sheets[templateSheetName];
 
@@ -5647,7 +5650,8 @@ Rules:
             const safeName = templateRecord.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
             const fileName = `report-${safeName}-${Date.now()}.xlsx`;
             const outputPath = path.join(process.cwd(), "client/public/uploads", fileName);
-            XLSX.writeFile(outWb, outputPath);
+            const outBuffer = XLSX.write(outWb, { bookType: "xlsx", type: "buffer" });
+            fs.writeFileSync(outputPath, outBuffer);
 
             results.push({
               ...action,
