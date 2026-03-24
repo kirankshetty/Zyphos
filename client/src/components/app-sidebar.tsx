@@ -505,9 +505,11 @@ export function AppSidebar() {
         </SidebarGroup>
         )}
         {isPlatformUser && (() => {
+          // Exclude native pages — they're already rendered via commandCentreNav (Control Room section)
+          const customOnlyPages = publishedPages.filter(p => (p as any).sourceType !== "native");
           const activeSections = pageSectionsData.filter(s => s.status === "active");
-          const sectionedPages = publishedPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
-          const unsectionedPages = publishedPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
+          const sectionedPages = customOnlyPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
+          const unsectionedPages = customOnlyPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
 
           return (
             <>
