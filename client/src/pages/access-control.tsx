@@ -29,7 +29,7 @@ const MODULE_GROUPS: { label: string; modules: string[] }[] = [
   { label: "Finance", modules: ["country-payroll", "invoicing", "payment-methods", "account-statement"] },
   { label: "Support", modules: ["helpdesk", "email-service"] },
   { label: "Operations", modules: ["observability"] },
-  { label: "Configuration", modules: ["ai-agents", "orchestrator", "pages", "sections", "execution-logs"] },
+  { label: "Configuration", modules: ["ai-agents", "orchestrator", "pages", "sections", "execution-logs", "templates"] },
   { label: "Compliance", modules: ["customer-profile", "data-handling"] },
   { label: "System", modules: ["reports", "settings"] },
 ];
@@ -45,7 +45,7 @@ const MODULE_LABELS: Record<string, string> = {
   observability: "Observability", "ai-agents": "AI Agents", orchestrator: "Orchestrator",
   pages: "Pages", sections: "Sections", "execution-logs": "Execution Logs",
   "customer-profile": "Customer Profile", "data-handling": "Data Handling",
-  reports: "Reports", settings: "Settings",
+  reports: "Reports", settings: "Settings", templates: "Templates",
 };
 
 const ACTIONS = ["read", "write", "view", "delete"] as const;
@@ -75,6 +75,7 @@ const PERMISSION_MATRIX: Record<string, Action[]> = {
   pages: ["read", "write", "delete"],
   sections: ["read", "write", "delete"],
   "execution-logs": ["read", "view", "delete"],
+  templates: ["read", "write", "delete"],
   "customer-profile": ["read", "write"],
   "data-handling": ["read", "view"],
   reports: ["view"],
@@ -499,11 +500,13 @@ export default function AccessControlPage() {
   });
 
   const resourceQuery = useResourceData(resourceTab);
-  const resources: ResourceItem[] = (resourceQuery.data || []).map((r: any) => ({
-    id: r.id,
-    name: r.name || r.title || r.slug || "Unnamed",
-    description: r.description,
-  }));
+  const resources: ResourceItem[] = (resourceQuery.data || [])
+    .filter((r: any) => !(resourceTab === "page" && r.slug === "templates"))
+    .map((r: any) => ({
+      id: r.id,
+      name: r.name || r.title || r.slug || "Unnamed",
+      description: r.description,
+    }));
 
   const filteredResources = resources.filter(r =>
     r.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -703,7 +706,7 @@ export default function AccessControlPage() {
                     setSelectedPerms={perms => { setSelectedPerms(perms); setPermsDirty(true); }}
                   />
                   <CustomResourcePanel
-                    customPages={customPages}
+                    customPages={customPages.filter(p => (p as any).slug !== "templates")}
                     pageSections={pageSections}
                     selectedPageIds={selectedPageIds}
                     setSelectedPageIds={ids => { setSelectedPageIds(ids); setPermsDirty(true); }}
