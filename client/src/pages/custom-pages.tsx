@@ -1015,8 +1015,7 @@ export default function CustomPagesPage() {
             <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 dark:bg-blue-950/30 dark:border-blue-900 px-4 py-3 flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-blue-600 shrink-0" />
               <p className="text-sm text-blue-800 dark:text-blue-200">
-                This page is rendered by a <strong>built-in React component</strong>. The Design tab shows its raw configuration.
-                Use Settings to update its name, description, section, or publish status.
+                This page is rendered by a <strong>built-in React component</strong>. The <strong>Design tab</strong> contains a full JSON definition of all sections, stats, charts, and tables so it can be replicated as a custom page. Use <strong>Settings</strong> to update name, description, section assignment, or publish status.
               </p>
             </div>
           )}
