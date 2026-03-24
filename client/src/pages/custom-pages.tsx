@@ -349,9 +349,11 @@ export default function CustomPagesPage() {
 
   const { toast } = useToast();
 
-  const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
+  const { data: allPages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages"],
   });
+  // Templates is a native system page managed separately — exclude it from Pages admin
+  const pages = allPages.filter((p: any) => p.slug !== "native-templates");
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
