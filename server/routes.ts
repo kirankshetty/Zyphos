@@ -5993,6 +5993,129 @@ Rules:
     }
   });
 
+  app.get("/api/payroll/control-panel-v2", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const now = new Date();
+      const monthParam = req.query.month ? parseInt(req.query.month as string) : now.getMonth() + 1;
+      const yearParam = req.query.year ? parseInt(req.query.year as string) : now.getFullYear();
+
+      const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+      const monthName = MONTH_NAMES[monthParam - 1];
+      const monthStr = String(monthParam).padStart(2, "0");
+      const monthStart = `${yearParam}-${monthStr}-01`;
+      const monthEnd = `${yearParam}-${String(monthParam === 12 ? 1 : monthParam + 1).padStart(2, "0")}-01`;
+      const companyFilter = companyId ? sql` AND company_id = ${companyId}` : sql``;
+      const companyFilterNoAnd = companyId ? sql` WHERE company_id = ${companyId}` : sql``;
+
+      // Hours until end of month
+      const endOfMonth = new Date(yearParam, monthParam, 0, 23, 59, 59);
+      const dueInHours = Math.max(0, Math.round((endOfMonth.getTime() - now.getTime()) / (1000 * 3600)));
+
+      const [
+        totalEmps,         // total employees
+        attendanceSynced,  // attendance records synced this month (distinct employees)
+        lastSyncedRow,     // last synced attendance record
+        salRevProcessed,   // salary revisions processed this month
+        salRevTotal,       // total CTC increment this month
+        newHiresThisMonth, // employees who joined this month
+        docsIncomplete,    // employees missing key documents
+        resignedCount,     // employees with resigned/terminated status
+        variableReceived,  // distinct employees with variable inputs this month
+        variableTotal,     // total value of variable inputs this month
+        variableProcessed, // processed variable inputs (same as received for now)
+        salaryProcessedCount, // payroll records paid this month
+        salaryProcessedValue, // total net salary paid this month
+        varianceCount,     // distinct employees with salary increments this month
+        varianceValue,     // total salary increment amount this month
+      ] = await Promise.all([
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE status = 'active' ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM attendance WHERE date >= ${monthStart} AND date < ${monthEnd} ${companyFilter}`),
+        db.execute(sql`SELECT MAX(date) as last_sync FROM attendance ${companyFilterNoAnd}`),
+        db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COALESCE(SUM(amount),0)::numeric as total FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE join_date >= ${monthStart} AND join_date < ${monthEnd} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE (pan IS NULL OR pan = '' OR aadhaar IS NULL OR aadhaar = '' OR bank_account IS NULL OR bank_account = '') ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM employees WHERE status IN ('resigned','terminated','notice') ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM payroll_adjustments WHERE adjustment_type IN ('other_earnings','other_deductions') AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COALESCE(SUM(amount),0)::numeric as total FROM payroll_adjustments WHERE adjustment_type IN ('other_earnings','other_deductions') AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM payroll_adjustments WHERE adjustment_type IN ('other_earnings','other_deductions') AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(*)::int as count FROM payroll_records WHERE (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} AND status = 'paid' ${companyFilter}`),
+        db.execute(sql`SELECT COALESCE(SUM(net_salary),0)::numeric as total FROM payroll_records WHERE (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} AND status = 'paid' ${companyFilter}`),
+        db.execute(sql`SELECT COUNT(DISTINCT employee_id)::int as count FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+        db.execute(sql`SELECT COALESCE(SUM(amount),0)::numeric as total FROM payroll_adjustments WHERE adjustment_type = 'salary_increment' AND (month = ${monthName} OR month = ${monthStr}) AND year = ${yearParam} ${companyFilter}`),
+      ]);
+
+      const n = (r: any) => parseInt(String((r?.rows ?? r)?.[0]?.count ?? 0)) || 0;
+      const v = (r: any) => parseFloat(String((r?.rows ?? r)?.[0]?.total ?? 0)) || 0;
+
+      const total = n(totalEmps);
+      const attSynced = n(attendanceSynced);
+      const lastSync = (lastSyncedRow?.rows ?? lastSyncedRow)?.[0]?.last_sync ?? null;
+      const salRevDone = n(salRevProcessed);
+      const salRevDue = Math.max(0, total - salRevDone);
+      const totalIncrement = v(salRevTotal);
+      const newHires = n(newHiresThisMonth);
+      const docsGap = n(docsIncomplete);
+      const resigned = n(resignedCount);
+      const varRecCount = n(variableReceived);
+      const varTotalVal = v(variableTotal);
+      const varProcCount = n(variableProcessed);
+      const salProcCount = n(salaryProcessedCount);
+      const salProcVal = v(salaryProcessedValue);
+      const varCountAdj = n(varianceCount);
+      const varValueAdj = v(varianceValue);
+
+      res.json({
+        monthLabel: `${monthName} ${yearParam}`,
+        month: monthParam,
+        year: yearParam,
+        attendance: {
+          dueInHours,
+          lastSyncedAt: lastSync,
+          syncedCount: attSynced,
+          totalEmployees: total,
+          syncedPct: total > 0 ? Math.round((attSynced / total) * 100) : 0,
+        },
+        salaryRevisions: {
+          dueThisMonth: salRevDue,
+          processedSoFar: salRevDone,
+          totalIncrementalCTC: totalIncrement,
+          totalIncrementalGross: Math.round(totalIncrement * 0.7),
+          totalEmployees: total,
+        },
+        onboarding: {
+          toBeOnboarded: Math.max(0, newHires),
+          onboardedTillDate: newHires,
+          documentsNotCollected: docsGap,
+          totalEmployees: total,
+        },
+        resignations: {
+          resignedTillDate: resigned,
+          resignationToApprove: 0,
+          fnfCompleted: 0,
+          totalEmployees: total,
+        },
+        variableInputs: {
+          receivedCount: varRecCount,
+          totalValue: varTotalVal,
+          processedCount: varProcCount,
+          processedValue: varTotalVal,
+          totalEmployees: total,
+        },
+        salaryProcessed: {
+          processedCount: salProcCount,
+          totalValue: salProcVal,
+          varianceCount: varCountAdj,
+          varianceValue: varValueAdj,
+          totalEmployees: total,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message || "Failed to fetch control panel data" });
+    }
+  });
+
   app.get("/api/payroll-command/history", requireAuth, async (req, res) => {
     try {
       const companyId = await getSessionCompanyId(req);
