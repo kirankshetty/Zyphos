@@ -719,18 +719,16 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
         </div>
       ))}
 
-      {/* Main ungrouped table */}
-      <div className="border rounded-md overflow-x-auto">
-        <div className="bg-muted/50 flex min-w-max">
-          {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
-          <div className="w-28 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+      {/* Main ungrouped table — hidden when every row is already assigned to a group */}
+      {(ungroupedIndices.length > 0 || payGroups.length === 0) && (
+        <div className="border rounded-md overflow-x-auto">
+          <div className="bg-muted/50 flex min-w-max">
+            {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
+            <div className="w-28 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+          </div>
+          {ungroupedIndices.map(ri => renderRow(ri))}
         </div>
-        {ungroupedIndices.length === 0 && rows.length > 0 ? (
-          <div className="text-center py-6 text-xs text-muted-foreground">All components are in groups above</div>
-        ) : (
-          ungroupedIndices.map(ri => renderRow(ri))
-        )}
-      </div>
+      )}
 
       {/* Formula Editor Modal */}
       {formulaModal && (
