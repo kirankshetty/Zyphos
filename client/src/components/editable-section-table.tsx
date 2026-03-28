@@ -708,13 +708,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
               No components assigned — use the <Folder className="h-3 w-3 inline" /> icon on a row to assign it here
             </div>
           ) : (
-            <>
-              <div className="bg-muted/30 flex border-b">
-                {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0">{f.label}</div>)}
-                <div className="w-36 shrink-0 border-l px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Actions</div>
+            <div className="overflow-x-auto">
+              <div className="bg-muted/30 flex border-b min-w-max">
+                {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0 min-w-[90px] whitespace-nowrap">{f.label}</div>)}
+                <div className="w-28 shrink-0 border-l px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Actions</div>
               </div>
               {group.rowIndices.map(ri => renderRow(ri))}
-            </>
+            </div>
           )}
         </div>
       ))}
