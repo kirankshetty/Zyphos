@@ -572,7 +572,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
     const isEditing = editingIdx === rowIdx;
     const rowGroup = getRowGroup(rowIdx);
     return (
-      <div key={rowIdx} className={`flex border-t items-stretch min-w-max ${isEditing ? "bg-blue-50/60 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
+      <div key={rowIdx} className={`flex border-t items-stretch ${isEditing ? "bg-blue-50/60 dark:bg-blue-950/10" : rowIdx % 2 === 0 ? "bg-background" : "bg-muted/10"}`}>
         {fields.map(field => (
           <div key={field.id} className="flex-1 border-r last:border-r-0 min-w-[90px]">
             {renderCell(field, rowIdx, isEditing)}
@@ -709,11 +709,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <div className="bg-muted/30 flex border-b min-w-max">
-                {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0 min-w-[90px] whitespace-nowrap">{f.label}</div>)}
-                <div className="w-28 shrink-0 border-l px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Actions</div>
+              <div className="flex flex-col min-w-max">
+                <div className="bg-muted/30 flex border-b">
+                  {fields.map(f => <div key={f.id} className="flex-1 px-2 py-1.5 text-[11px] font-medium text-muted-foreground border-r last:border-r-0 min-w-[90px] whitespace-nowrap">{f.label}</div>)}
+                  <div className="w-28 shrink-0 border-l px-2 py-1.5 text-[11px] font-medium text-muted-foreground">Actions</div>
+                </div>
+                {group.rowIndices.map(ri => renderRow(ri))}
               </div>
-              {group.rowIndices.map(ri => renderRow(ri))}
             </div>
           )}
         </div>
@@ -722,11 +724,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
       {/* Main ungrouped table — hidden when every row is already assigned to a group */}
       {(ungroupedIndices.length > 0 || payGroups.length === 0) && (
         <div className="border rounded-md overflow-x-auto">
-          <div className="bg-muted/50 flex min-w-max">
-            {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
-            <div className="w-28 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+          <div className="flex flex-col min-w-max">
+            <div className="bg-muted/50 flex">
+              {fields.map(f => <div key={f.id} className="flex-1 px-2 py-2 text-[11px] font-semibold border-r last:border-r-0 whitespace-nowrap min-w-[90px]">{f.label}</div>)}
+              <div className="w-28 px-2 py-2 text-[11px] font-semibold shrink-0 border-l">Actions</div>
+            </div>
+            {ungroupedIndices.map(ri => renderRow(ri))}
           </div>
-          {ungroupedIndices.map(ri => renderRow(ri))}
         </div>
       )}
 
