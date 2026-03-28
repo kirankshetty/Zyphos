@@ -1,4 +1,4 @@
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, or, isNull } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
@@ -772,8 +772,12 @@ export class DatabaseStorage implements IStorage {
 
   async getPageSectionData(pageId: string, companyId?: string | null): Promise<CustomPageSectionData[]> {
     if (companyId) {
+      // Return rows scoped to this company OR global rows (company_id IS NULL)
       return db.select().from(customPageSectionData).where(
-        and(eq(customPageSectionData.pageId, pageId), eq(customPageSectionData.companyId, companyId))
+        and(
+          eq(customPageSectionData.pageId, pageId),
+          or(eq(customPageSectionData.companyId, companyId), isNull(customPageSectionData.companyId))
+        )
       );
     }
     return db.select().from(customPageSectionData).where(eq(customPageSectionData.pageId, pageId));
