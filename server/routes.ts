@@ -5386,12 +5386,28 @@ Be concise, action-oriented, and confirm resolution clearly.`;
 
       const openai = getOpenAIClient();
       const allEmployees = companyId ? await storage.getEmployees(companyId) : await storage.getEmployees();
+
+      // Batch-fetch latest basic_salary per employee from payroll_records as a fallback
+      // for employees whose salary field is 0 or null in the employees table
+      const salaryFallbackRows = companyId
+        ? await db.execute(sql`
+            SELECT employee_id, MAX(basic_salary)::numeric as basic_salary
+            FROM payroll_records
+            WHERE company_id = ${companyId} AND basic_salary > 0
+            GROUP BY employee_id
+          `)
+        : { rows: [] };
+      const salaryFallbackMap: Record<string, number> = {};
+      for (const row of (salaryFallbackRows as any).rows ?? []) {
+        salaryFallbackMap[row.employee_id] = Number(row.basic_salary) || 0;
+      }
+
       const employeeList = allEmployees.map(e => ({
         id: e.id,
         name: `${e.firstName} ${e.lastName}`,
         firstName: e.firstName,
         lastName: e.lastName,
-        salary: e.salary,
+        salary: Number(e.salary) > 0 ? Number(e.salary) : (salaryFallbackMap[e.id] ?? 0),
         department: e.department,
         designation: e.designation,
         location: e.location || "",
@@ -5768,17 +5784,24 @@ Rules:
             const otherEarningsTotal = round2(otherEarnings.reduce((s, e) => s + e.amount, 0));
             const adjDeductionsTotal = round2(deductionAdj.reduce((s, d) => s + d.amount, 0));
 
-            const currency = baseComputation?.summary?.currency || payrollConfig?.currency || "₹";
-            const baseEarnings = baseComputation ? baseComputation.earnings : [{ name: "Gross Salary", amount: grossSalary }];
+            const currency = baseComputation?.summary?.currency || payrollConfig?.currency || "INR";
+            // Only include a base "Gross Salary" line when we actually have a non-zero salary;
+            // otherwise omit it so we don't show a misleading ₹0 line.
+            const baseEarnings = baseComputation
+              ? baseComputation.earnings
+              : grossSalary > 0
+                ? [{ name: "Gross Salary", amount: grossSalary }]
+                : [];
             const baseDeductions = baseComputation ? baseComputation.employeeDeductions : [];
             const baseNet = baseComputation ? baseComputation.summary.netSalary : grossSalary;
 
             const finalNet = round2(baseNet + otherEarningsTotal - adjDeductionsTotal);
+            const baseSalaryUnconfigured = grossSalary === 0 && !baseComputation;
 
             results.push({
               ...action,
               status: "success",
-              message: `Salary computation for ${emp.name} — ${currentMonth} ${currentYear}`,
+              message: `Salary computation for ${emp.name} — ${currentMonth} ${currentYear}${baseSalaryUnconfigured ? ". Note: Base CTC not configured for this employee — showing variable adjustments only." : ""}`,
               computation: {
                 employeeName: emp.name,
                 period: `${currentMonth} ${currentYear}`,
