@@ -17,7 +17,7 @@ import {
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
-  userRoles, creditNotes, documentTemplates,
+  userRoles, creditNotes, documentTemplates, payItems,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -6163,6 +6163,165 @@ Rules:
       res.json({ advances, adjustments });
     } catch (error: any) {
       res.status(500).json({ message: error.message || "Failed to fetch history" });
+    }
+  });
+
+  // ── Employee Pay Components ────────────────────────────────────────────────
+  // GET  /api/pay/employee-components?employeeId=&companyId=
+  // POST /api/pay/employee-components  — bulk upsert (replaces active set for employee+company)
+  // DELETE /api/pay/employee-components — deactivate all for employeeId+companyId
+  app.get("/api/pay/employee-components", requireAuth, async (req, res) => {
+    try {
+      const companyId = req.query.companyId as string | undefined || await getSessionCompanyId(req) || undefined;
+      const employeeId = req.query.employeeId as string | undefined;
+      if (employeeId) {
+        const rows = await storage.getEmployeePayComponents(employeeId, companyId);
+        return res.json(rows);
+      }
+      if (companyId) {
+        const rows = await storage.getEmployeePayComponentsByCompany(companyId);
+        return res.json(rows);
+      }
+      res.status(400).json({ message: "employeeId or companyId required" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/pay/employee-components", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(403).json({ message: "No company" });
+      const { employeeId, components } = req.body;
+      if (!employeeId || !Array.isArray(components) || components.length === 0) {
+        return res.status(400).json({ message: "employeeId and components[] required" });
+      }
+      const rows = await storage.upsertEmployeePayComponents(
+        components.map((c: any) => ({ ...c, companyId, employeeId }))
+      );
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.delete("/api/pay/employee-components", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const { employeeId } = req.body;
+      if (!companyId || !employeeId) return res.status(400).json({ message: "employeeId required" });
+      await storage.deactivateEmployeePayComponents(employeeId, companyId);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ── Pay Transactions ────────────────────────────────────────────────────────
+  // GET  /api/pay/transactions?month=&year=
+  // POST /api/pay/transactions            — create/recompute a transaction + its items
+  // PATCH /api/pay/transactions/:id/status
+  app.get("/api/pay/transactions", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(403).json({ message: "No company" });
+      const payMonth = req.query.month as string | undefined;
+      const payYear = req.query.year ? parseInt(req.query.year as string) : undefined;
+      const rows = await storage.getPayTransactions(companyId, payMonth, payYear);
+      res.json(rows);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post("/api/pay/transactions", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(403).json({ message: "No company" });
+      const { employeeId, payMonth, payYear, payCycle = "monthly", payPeriodStart, payPeriodEnd, items = [] } = req.body;
+      if (!employeeId || !payMonth || !payYear) {
+        return res.status(400).json({ message: "employeeId, payMonth, payYear required" });
+      }
+
+      // Compute earned amounts for each item
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const processedItems = (items as any[]).map((item: any) => {
+        const actual   = Number(item.actualAmount   ?? 0);
+        const arrear   = Number(item.arrearAmount   ?? 0);
+        const prorata  = Number(item.prorataAmount  ?? 0);
+        const lop      = Number(item.lopAmount      ?? 0);
+        const revLop   = Number(item.revokeLopAmount ?? 0);
+        const adj      = Number(item.adjustment     ?? 0);
+        const earned   = round2(actual + arrear + prorata - lop + revLop + adj);
+        return { ...item, actualAmount: actual, arrearAmount: arrear, prorataAmount: prorata,
+          lopAmount: lop, revokeLopAmount: revLop, adjustment: adj, earnedAmount: earned,
+          companyId, employeeId };
+      });
+
+      const earnings = processedItems
+        .filter((i: any) => i.componentType === "earning")
+        .reduce((s: number, i: any) => s + Number(i.earnedAmount), 0);
+      const deductions = processedItems
+        .filter((i: any) => i.componentType === "deduction")
+        .reduce((s: number, i: any) => s + Number(i.earnedAmount), 0);
+      const netPay = round2(earnings - deductions);
+
+      // Upsert transaction
+      const existingTx = await storage.getPayTransactionByEmployee(employeeId, payMonth, payYear);
+      let tx: any;
+      if (existingTx) {
+        tx = await storage.updatePayTransactionStatus(existingTx.id, existingTx.status);
+        await db.delete(payItems).where(eq(payItems.payTransactionId, existingTx.id));
+      } else {
+        tx = await storage.createPayTransaction({
+          companyId, employeeId, payMonth, payYear: Number(payYear), payCycle,
+          payPeriodStart: payPeriodStart || null, payPeriodEnd: payPeriodEnd || null,
+          grossEarnings: String(round2(earnings)),
+          totalDeductions: String(round2(deductions)),
+          netPay: String(netPay),
+          status: "computed",
+          processedBy: req.session?.userId ?? undefined,
+        });
+      }
+
+      const savedItems = await storage.upsertPayItems(
+        processedItems.map((i: any) => ({ ...i, payTransactionId: tx.id }))
+      );
+      res.json({ transaction: tx, items: savedItems });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch("/api/pay/transactions/:id/status", requireAuth, async (req, res) => {
+    try {
+      const { status } = req.body;
+      if (!status) return res.status(400).json({ message: "status required" });
+      const tx = await storage.updatePayTransactionStatus(
+        req.params.id, status, req.session?.userId ?? undefined
+      );
+      res.json(tx);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // ── Pay Items ────────────────────────────────────────────────────────────────
+  // GET /api/pay/items?transactionId= or ?employeeId=&month=&year=
+  app.get("/api/pay/items", requireAuth, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(403).json({ message: "No company" });
+      const { transactionId, employeeId, month, year } = req.query as Record<string, string>;
+      if (transactionId) {
+        return res.json(await storage.getPayItemsByTransaction(transactionId));
+      }
+      if (employeeId) {
+        return res.json(await storage.getPayItemsByEmployee(employeeId, companyId, month, year ? parseInt(year) : undefined));
+      }
+      res.status(400).json({ message: "transactionId or employeeId required" });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
     }
   });
 

@@ -8,7 +8,11 @@ import {
   customPages, pageSections, aiAgentModules, aiAgents, aiOrchestratorWorkflows, aiExecutionLogs, workflowSubscriptions, payrollConfigSubscriptions,
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
   salaryAdvances, payrollAdjustments, commandCentreInstructions,
+  employeePayComponents, payTransactions, payItems,
   type CommandCentreInstructions,
+  type EmployeePayComponent, type InsertEmployeePayComponent,
+  type PayTransaction, type InsertPayTransaction,
+  type PayItem, type InsertPayItem,
   type User, type InsertUser,
   type Employee, type InsertEmployee,
   type LeaveRequest, type InsertLeaveRequest,
@@ -259,6 +263,23 @@ export interface IStorage {
 
   getCommandCentreInstructions(companyId: string): Promise<CommandCentreInstructions | undefined>;
   upsertCommandCentreInstructions(companyId: string, instructions: string, updatedBy?: string): Promise<CommandCentreInstructions>;
+
+  // Employee Pay Components
+  getEmployeePayComponents(employeeId: string, companyId?: string): Promise<EmployeePayComponent[]>;
+  getEmployeePayComponentsByCompany(companyId: string): Promise<EmployeePayComponent[]>;
+  upsertEmployeePayComponents(components: InsertEmployeePayComponent[]): Promise<EmployeePayComponent[]>;
+  deactivateEmployeePayComponents(employeeId: string, companyId: string): Promise<void>;
+
+  // Pay Transactions
+  getPayTransactions(companyId: string, payMonth?: string, payYear?: number): Promise<PayTransaction[]>;
+  getPayTransactionByEmployee(employeeId: string, payMonth: string, payYear: number): Promise<PayTransaction | undefined>;
+  createPayTransaction(tx: InsertPayTransaction): Promise<PayTransaction>;
+  updatePayTransactionStatus(id: string, status: string, processedBy?: string): Promise<PayTransaction>;
+
+  // Pay Items
+  getPayItemsByTransaction(payTransactionId: string): Promise<PayItem[]>;
+  getPayItemsByEmployee(employeeId: string, companyId: string, payMonth?: string, payYear?: number): Promise<PayItem[]>;
+  upsertPayItems(items: InsertPayItem[]): Promise<PayItem[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1119,6 +1140,101 @@ export class DatabaseStorage implements IStorage {
       .values({ companyId, instructions, updatedBy: updatedBy ?? null })
       .returning();
     return created;
+  }
+
+  // ── Employee Pay Components ────────────────────────────────────────────────
+
+  async getEmployeePayComponents(employeeId: string, companyId?: string): Promise<EmployeePayComponent[]> {
+    const conditions = companyId
+      ? and(eq(employeePayComponents.employeeId, employeeId), eq(employeePayComponents.companyId, companyId))
+      : eq(employeePayComponents.employeeId, employeeId);
+    return db.select().from(employeePayComponents).where(conditions).orderBy(employeePayComponents.effectiveDate);
+  }
+
+  async getEmployeePayComponentsByCompany(companyId: string): Promise<EmployeePayComponent[]> {
+    return db.select().from(employeePayComponents)
+      .where(eq(employeePayComponents.companyId, companyId))
+      .orderBy(employeePayComponents.employeeId, employeePayComponents.effectiveDate);
+  }
+
+  async upsertEmployeePayComponents(components: InsertEmployeePayComponent[]): Promise<EmployeePayComponent[]> {
+    if (components.length === 0) return [];
+    const inserted: EmployeePayComponent[] = [];
+    for (const comp of components) {
+      const [row] = await db.insert(employeePayComponents).values(comp).returning();
+      inserted.push(row);
+    }
+    return inserted;
+  }
+
+  async deactivateEmployeePayComponents(employeeId: string, companyId: string): Promise<void> {
+    await db.update(employeePayComponents)
+      .set({ isActive: false })
+      .where(and(eq(employeePayComponents.employeeId, employeeId), eq(employeePayComponents.companyId, companyId)));
+  }
+
+  // ── Pay Transactions ────────────────────────────────────────────────────────
+
+  async getPayTransactions(companyId: string, payMonth?: string, payYear?: number): Promise<PayTransaction[]> {
+    let cond: any = eq(payTransactions.companyId, companyId);
+    if (payMonth && payYear) {
+      cond = and(cond, eq(payTransactions.payMonth, payMonth), eq(payTransactions.payYear, payYear));
+    } else if (payMonth) {
+      cond = and(cond, eq(payTransactions.payMonth, payMonth));
+    } else if (payYear) {
+      cond = and(cond, eq(payTransactions.payYear, payYear));
+    }
+    return db.select().from(payTransactions).where(cond).orderBy(desc(payTransactions.createdAt));
+  }
+
+  async getPayTransactionByEmployee(employeeId: string, payMonth: string, payYear: number): Promise<PayTransaction | undefined> {
+    const [row] = await db.select().from(payTransactions).where(
+      and(eq(payTransactions.employeeId, employeeId), eq(payTransactions.payMonth, payMonth), eq(payTransactions.payYear, payYear))
+    );
+    return row;
+  }
+
+  async createPayTransaction(tx: InsertPayTransaction): Promise<PayTransaction> {
+    const [row] = await db.insert(payTransactions).values(tx).returning();
+    return row;
+  }
+
+  async updatePayTransactionStatus(id: string, status: string, processedBy?: string): Promise<PayTransaction> {
+    const [row] = await db.update(payTransactions)
+      .set({ status, processedAt: new Date(), ...(processedBy ? { processedBy } : {}) })
+      .where(eq(payTransactions.id, id))
+      .returning();
+    return row;
+  }
+
+  // ── Pay Items ────────────────────────────────────────────────────────────────
+
+  async getPayItemsByTransaction(payTransactionId: string): Promise<PayItem[]> {
+    return db.select().from(payItems).where(eq(payItems.payTransactionId, payTransactionId));
+  }
+
+  async getPayItemsByEmployee(employeeId: string, companyId: string, payMonth?: string, payYear?: number): Promise<PayItem[]> {
+    // Join through pay_transactions to filter by month/year
+    const txList = await this.getPayTransactions(companyId, payMonth, payYear);
+    const empTx = txList.filter(t => t.employeeId === employeeId);
+    if (empTx.length === 0) return [];
+    const txIds = empTx.map(t => t.id);
+    const results: PayItem[] = [];
+    for (const txId of txIds) {
+      const items = await this.getPayItemsByTransaction(txId);
+      results.push(...items);
+    }
+    return results;
+  }
+
+  async upsertPayItems(items: InsertPayItem[]): Promise<PayItem[]> {
+    if (items.length === 0) return [];
+    const inserted: PayItem[] = [];
+    for (const item of items) {
+      const [row] = await db.insert(payItems).values(item).returning();
+      inserted.push(row);
+    }
+    return inserted;
   }
 }
 

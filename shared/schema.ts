@@ -718,4 +718,74 @@ export const commandCentreInstructions = pgTable("command_centre_instructions", 
 });
 export type CommandCentreInstructions = typeof commandCentreInstructions.$inferSelect;
 
+// ─── Pay Components assigned to individual employees ────────────────────────
+// Captures WHICH pay components apply to an employee and FROM WHEN they apply.
+// Populated/updated by Super Admin when a payroll configuration is done.
+export const employeePayComponents = pgTable("employee_pay_components", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  employeeId: varchar("employee_id").notNull(),
+  configId: varchar("config_id"),                         // payroll config that sourced this component
+  componentName: text("component_name").notNull(),
+  componentType: text("component_type").notNull(),        // "earning" | "deduction" | "employer_contribution"
+  calculationBasis: text("calculation_basis").notNull().default("percentage"), // "percentage" | "fixed"
+  percentage: decimal("percentage", { precision: 7, scale: 4 }),
+  fixedAmount: decimal("fixed_amount", { precision: 12, scale: 2 }),
+  effectiveDate: date("effective_date").notNull(),        // ISO date string
+  effectiveMonth: text("effective_month").notNull(),      // e.g., "March"
+  effectiveYear: integer("effective_year").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  createdBy: varchar("created_by"),
+});
+export const insertEmployeePayComponentSchema = createInsertSchema(employeePayComponents).omit({ id: true, createdAt: true });
+export type InsertEmployeePayComponent = z.infer<typeof insertEmployeePayComponentSchema>;
+export type EmployeePayComponent = typeof employeePayComponents.$inferSelect;
+
+// ─── Pay Transactions — one per employee per pay cycle ───────────────────────
+// Created each time payroll is computed / processed for a pay period.
+export const payTransactions = pgTable("pay_transactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  employeeId: varchar("employee_id").notNull(),
+  payMonth: text("pay_month").notNull(),                  // e.g., "March"
+  payYear: integer("pay_year").notNull(),
+  payCycle: text("pay_cycle").notNull().default("monthly"), // "monthly" | "weekly" | etc.
+  payPeriodStart: date("pay_period_start"),
+  payPeriodEnd: date("pay_period_end"),
+  grossEarnings: decimal("gross_earnings", { precision: 12, scale: 2 }).notNull().default("0"),
+  totalDeductions: decimal("total_deductions", { precision: 12, scale: 2 }).notNull().default("0"),
+  netPay: decimal("net_pay", { precision: 12, scale: 2 }).notNull().default("0"),
+  status: text("status").notNull().default("draft"),      // "draft" | "computed" | "approved" | "paid"
+  processedAt: timestamp("processed_at"),
+  processedBy: varchar("processed_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertPayTransactionSchema = createInsertSchema(payTransactions).omit({ id: true, createdAt: true, processedAt: true });
+export type InsertPayTransaction = z.infer<typeof insertPayTransactionSchema>;
+export type PayTransaction = typeof payTransactions.$inferSelect;
+
+// ─── Pay Items — one per pay component per pay transaction ────────────────────
+// Stores the full amount breakdown for every component in a pay transaction.
+// earnedAmount = actualAmount + arrearAmount + prorataAmount - lopAmount + revokeLopAmount +/- adjustment
+export const payItems = pgTable("pay_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  payTransactionId: varchar("pay_transaction_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  employeeId: varchar("employee_id").notNull(),
+  componentName: text("component_name").notNull(),
+  componentType: text("component_type").notNull(),        // "earning" | "deduction" | "employer_contribution"
+  actualAmount: decimal("actual_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  arrearAmount: decimal("arrear_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  prorataAmount: decimal("prorata_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  lopAmount: decimal("lop_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  revokeLopAmount: decimal("revoke_lop_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  adjustment: decimal("adjustment", { precision: 12, scale: 2 }).notNull().default("0"), // +ve or -ve
+  earnedAmount: decimal("earned_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertPayItemSchema = createInsertSchema(payItems).omit({ id: true, createdAt: true });
+export type InsertPayItem = z.infer<typeof insertPayItemSchema>;
+export type PayItem = typeof payItems.$inferSelect;
+
 export { conversations, messages } from "./models/chat";
