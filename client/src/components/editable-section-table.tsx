@@ -296,6 +296,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
   const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
   const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [showAiPanel, setShowAiPanel] = useState(false);
   const [formulaModal, setFormulaModal] = useState<{ rowIdx: number; componentName: string } | null>(null);
   const [formulaModalValue, setFormulaModalValue] = useState("");
 
@@ -597,6 +598,7 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
               )}
               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, -1)} disabled={rowIdx === 0} title="Move up"><ChevronUp className="h-3.5 w-3.5" /></Button>
               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => moveRow(rowIdx, 1)} disabled={rowIdx === rows.length - 1} title="Move down"><ChevronDown className="h-3.5 w-3.5" /></Button>
+              <Button size="icon" variant="ghost" className="h-6 w-6 text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" onClick={() => deleteRow(rowIdx)} title="Delete component" data-testid={`button-delete-row-${rowIdx}`}><Trash2 className="h-3 w-3" /></Button>
               {payGroups.length > 0 && (
                 rowGroup ? (
                   <Button size="icon" variant="ghost" className="h-6 w-6 text-amber-500 hover:bg-amber-50" onClick={() => removeRowFromGroup(rowIdx)} title={`In: ${rowGroup.name}`}><Folder className="h-3 w-3" /></Button>
@@ -647,7 +649,41 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
           <Button size="sm" variant="outline" className="text-xs h-7" onClick={addPayGroup} data-testid="button-add-pay-group">
             <FolderPlus className="h-3.5 w-3.5 mr-1" /> Add Pay Group
           </Button>
+          <Button
+            size="sm"
+            variant={showAiPanel ? "default" : "outline"}
+            className={`text-xs h-7 ${showAiPanel ? "bg-violet-600 hover:bg-violet-700 text-white border-violet-600" : "border-violet-300 text-violet-700 hover:bg-violet-50 dark:border-violet-700 dark:text-violet-300"}`}
+            onClick={() => setShowAiPanel(p => !p)}
+            data-testid="button-toggle-ai-assist"
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-1" /> AI Assist
+          </Button>
+          {activityObserverAgentId && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs h-7 border-purple-300 text-purple-700 hover:bg-purple-50 dark:border-purple-700 dark:text-purple-300"
+              onClick={() => setInsightsOpen(true)}
+              data-testid="button-open-insights"
+            >
+              <Lightbulb className="h-3.5 w-3.5 mr-1" /> AI Insights
+            </Button>
+          )}
         </div>
+      )}
+      {showPayrollToolbar && showAiPanel && (
+        <AiAssistPanel
+          pageId={pageId}
+          sectionId={sectionId}
+          fields={fields}
+          rows={rows}
+          groups={payGroups}
+          onApply={(newRows, newGroups, summary) => {
+            updateRows(newRows);
+            setPayGroups(newGroups);
+            onSaveToDb(newRows).catch(() => {});
+          }}
+        />
       )}
 
       {/* Pay Groups */}
