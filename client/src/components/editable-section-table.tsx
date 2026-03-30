@@ -431,10 +431,13 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
     const empty: Record<string, string> = {};
     for (const f of fields) empty[f.id] = "";
     const updated = [...rows, empty];
+    const newIdx = updated.length - 1;
     updateRows(updated);
+    // Set edit state directly — don't call startEdit which reads from stale `rows` state
+    setEditingIdx(newIdx);
+    setEditValues({ ...empty });
     try {
       await onSaveToDb(updated);
-      setTimeout(() => startEdit(updated.length - 1), 50);
     } catch { toast({ title: "Failed to add row", variant: "destructive" }); }
   };
 
