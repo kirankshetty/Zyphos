@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import {
   Pencil, Trash2, Check, X, ChevronUp, ChevronDown,
@@ -293,7 +294,6 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
   const [payGroups, setPayGroups] = useState<PayGroup[]>([]);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState("");
-  const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
   const [savingGroupId, setSavingGroupId] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [showAiPanel, setShowAiPanel] = useState(false);
@@ -469,7 +469,6 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
         ? g.rowIndices.includes(rowIdx) ? g.rowIndices : [...g.rowIndices, rowIdx]
         : g.rowIndices.filter(i => i !== rowIdx),
     })));
-    setAddingToGroup(null);
   };
 
   const removeRowFromGroup = (rowIdx: number) =>
@@ -603,16 +602,18 @@ export function EditableSectionTable({ sectionId, pageId, fields, rows: rowsProp
                 rowGroup ? (
                   <Button size="icon" variant="ghost" className="h-6 w-6 text-amber-500 hover:bg-amber-50" onClick={() => removeRowFromGroup(rowIdx)} title={`In: ${rowGroup.name}`}><Folder className="h-3 w-3" /></Button>
                 ) : (
-                  <div className="relative">
-                    <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" onClick={() => setAddingToGroup(addingToGroup === String(rowIdx) ? null : String(rowIdx))} title="Add to group"><FolderPlus className="h-3 w-3" /></Button>
-                    {addingToGroup === String(rowIdx) && (
-                      <div className="absolute right-0 top-7 z-20 bg-background border rounded shadow-lg py-1 min-w-36">
-                        {payGroups.map(g => (
-                          <button key={g.id} className="w-full text-left px-3 py-1.5 text-xs hover:bg-muted truncate" onClick={() => assignRowToGroup(rowIdx, g.id)}>{g.name}</button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground" title="Add to group"><FolderPlus className="h-3 w-3" /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-36">
+                      {payGroups.map(g => (
+                        <DropdownMenuItem key={g.id} className="text-xs" onClick={() => assignRowToGroup(rowIdx, g.id)}>
+                          <Folder className="h-3 w-3 mr-2 text-amber-500" />{g.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )
               )}
             </>
