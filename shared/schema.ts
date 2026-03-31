@@ -748,6 +748,12 @@ export const payTransactions = pgTable("pay_transactions", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").notNull(),
   employeeId: varchar("employee_id").notNull(),
+  // Transaction type — determines uniqueness rules:
+  // "salary"            → only ONE allowed per employee per pay cycle (enforced by partial unique index)
+  // "reimbursement"     → multiple allowed per employee per pay cycle
+  // "adhoc_payment"     → multiple allowed per employee per pay cycle
+  // "full_and_final"    → multiple allowed per employee per pay cycle
+  transactionType: text("transaction_type").notNull().default("salary"),
   payMonth: text("pay_month").notNull(),                  // e.g., "March"
   payYear: integer("pay_year").notNull(),
   payCycle: text("pay_cycle").notNull().default("monthly"), // "monthly" | "weekly" | etc.

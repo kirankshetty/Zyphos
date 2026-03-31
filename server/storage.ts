@@ -1191,9 +1191,14 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(payTransactions).where(cond).orderBy(desc(payTransactions.createdAt));
   }
 
-  async getPayTransactionByEmployee(employeeId: string, payMonth: string, payYear: number): Promise<PayTransaction | undefined> {
+  async getPayTransactionByEmployee(employeeId: string, payMonth: string, payYear: number, transactionType = "salary"): Promise<PayTransaction | undefined> {
     const [row] = await db.select().from(payTransactions).where(
-      and(eq(payTransactions.employeeId, employeeId), eq(payTransactions.payMonth, payMonth), eq(payTransactions.payYear, payYear))
+      and(
+        eq(payTransactions.employeeId, employeeId),
+        eq(payTransactions.payMonth, payMonth),
+        eq(payTransactions.payYear, payYear),
+        eq(payTransactions.transactionType, transactionType),
+      )
     );
     return row;
   }

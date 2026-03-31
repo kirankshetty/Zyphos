@@ -17,7 +17,7 @@ import {
   insertInvoiceTemplateSchema, insertInvoiceSchema, insertPaymentMethodSchema,
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
-  userRoles, creditNotes, documentTemplates, payItems,
+  userRoles, creditNotes, documentTemplates, payItems, payTransactions,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -6238,9 +6238,14 @@ Rules:
     try {
       const companyId = await getSessionCompanyId(req);
       if (!companyId) return res.status(403).json({ message: "No company" });
-      const { employeeId, payMonth, payYear, payCycle = "monthly", payPeriodStart, payPeriodEnd, items = [] } = req.body;
+      const { employeeId, payMonth, payYear, payCycle = "monthly", payPeriodStart, payPeriodEnd, items = [],
+              transactionType = "salary" } = req.body;
       if (!employeeId || !payMonth || !payYear) {
         return res.status(400).json({ message: "employeeId, payMonth, payYear required" });
+      }
+      const validTypes = ["salary", "reimbursement", "adhoc_payment", "full_and_final"];
+      if (!validTypes.includes(transactionType)) {
+        return res.status(400).json({ message: `transactionType must be one of: ${validTypes.join(", ")}` });
       }
 
       // Compute earned amounts for each item
@@ -6266,15 +6271,23 @@ Rules:
         .reduce((s: number, i: any) => s + Number(i.earnedAmount), 0);
       const netPay = round2(earnings - deductions);
 
-      // Upsert transaction
-      const existingTx = await storage.getPayTransactionByEmployee(employeeId, payMonth, payYear);
+      // Upsert transaction — for salary type, find existing to overwrite; others always create new
+      const existingTx = transactionType === "salary"
+        ? await storage.getPayTransactionByEmployee(employeeId, payMonth, payYear, "salary")
+        : undefined;
       let tx: any;
       if (existingTx) {
-        tx = await storage.updatePayTransactionStatus(existingTx.id, existingTx.status);
+        // Salary re-computation: replace items for the same transaction
         await db.delete(payItems).where(eq(payItems.payTransactionId, existingTx.id));
+        tx = await storage.updatePayTransactionStatus(existingTx.id, "computed", req.session?.userId ?? undefined);
+        // Also update the financials on the existing record
+        await db.update(payTransactions)
+          .set({ grossEarnings: String(round2(earnings)), totalDeductions: String(round2(deductions)), netPay: String(netPay) })
+          .where(eq(payTransactions.id, existingTx.id));
+        tx = { ...tx, grossEarnings: String(round2(earnings)), totalDeductions: String(round2(deductions)), netPay: String(netPay) };
       } else {
         tx = await storage.createPayTransaction({
-          companyId, employeeId, payMonth, payYear: Number(payYear), payCycle,
+          companyId, employeeId, transactionType, payMonth, payYear: Number(payYear), payCycle,
           payPeriodStart: payPeriodStart || null, payPeriodEnd: payPeriodEnd || null,
           grossEarnings: String(round2(earnings)),
           totalDeductions: String(round2(deductions)),
