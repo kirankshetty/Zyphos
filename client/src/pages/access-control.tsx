@@ -40,7 +40,7 @@ const MODULE_LABELS: Record<string, string> = {
   employees: "Employees", recruitment: "Recruitment", leave: "Leave", attendance: "Attendance",
   payroll: "Payroll", companies: "Companies", "sub-companies": "Sub-Companies", users: "Platform Users",
   roles: "Roles", announcements: "Announcements", notifications: "Notifications",
-  "country-payroll": "Country Payroll", invoicing: "Invoicing", "payment-methods": "Payment Methods",
+  "country-payroll": "Multi Country Payroll", invoicing: "Invoicing", "payment-methods": "Payment Methods",
   "account-statement": "Account Statement", helpdesk: "Helpdesk", "email-service": "Email Service",
   observability: "Observability", "ai-agents": "AI Agents", orchestrator: "Orchestrator",
   pages: "Pages", sections: "Sections", "execution-logs": "Execution Logs",

@@ -92,7 +92,7 @@ const operationsNav = [
 ];
 
 const configurationNav = [
-  { title: "Country Payroll", url: "/country-payroll", icon: Globe },
+  { title: "Multi Country Payroll", url: "/country-payroll", icon: Globe },
   { title: "AI Agents", url: "/ai-agents", icon: Bot },
   { title: "Orchestrator", url: "/orchestrator", icon: GitBranch },
   { title: "Command Centre", url: "/command-centre", icon: Radar },

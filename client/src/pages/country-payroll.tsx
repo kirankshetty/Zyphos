@@ -713,7 +713,7 @@ export default function CountryPayrollPage() {
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-semibold" data-testid="text-page-title">
-            Country Payroll Setup
+            Multi Country Payroll Setup
           </h1>
           <p className="text-sm text-muted-foreground" data-testid="text-page-description">
             Manage payroll configurations for different countries with AI-powered calculation engines
@@ -949,7 +949,7 @@ export default function CountryPayrollPage() {
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle data-testid="text-dialog-title">
-              {editingId ? "Edit Country Payroll Config" : "Add Country Payroll Config"}
+              {editingId ? "Edit Multi Country Payroll Config" : "Add Multi Country Payroll Config"}
             </DialogTitle>
           </DialogHeader>
 
