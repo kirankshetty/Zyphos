@@ -214,6 +214,8 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
 
 // ─── Create / Edit Flow ───────────────────────────────────────────────────────
 
+type PayloadMode = "none" | "form-data" | "raw" | "auto-parse";
+type FormDataRow = { enabled: boolean; key: string; value: string; description: string };
 type PayloadField = { key: string; type: string; required: boolean; defaultValue: string; description: string };
 type MappingRow = { internalField: string; apiField: string; transform: string };
 
@@ -243,8 +245,25 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   );
 
   // Step 3 — Payload
+  // Detect saved mode from payloadSchema structure
+  const _savedSchema = editing?.payloadSchema as any[] | null;
+  const _savedMode: PayloadMode = !_savedSchema ? "none"
+    : _savedSchema[0]?._mode === "raw" ? "raw"
+    : _savedSchema[0]?._mode === "form-data" ? "form-data"
+    : _savedSchema[0]?._mode === "auto-parse" ? "auto-parse"
+    : "auto-parse";
+
+  const [payloadMode, setPayloadMode] = useState<PayloadMode>(_savedMode);
+  const [rawJson, setRawJson] = useState(
+    _savedMode === "raw" ? (_savedSchema?.[0]?.json || "{\n  \n}") : "{\n  \n}"
+  );
+  const [formDataRows, setFormDataRows] = useState<FormDataRow[]>(
+    _savedMode === "form-data"
+      ? (_savedSchema?.[0]?.rows || [{ enabled: true, key: "", value: "", description: "" }])
+      : [{ enabled: true, key: "", value: "", description: "" }]
+  );
   const [payloadFields, setPayloadFields] = useState<PayloadField[]>(
-    (editing?.payloadSchema as PayloadField[] | null) || []
+    _savedMode === "auto-parse" ? (_savedSchema as PayloadField[] || []) : []
   );
   const [sampleJson, setSampleJson] = useState("");
   const [parseError, setParseError] = useState("");
@@ -275,6 +294,14 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
     return null;
   }
 
+  function buildPayloadSchema() {
+    if (payloadMode === "none") return null;
+    if (payloadMode === "raw") return [{ _mode: "raw", json: rawJson }];
+    if (payloadMode === "form-data") return [{ _mode: "form-data", rows: formDataRows.filter(r => r.key) }];
+    if (payloadMode === "auto-parse") return payloadFields.length ? payloadFields : null;
+    return null;
+  }
+
   function handleSave() {
     if (!name || !baseUrl) {
       toast({ title: "Name and Base URL are required", variant: "destructive" });
@@ -286,7 +313,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
       name, description, baseUrl, endpoint, method,
       authType, authConfig: buildAuthConfig(),
       headers: Object.keys(headers).length ? headers : null,
-      payloadSchema: payloadFields.length ? payloadFields : null,
+      payloadSchema: buildPayloadSchema(),
       mappingConfig: mappingRows.length ? mappingRows : null,
     });
   }
@@ -332,6 +359,18 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
 
   function removePayloadField(i: number) {
     setPayloadFields(prev => prev.filter((_, idx) => idx !== i));
+  }
+
+  function addFormDataRow() {
+    setFormDataRows(prev => [...prev, { enabled: true, key: "", value: "", description: "" }]);
+  }
+
+  function updateFormDataRow(i: number, patch: Partial<FormDataRow>) {
+    setFormDataRows(prev => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r));
+  }
+
+  function removeFormDataRow(i: number) {
+    setFormDataRows(prev => prev.filter((_, idx) => idx !== i));
   }
 
   function addMappingRow() {
@@ -524,62 +563,196 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
 
           {/* Step 3 */}
           {step === 2 && (
-            <div className="space-y-5">
-              <div className="flex items-center gap-2 p-3 bg-muted/40 rounded-lg text-xs text-muted-foreground">
-                <Code2 className="w-4 h-4 shrink-0" /> Use <code className="font-mono bg-muted px-1 rounded">{"{{variable}}"}</code> syntax for dynamic values, e.g. <code className="font-mono bg-muted px-1 rounded">{"{{employee_id}}"}</code>
+            <div className="space-y-4">
+              {/* Mode selector — Postman-style radio row */}
+              <div className="flex items-center gap-5 pb-2 border-b">
+                {(["none", "form-data", "raw", "auto-parse"] as PayloadMode[]).map(m => (
+                  <label key={m} className="flex items-center gap-1.5 cursor-pointer select-none" data-testid={`radio-payload-${m}`}>
+                    <input
+                      type="radio"
+                      name="payloadMode"
+                      value={m}
+                      checked={payloadMode === m}
+                      onChange={() => setPayloadMode(m)}
+                      className="accent-primary"
+                    />
+                    <span className={`text-sm ${payloadMode === m ? "font-medium text-foreground" : "text-muted-foreground"}`}>
+                      {m === "auto-parse" ? "auto-parse" : m}
+                    </span>
+                  </label>
+                ))}
               </div>
 
-              {/* Parse from JSON */}
-              <div className="space-y-2">
-                <Label>Parse from Sample JSON</Label>
-                <Textarea
-                  data-testid="textarea-sample-json"
-                  placeholder={'{\n  "employee_id": "{{employee_id}}",\n  "amount": 5000\n}'}
-                  rows={5}
-                  value={sampleJson}
-                  onChange={e => { setSampleJson(e.target.value); setParseError(""); }}
-                  className="font-mono text-xs"
-                />
-                {parseError && <p className="text-xs text-destructive">{parseError}</p>}
-                <Button size="sm" variant="outline" onClick={parseSampleJson} data-testid="button-parse-json" disabled={!sampleJson.trim()}>
-                  <Layers className="w-4 h-4 mr-1" /> Auto-parse Fields
-                </Button>
-              </div>
+              {/* none */}
+              {payloadMode === "none" && (
+                <p className="text-sm text-muted-foreground py-6 text-center">No request body will be sent.</p>
+              )}
 
-              {/* Manual fields */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Payload Fields ({payloadFields.length})</Label>
-                  <Button size="sm" variant="outline" onClick={addPayloadField} data-testid="button-add-field">
-                    <Plus className="w-3 h-3 mr-1" /> Add Field
-                  </Button>
+              {/* form-data */}
+              {payloadMode === "form-data" && (
+                <div className="space-y-1">
+                  <div className="rounded-md border overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-muted/50 border-b">
+                          <th className="w-8 px-3 py-2 text-left font-medium text-muted-foreground"></th>
+                          <th className="px-3 py-2 text-left font-medium text-muted-foreground">Key</th>
+                          <th className="px-3 py-2 text-left font-medium text-muted-foreground">Value</th>
+                          <th className="px-3 py-2 text-left font-medium text-muted-foreground">Description</th>
+                          <th className="w-8"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {formDataRows.map((row, i) => (
+                          <tr key={i} className="border-b last:border-0 hover:bg-muted/20">
+                            <td className="px-3 py-1.5">
+                              <input
+                                type="checkbox"
+                                checked={row.enabled}
+                                onChange={e => updateFormDataRow(i, { enabled: e.target.checked })}
+                                className="accent-primary"
+                                data-testid={`checkbox-fd-enabled-${i}`}
+                              />
+                            </td>
+                            <td className="px-2 py-1">
+                              <Input
+                                value={row.key}
+                                onChange={e => updateFormDataRow(i, { key: e.target.value })}
+                                placeholder="Key"
+                                className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1"
+                                data-testid={`input-fd-key-${i}`}
+                              />
+                            </td>
+                            <td className="px-2 py-1">
+                              <Input
+                                value={row.value}
+                                onChange={e => updateFormDataRow(i, { value: e.target.value })}
+                                placeholder="Value"
+                                className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1"
+                                data-testid={`input-fd-value-${i}`}
+                              />
+                            </td>
+                            <td className="px-2 py-1">
+                              <Input
+                                value={row.description}
+                                onChange={e => updateFormDataRow(i, { description: e.target.value })}
+                                placeholder="Description"
+                                className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1 text-muted-foreground"
+                                data-testid={`input-fd-desc-${i}`}
+                              />
+                            </td>
+                            <td className="px-1 py-1">
+                              <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => removeFormDataRow(i)}>
+                                <Trash2 className="w-3 h-3 text-destructive" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                        {/* Empty add row */}
+                        <tr className="border-t bg-muted/10">
+                          <td className="px-3 py-1.5">
+                            <input type="checkbox" disabled className="opacity-30" />
+                          </td>
+                          <td colSpan={3} className="px-3 py-1.5">
+                            <button
+                              onClick={addFormDataRow}
+                              className="text-xs text-muted-foreground hover:text-foreground"
+                              data-testid="button-add-fd-row"
+                            >
+                              + Add row
+                            </button>
+                          </td>
+                          <td />
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="text-xs text-muted-foreground flex items-center gap-1 pt-1">
+                    <Code2 className="w-3 h-3" /> Use <code className="font-mono bg-muted px-1 rounded">{"{{variable}}"}</code> in values for dynamic substitution.
+                  </p>
                 </div>
-                {payloadFields.length === 0 && (
-                  <p className="text-xs text-muted-foreground py-4 text-center">No fields defined. Add manually or parse from JSON above.</p>
-                )}
+              )}
+
+              {/* raw — JSON editor */}
+              {payloadMode === "raw" && (
                 <div className="space-y-2">
-                  {payloadFields.map((f, i) => (
-                    <div key={i} className="grid grid-cols-12 gap-2 items-center p-2 border rounded-md">
-                      <Input className="col-span-3 text-xs" placeholder="field.key" value={f.key} onChange={e => updatePayloadField(i, { key: e.target.value })} data-testid={`input-field-key-${i}`} />
-                      <Select value={f.type} onValueChange={v => updatePayloadField(i, { type: v })}>
-                        <SelectTrigger className="col-span-2 text-xs"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {["string", "number", "boolean", "array", "object"].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                      <Input className="col-span-3 text-xs" placeholder="default value" value={f.defaultValue} onChange={e => updatePayloadField(i, { defaultValue: e.target.value })} data-testid={`input-field-default-${i}`} />
-                      <Input className="col-span-2 text-xs" placeholder="description" value={f.description} onChange={e => updatePayloadField(i, { description: e.target.value })} />
-                      <div className="col-span-1 flex items-center gap-1">
-                        <input type="checkbox" checked={f.required} onChange={e => updatePayloadField(i, { required: e.target.checked })} className="rounded" title="Required" />
-                        <span className="text-xs text-muted-foreground">Req</span>
-                      </div>
-                      <Button size="sm" variant="ghost" className="col-span-1" onClick={() => removePayloadField(i)}>
-                        <Trash2 className="w-3 h-3 text-destructive" />
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-muted-foreground flex items-center gap-1">
+                      <Code2 className="w-3 h-3" /> Use <code className="font-mono bg-muted px-1 rounded">{"{{variable}}"}</code> for dynamic values.
+                    </p>
+                    <Badge variant="outline" className="text-xs font-mono">JSON</Badge>
+                  </div>
+                  <div className="border rounded-md overflow-hidden">
+                    <div className="flex bg-muted/40 border-b px-3 py-1.5 text-xs text-muted-foreground font-mono gap-4">
+                      <span className="text-primary font-medium">JSON</span>
+                    </div>
+                    <Textarea
+                      data-testid="textarea-raw-json"
+                      rows={14}
+                      className="font-mono text-xs resize-none border-0 rounded-none focus-visible:ring-0 p-4 leading-relaxed"
+                      value={rawJson}
+                      onChange={e => setRawJson(e.target.value)}
+                      placeholder={'{\n  "employee_id": "{{employee_id}}",\n  "amount": 5000,\n  "currency": "INR"\n}'}
+                      spellCheck={false}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* auto-parse */}
+              {payloadMode === "auto-parse" && (
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <Label>Paste Sample JSON to Auto-parse</Label>
+                    <Textarea
+                      data-testid="textarea-sample-json"
+                      placeholder={'{\n  "employee_id": "{{employee_id}}",\n  "amount": 5000\n}'}
+                      rows={5}
+                      value={sampleJson}
+                      onChange={e => { setSampleJson(e.target.value); setParseError(""); }}
+                      className="font-mono text-xs"
+                    />
+                    {parseError && <p className="text-xs text-destructive">{parseError}</p>}
+                    <Button size="sm" variant="outline" onClick={parseSampleJson} data-testid="button-parse-json" disabled={!sampleJson.trim()}>
+                      <Layers className="w-4 h-4 mr-1" /> Auto-parse Fields
+                    </Button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label>Parsed Fields ({payloadFields.length})</Label>
+                      <Button size="sm" variant="outline" onClick={addPayloadField} data-testid="button-add-field">
+                        <Plus className="w-3 h-3 mr-1" /> Add Field
                       </Button>
                     </div>
-                  ))}
+                    {payloadFields.length === 0 && (
+                      <p className="text-xs text-muted-foreground py-4 text-center">No fields yet — paste a sample JSON above and click Auto-parse, or add manually.</p>
+                    )}
+                    <div className="space-y-2">
+                      {payloadFields.map((f, i) => (
+                        <div key={i} className="grid grid-cols-12 gap-2 items-center p-2 border rounded-md">
+                          <Input className="col-span-3 text-xs" placeholder="field.key" value={f.key} onChange={e => updatePayloadField(i, { key: e.target.value })} data-testid={`input-field-key-${i}`} />
+                          <Select value={f.type} onValueChange={v => updatePayloadField(i, { type: v })}>
+                            <SelectTrigger className="col-span-2 text-xs"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              {["string", "number", "boolean", "array", "object"].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                          <Input className="col-span-3 text-xs" placeholder="default value" value={f.defaultValue} onChange={e => updatePayloadField(i, { defaultValue: e.target.value })} data-testid={`input-field-default-${i}`} />
+                          <Input className="col-span-2 text-xs" placeholder="description" value={f.description} onChange={e => updatePayloadField(i, { description: e.target.value })} />
+                          <div className="col-span-1 flex items-center gap-1">
+                            <input type="checkbox" checked={f.required} onChange={e => updatePayloadField(i, { required: e.target.checked })} className="rounded" title="Required" />
+                            <span className="text-xs text-muted-foreground">Req</span>
+                          </div>
+                          <Button size="sm" variant="ghost" className="col-span-1" onClick={() => removePayloadField(i)}>
+                            <Trash2 className="w-3 h-3 text-destructive" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
