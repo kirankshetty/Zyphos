@@ -476,8 +476,9 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
               {/* URL Preview */}
               {(baseUrl || endpoint) && (() => {
                 const activeQP = queryParams.filter(p => p.enabled && p.key);
+                const separator = (baseUrl + endpoint).includes("?") ? "&" : "?";
                 const qs = activeQP.length
-                  ? "?" + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
+                  ? separator + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
                   : "";
                 return (
                   <div className="flex items-center gap-2 px-3 py-2 bg-muted/50 rounded-md border font-mono text-xs overflow-x-auto">
@@ -1012,7 +1013,8 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
         payload: parsedPayload,
         queryParams: activeParams.length ? activeParams : undefined,
       });
-      setResult(res);
+      const data = await res.json();
+      setResult(data);
     } catch (err: any) {
       setResult({ error: err.message });
     } finally {
@@ -1094,8 +1096,9 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
           {/* Live URL preview */}
           {(() => {
             const activeQP = testerParams.filter(p => p.enabled && p.key);
+            const separator = (baseUrl + endpoint).includes("?") ? "&" : "?";
             const qs = activeQP.length
-              ? "?" + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
+              ? separator + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
               : "";
             return (baseUrl || endpoint) ? (
               <div className="flex items-center gap-2 px-3 py-2 bg-muted/50 rounded-md border font-mono text-xs overflow-x-auto">
