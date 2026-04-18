@@ -797,6 +797,16 @@ export type PayItem = typeof payItems.$inferSelect;
 export { conversations, messages } from "./models/chat";
 
 // ─── Integrators ─────────────────────────────────────────────────────────────
+export const integrationFolders = pgTable("integration_folders", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  parentId: varchar("parent_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertIntegrationFolderSchema = createInsertSchema(integrationFolders).omit({ id: true, createdAt: true });
+export type InsertIntegrationFolder = z.infer<typeof insertIntegrationFolderSchema>;
+export type IntegrationFolder = typeof integrationFolders.$inferSelect;
+
 export const integrations = pgTable("integrations", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
@@ -806,6 +816,7 @@ export const integrations = pgTable("integrations", {
   authConfig: jsonb("auth_config").$type<Record<string, any>>(),
   method: text("method").notNull().default("GET"),       // GET | POST | PUT | DELETE | PATCH
   endpoint: text("endpoint").notNull().default("/"),
+  folderId: varchar("folder_id"),
   headers: jsonb("headers").$type<Record<string, string>>(),
   queryParams: jsonb("query_params").$type<Array<{ enabled: boolean; key: string; value: string; description: string }>>(),
   payloadSchema: jsonb("payload_schema").$type<any[]>(),  // array of field definitions

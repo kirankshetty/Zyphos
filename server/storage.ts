@@ -9,7 +9,8 @@ import {
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
   salaryAdvances, payrollAdjustments, commandCentreInstructions,
   employeePayComponents, payTransactions, payItems,
-  integrations, integrationLogs,
+  integrationFolders, integrations, integrationLogs,
+  type IntegrationFolder, type InsertIntegrationFolder,
   type Integration, type InsertIntegration,
   type IntegrationLog, type InsertIntegrationLog,
   type CommandCentreInstructions,
@@ -283,6 +284,12 @@ export interface IStorage {
   getPayItemsByTransaction(payTransactionId: string): Promise<PayItem[]>;
   getPayItemsByEmployee(employeeId: string, companyId: string, payMonth?: string, payYear?: number): Promise<PayItem[]>;
   upsertPayItems(items: InsertPayItem[]): Promise<PayItem[]>;
+
+  // Integration Folders
+  getFolders(): Promise<IntegrationFolder[]>;
+  createFolder(data: InsertIntegrationFolder): Promise<IntegrationFolder>;
+  updateFolder(id: string, data: Partial<InsertIntegrationFolder>): Promise<IntegrationFolder | undefined>;
+  deleteFolder(id: string): Promise<void>;
 
   // Integrations
   getIntegrations(): Promise<Integration[]>;
@@ -1258,6 +1265,28 @@ export class DatabaseStorage implements IStorage {
       inserted.push(row);
     }
     return inserted;
+  }
+
+  // ── Integration Folders ───────────────────────────────────────────────────────
+
+  async getFolders(): Promise<IntegrationFolder[]> {
+    return db.select().from(integrationFolders).orderBy(integrationFolders.name);
+  }
+
+  async createFolder(data: InsertIntegrationFolder): Promise<IntegrationFolder> {
+    const [row] = await db.insert(integrationFolders).values(data).returning();
+    return row;
+  }
+
+  async updateFolder(id: string, data: Partial<InsertIntegrationFolder>): Promise<IntegrationFolder | undefined> {
+    const [row] = await db.update(integrationFolders).set(data).where(eq(integrationFolders.id, id)).returning();
+    return row;
+  }
+
+  async deleteFolder(id: string): Promise<void> {
+    // Unassign integrations in this folder before deleting
+    await db.update(integrations).set({ folderId: null }).where(eq(integrations.folderId, id));
+    await db.delete(integrationFolders).where(eq(integrationFolders.id, id));
   }
 
   // ── Integrations ─────────────────────────────────────────────────────────────

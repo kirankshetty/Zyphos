@@ -6366,6 +6366,36 @@ Rules:
 
   // ─── Integrators ─────────────────────────────────────────────────────────────
 
+  // ── Integration Folders ────────────────────────────────────────────────────
+  app.get("/api/integration-folders", requireAdmin, async (req, res) => {
+    try { res.json(await storage.getFolders()); }
+    catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
+  app.post("/api/integration-folders", requireAdmin, async (req, res) => {
+    try {
+      const { name, parentId } = req.body;
+      if (!name?.trim()) return res.status(400).json({ message: "name is required" });
+      const folder = await storage.createFolder({ name: name.trim(), parentId: parentId || null });
+      res.status(201).json(folder);
+    } catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
+  app.patch("/api/integration-folders/:id", requireAdmin, async (req, res) => {
+    try {
+      const folder = await storage.updateFolder(req.params.id, req.body);
+      if (!folder) return res.status(404).json({ message: "Folder not found" });
+      res.json(folder);
+    } catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
+  app.delete("/api/integration-folders/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteFolder(req.params.id);
+      res.json({ success: true });
+    } catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
   app.get("/api/integrations", requireAdmin, async (req, res) => {
     try {
       const list = await storage.getIntegrations();
@@ -6388,7 +6418,7 @@ Rules:
 
   app.post("/api/integrations", requireAdmin, async (req, res) => {
     try {
-      const { name, description, baseUrl, authType, authConfig, method, endpoint, headers, payloadSchema, responseSchema, mappingConfig, status } = req.body;
+      const { name, description, baseUrl, authType, authConfig, method, endpoint, headers, queryParams, payloadSchema, responseSchema, mappingConfig, status, folderId } = req.body;
       if (!name || !baseUrl) return res.status(400).json({ message: "name and baseUrl are required" });
       const validMethods = ["GET", "POST", "PUT", "DELETE", "PATCH"];
       if (method && !validMethods.includes(method)) return res.status(400).json({ message: "Invalid method" });
@@ -6397,8 +6427,10 @@ Rules:
       const integration = await storage.createIntegration({
         name, description, baseUrl, authType: authType || "none", authConfig: authConfig || null,
         method: method || "GET", endpoint: endpoint || "/", headers: headers || null,
+        queryParams: queryParams || null,
         payloadSchema: payloadSchema || null, responseSchema: responseSchema || null,
         mappingConfig: mappingConfig || null, status: status || "active",
+        folderId: folderId || null,
         createdBy: req.session.userId,
       });
       res.status(201).json(integration);

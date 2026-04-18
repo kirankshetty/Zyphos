@@ -19,11 +19,15 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import {
-  Plug, Plus, Pencil, Trash2, Play, Send, ChevronRight, ChevronLeft,
+  Plug, Plus, Pencil, Trash2, Play, Send, ChevronRight, ChevronLeft, ChevronDown,
   LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
   XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
+  Folder, FolderOpen, FolderPlus, FolderInput, MoreHorizontal,
 } from "lucide-react";
-import type { Integration } from "@shared/schema";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { Integration, IntegrationFolder } from "@shared/schema";
 
 type SubView = "dashboard" | "create" | "tester" | "embedding";
 
@@ -95,107 +99,365 @@ export default function IntegratorsPage() {
   );
 }
 
+// ─── Folder Tree Helpers ─────────────────────────────────────────────────────
+
+type FolderNode = IntegrationFolder & { children: FolderNode[]; directCount: number; totalCount: number };
+
+function buildFolderTree(folders: IntegrationFolder[], integrations: Integration[], parentId: string | null = null): FolderNode[] {
+  return folders
+    .filter(f => (f.parentId ?? null) === parentId)
+    .map(f => {
+      const children = buildFolderTree(folders, integrations, f.id);
+      const directCount = integrations.filter(i => i.folderId === f.id).length;
+      const totalCount = directCount + children.reduce((s, c) => s + c.totalCount, 0);
+      return { ...f, children, directCount, totalCount };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function FolderTreeItem({
+  node, selectedId, onSelect, depth, onRename, onDelete, onNewChild,
+}: {
+  node: FolderNode; selectedId: string | null; onSelect: (id: string) => void;
+  depth: number; onRename: (id: string, name: string) => void;
+  onDelete: (id: string) => void; onNewChild: (parentId: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(node.name);
+  const isSelected = selectedId === node.id;
+
+  function commitRename() {
+    if (draft.trim() && draft.trim() !== node.name) onRename(node.id, draft.trim());
+    else setDraft(node.name);
+    setEditing(false);
+  }
+
+  return (
+    <div>
+      <div
+        style={{ paddingLeft: `${depth * 14 + 6}px` }}
+        className={`group flex items-center gap-1.5 py-1 pr-1 rounded-md cursor-pointer text-xs transition-colors ${
+          isSelected ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted text-foreground"
+        }`}
+        onClick={() => !editing && onSelect(node.id)}
+        data-testid={`folder-item-${node.id}`}
+      >
+        {node.children.length > 0 ? (
+          <button className="shrink-0" onClick={e => { e.stopPropagation(); setExpanded(x => !x); }}>
+            <ChevronRight className={`w-3 h-3 transition-transform ${expanded ? "rotate-90" : ""}`} />
+          </button>
+        ) : <span className="w-3 shrink-0" />}
+        {isSelected
+          ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-primary" />
+          : <Folder className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />}
+        {editing ? (
+          <input
+            className="flex-1 bg-transparent border-b border-primary outline-none text-xs"
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={e => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") { setDraft(node.name); setEditing(false); } }}
+            autoFocus
+            onClick={e => e.stopPropagation()}
+            data-testid={`input-folder-rename-${node.id}`}
+          />
+        ) : (
+          <span className="flex-1 truncate">{node.name}</span>
+        )}
+        {node.totalCount > 0 && !editing && (
+          <span className="ml-1 text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full shrink-0">{node.totalCount}</span>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              className="shrink-0 opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-muted-foreground/20"
+              onClick={e => e.stopPropagation()}
+              data-testid={`button-folder-menu-${node.id}`}
+            >
+              <MoreHorizontal className="w-3 h-3" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-40">
+            <DropdownMenuItem onClick={e => { e.stopPropagation(); setDraft(node.name); setEditing(true); }} data-testid={`menu-rename-${node.id}`}>
+              <Pencil className="w-3.5 h-3.5 mr-2" /> Rename
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={e => { e.stopPropagation(); onNewChild(node.id); }} data-testid={`menu-subfolder-${node.id}`}>
+              <FolderPlus className="w-3.5 h-3.5 mr-2" /> Add Subfolder
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={e => { e.stopPropagation(); onDelete(node.id); }} data-testid={`menu-delete-folder-${node.id}`}>
+              <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {expanded && node.children.map(c => (
+        <FolderTreeItem key={c.id} node={c} selectedId={selectedId} onSelect={onSelect}
+          depth={depth + 1} onRename={onRename} onDelete={onDelete} onNewChild={onNewChild} />
+      ))}
+    </div>
+  );
+}
+
 // ─── Dashboard View ──────────────────────────────────────────────────────────
 
 function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onCreateNew: () => void }) {
   const { toast } = useToast();
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null); // null = All
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [movingIntg, setMovingIntg] = useState<Integration | null>(null);
+  const [newFolderParentId, setNewFolderParentId] = useState<string | null | undefined>(undefined); // undefined = not creating
+  const [newFolderName, setNewFolderName] = useState("");
+  const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
 
   const { data: integrations = [], isLoading } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
+  const { data: folders = [] } = useQuery<IntegrationFolder[]>({ queryKey: ["/api/integration-folders"] });
 
+  const folderTree = buildFolderTree(folders, integrations);
+  const unfiledCount = integrations.filter(i => !i.folderId).length;
+
+  const visibleIntegrations = selectedFolderId === null
+    ? integrations
+    : selectedFolderId === "__unfiled__"
+    ? integrations.filter(i => !i.folderId)
+    : integrations.filter(i => i.folderId === selectedFolderId);
+
+  const selectedFolderName = selectedFolderId === null ? "All Integrations"
+    : selectedFolderId === "__unfiled__" ? "Unfiled"
+    : folders.find(f => f.id === selectedFolderId)?.name || "Folder";
+
+  // ── Mutations ──
   const deleteMutation = useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/integrations/${id}`),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/integrations"] }); toast({ title: "Integration deleted" }); setDeletingId(null); },
+    onError: (err: any) => toast({ title: "Delete failed", description: err.message, variant: "destructive" }),
+  });
+
+  const moveMutation = useMutation({
+    mutationFn: ({ id, folderId }: { id: string; folderId: string | null }) =>
+      apiRequest("PATCH", `/api/integrations/${id}`, { folderId }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/integrations"] }); toast({ title: "Moved to folder" }); setMovingIntg(null); },
+    onError: (err: any) => toast({ title: "Move failed", description: err.message, variant: "destructive" }),
+  });
+
+  const createFolderMutation = useMutation({
+    mutationFn: (data: { name: string; parentId: string | null }) =>
+      apiRequest("POST", "/api/integration-folders", data),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/integration-folders"] }); toast({ title: "Folder created" }); setNewFolderParentId(undefined); setNewFolderName(""); },
+    onError: (err: any) => toast({ title: "Failed to create folder", description: err.message, variant: "destructive" }),
+  });
+
+  const renameFolderMutation = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      apiRequest("PATCH", `/api/integration-folders/${id}`, { name }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/integration-folders"] }); },
+    onError: (err: any) => toast({ title: "Rename failed", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteFolderMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/integration-folders/${id}`),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/integration-folders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/integrations"] });
-      toast({ title: "Integration deleted" });
-      setDeletingId(null);
+      toast({ title: "Folder deleted" });
+      if (selectedFolderId === deletingFolderId) setSelectedFolderId(null);
+      setDeletingFolderId(null);
     },
     onError: (err: any) => toast({ title: "Delete failed", description: err.message, variant: "destructive" }),
   });
 
+  function handleNewFolder(parentId: string | null = null) {
+    setNewFolderParentId(parentId);
+    setNewFolderName("");
+  }
+
+  function submitNewFolder() {
+    if (!newFolderName.trim()) return;
+    createFolderMutation.mutate({ name: newFolderName.trim(), parentId: newFolderParentId ?? null });
+  }
+
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold" data-testid="text-page-title">Integration Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Manage all API integrations in one place</p>
+    <div className="flex h-full overflow-hidden">
+      {/* ── Folder Tree Pane ── */}
+      <aside className="w-56 border-r bg-muted/20 flex flex-col overflow-y-auto shrink-0">
+        <div className="p-3 pb-2 border-b">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Folders</span>
+            <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => handleNewFolder(null)} data-testid="button-new-root-folder">
+              <FolderPlus className="w-3.5 h-3.5" />
+            </Button>
+          </div>
         </div>
-        <Button data-testid="button-create-integration" onClick={onCreateNew}>
-          <Plus className="w-4 h-4 mr-2" /> New Integration
-        </Button>
+
+        <div className="p-2 space-y-0.5 flex-1">
+          {/* All */}
+          <button
+            className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+              selectedFolderId === null ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted text-foreground"
+            }`}
+            onClick={() => setSelectedFolderId(null)}
+            data-testid="folder-all"
+          >
+            <Globe className="w-3.5 h-3.5 shrink-0" />
+            <span className="flex-1 text-left">All Integrations</span>
+            {integrations.length > 0 && (
+              <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full">{integrations.length}</span>
+            )}
+          </button>
+
+          {/* Unfiled */}
+          {unfiledCount > 0 && (
+            <button
+              className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors ${
+                selectedFolderId === "__unfiled__" ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted text-muted-foreground"
+              }`}
+              onClick={() => setSelectedFolderId("__unfiled__")}
+              data-testid="folder-unfiled"
+            >
+              <Folder className="w-3.5 h-3.5 shrink-0" />
+              <span className="flex-1 text-left">Unfiled</span>
+              <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded-full">{unfiledCount}</span>
+            </button>
+          )}
+
+          {/* Folder tree */}
+          {folderTree.length > 0 && <div className="border-t my-1.5" />}
+          {folderTree.map(node => (
+            <FolderTreeItem
+              key={node.id}
+              node={node}
+              selectedId={selectedFolderId}
+              onSelect={setSelectedFolderId}
+              depth={0}
+              onRename={(id, name) => renameFolderMutation.mutate({ id, name })}
+              onDelete={id => setDeletingFolderId(id)}
+              onNewChild={pid => handleNewFolder(pid)}
+            />
+          ))}
+
+          {/* Inline new folder input */}
+          {newFolderParentId !== undefined && (
+            <div className="flex items-center gap-1 mt-1 pl-1">
+              <Folder className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <input
+                autoFocus
+                value={newFolderName}
+                onChange={e => setNewFolderName(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") submitNewFolder(); if (e.key === "Escape") setNewFolderParentId(undefined); }}
+                onBlur={() => { if (newFolderName.trim()) submitNewFolder(); else setNewFolderParentId(undefined); }}
+                placeholder="Folder name"
+                className="flex-1 text-xs bg-transparent border-b border-primary outline-none py-0.5"
+                data-testid="input-new-folder-name"
+              />
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* ── Main Content Pane ── */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="p-5 pb-4 flex items-center justify-between border-b shrink-0">
+          <div>
+            <h1 className="text-xl font-semibold flex items-center gap-2" data-testid="text-page-title">
+              {selectedFolderId && selectedFolderId !== "__unfiled__"
+                ? <FolderOpen className="w-5 h-5 text-primary" />
+                : <Globe className="w-5 h-5 text-primary" />}
+              {selectedFolderName}
+              <Badge variant="secondary" className="text-xs ml-1">{visibleIntegrations.length}</Badge>
+            </h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {selectedFolderId === null ? "All API integrations across all folders" :
+               selectedFolderId === "__unfiled__" ? "Integrations not yet assigned to a folder" :
+               "Integrations in this folder"}
+            </p>
+          </div>
+          <Button data-testid="button-create-integration" onClick={onCreateNew}>
+            <Plus className="w-4 h-4 mr-2" /> New Integration
+          </Button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">
+          {isLoading ? (
+            <div className="space-y-3">{[1, 2, 3].map(i => <Skeleton key={i} className="h-14 w-full" />)}</div>
+          ) : visibleIntegrations.length === 0 ? (
+            <div className="text-center py-16 text-muted-foreground">
+              <Folder className="w-12 h-12 mx-auto mb-4 opacity-30" />
+              <p className="text-sm">No integrations here.</p>
+              <Button className="mt-4" variant="outline" onClick={onCreateNew}>
+                <Plus className="w-4 h-4 mr-2" /> Create Integration
+              </Button>
+            </div>
+          ) : (
+            <div className="rounded-md border overflow-hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Method</TableHead>
+                    <TableHead>Base URL</TableHead>
+                    <TableHead>Auth</TableHead>
+                    <TableHead>Folder</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visibleIntegrations.map((intg) => (
+                    <TableRow key={intg.id} data-testid={`row-integration-${intg.id}`}>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium" data-testid={`text-name-${intg.id}`}>{intg.name}</p>
+                          {intg.description && <p className="text-xs text-muted-foreground">{intg.description}</p>}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className={`px-2 py-0.5 rounded text-xs font-bold font-mono ${METHOD_COLORS[intg.method] || "bg-muted"}`}>
+                          {intg.method}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-xs font-mono text-muted-foreground truncate max-w-[180px] block">{intg.baseUrl}{intg.endpoint}</span>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="capitalize text-xs">{intg.authType}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        {intg.folderId
+                          ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><Folder className="w-3 h-3" />{folders.find(f => f.id === intg.folderId)?.name || "—"}</span>
+                          : <span className="text-xs text-muted-foreground/50">—</span>}
+                      </TableCell>
+                      <TableCell>
+                        {intg.status === "active"
+                          ? <Badge className="bg-emerald-600 text-white text-xs">Active</Badge>
+                          : <Badge variant="secondary" className="text-xs">Inactive</Badge>}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" data-testid={`button-test-${intg.id}`} onClick={() => onTest(intg)} title="Test">
+                            <Play className="w-4 h-4" />
+                          </Button>
+                          <Button size="sm" variant="ghost" data-testid={`button-edit-${intg.id}`} onClick={() => onEdit(intg)} title="Edit">
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                          <Button size="sm" variant="ghost" data-testid={`button-move-${intg.id}`} onClick={() => setMovingIntg(intg)} title="Move to folder">
+                            <FolderInput className="w-4 h-4" />
+                          </Button>
+                          <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" data-testid={`button-delete-${intg.id}`} onClick={() => setDeletingId(intg.id)}>
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </div>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map(i => <Skeleton key={i} className="h-20 w-full" />)}
-        </div>
-      ) : integrations.length === 0 ? (
-        <Card className="text-center py-16">
-          <CardContent>
-            <Globe className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-            <p className="text-muted-foreground">No integrations yet. Create your first one.</p>
-            <Button className="mt-4" onClick={onCreateNew}><Plus className="w-4 h-4 mr-2" /> Create Integration</Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="rounded-md border overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead>Base URL</TableHead>
-                <TableHead>Auth</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {integrations.map((intg) => (
-                <TableRow key={intg.id} data-testid={`row-integration-${intg.id}`}>
-                  <TableCell>
-                    <div>
-                      <p className="font-medium" data-testid={`text-name-${intg.id}`}>{intg.name}</p>
-                      {intg.description && <p className="text-xs text-muted-foreground">{intg.description}</p>}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className={`px-2 py-0.5 rounded text-xs font-bold font-mono ${METHOD_COLORS[intg.method] || "bg-muted"}`}>
-                      {intg.method}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-xs font-mono text-muted-foreground truncate max-w-[200px] block">{intg.baseUrl}{intg.endpoint}</span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="capitalize text-xs">{intg.authType}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    {intg.status === "active"
-                      ? <Badge className="bg-emerald-600 text-white text-xs">Active</Badge>
-                      : <Badge variant="secondary" className="text-xs">Inactive</Badge>}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="ghost" data-testid={`button-test-${intg.id}`} onClick={() => onTest(intg)}>
-                        <Play className="w-4 h-4" />
-                      </Button>
-                      <Button size="sm" variant="ghost" data-testid={`button-edit-${intg.id}`} onClick={() => onEdit(intg)}>
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                      <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" data-testid={`button-delete-${intg.id}`} onClick={() => setDeletingId(intg.id)}>
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      {/* Delete confirmation dialog */}
+      {/* ── Delete Integration Dialog ── */}
       <Dialog open={!!deletingId} onOpenChange={(o) => !o && setDeletingId(null)}>
         <DialogContent>
           <DialogHeader><DialogTitle>Delete Integration</DialogTitle></DialogHeader>
@@ -208,7 +470,61 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ── Delete Folder Confirmation ── */}
+      <Dialog open={!!deletingFolderId} onOpenChange={(o) => !o && setDeletingFolderId(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Delete Folder</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">This will delete the folder. Any integrations inside will be moved to Unfiled. This cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeletingFolderId(null)}>Cancel</Button>
+            <Button variant="destructive" data-testid="button-confirm-delete-folder"
+              onClick={() => deletingFolderId && deleteFolderMutation.mutate(deletingFolderId)}
+              disabled={deleteFolderMutation.isPending}>
+              {deleteFolderMutation.isPending ? "Deleting..." : "Delete Folder"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Move to Folder Dialog ── */}
+      <Dialog open={!!movingIntg} onOpenChange={(o) => !o && setMovingIntg(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Move to Folder</DialogTitle></DialogHeader>
+          <p className="text-sm font-medium mb-3">{movingIntg?.name}</p>
+          <div className="space-y-1 max-h-64 overflow-y-auto">
+            <button
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm hover:bg-muted transition-colors ${!movingIntg?.folderId ? "bg-primary/10 text-primary" : ""}`}
+              onClick={() => movingIntg && moveMutation.mutate({ id: movingIntg.id, folderId: null })}
+              data-testid="move-to-unfiled"
+            >
+              <Folder className="w-4 h-4 text-muted-foreground" /> Unfiled (no folder)
+            </button>
+            {folderTree.map(node => <MoveToFolderItem key={node.id} node={node} currentFolderId={movingIntg?.folderId ?? null} onMove={fid => movingIntg && moveMutation.mutate({ id: movingIntg.id, folderId: fid })} depth={0} />)}
+          </div>
+          {moveMutation.isPending && <p className="text-xs text-muted-foreground text-center">Moving...</p>}
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+function MoveToFolderItem({ node, currentFolderId, onMove, depth }: { node: FolderNode; currentFolderId: string | null; onMove: (id: string) => void; depth: number }) {
+  const isActive = currentFolderId === node.id;
+  return (
+    <>
+      <button
+        style={{ paddingLeft: `${depth * 16 + 12}px` }}
+        className={`w-full flex items-center gap-2 py-2 pr-3 rounded-md text-sm hover:bg-muted transition-colors ${isActive ? "bg-primary/10 text-primary" : ""}`}
+        onClick={() => !isActive && onMove(node.id)}
+        data-testid={`move-to-${node.id}`}
+      >
+        <Folder className="w-4 h-4 shrink-0 text-muted-foreground" />
+        {node.name}
+        {isActive && <CheckCircle2 className="w-3.5 h-3.5 ml-auto text-primary" />}
+      </button>
+      {node.children.map(c => <MoveToFolderItem key={c.id} node={c} currentFolderId={currentFolderId} onMove={onMove} depth={depth + 1} />)}
+    </>
   );
 }
 
@@ -229,6 +545,9 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl || "");
   const [endpoint, setEndpoint] = useState(editing?.endpoint || "/");
   const [method, setMethod] = useState(editing?.method || "GET");
+  const [wizardFolderId, setWizardFolderId] = useState<string>(editing?.folderId || "");
+
+  const { data: wizardFolders = [] } = useQuery<IntegrationFolder[]>({ queryKey: ["/api/integration-folders"] });
 
   // Step 2 — Auth
   const [authType, setAuthType] = useState(editing?.authType || "none");
@@ -322,6 +641,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
       queryParams: activeParams.length ? activeParams : null,
       payloadSchema: buildPayloadSchema(),
       mappingConfig: mappingRows.length ? mappingRows : null,
+      folderId: wizardFolderId || null,
     });
   }
 
@@ -457,6 +777,16 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
                 <div className="space-y-1.5 col-span-2">
                   <Label>Base URL *</Label>
                   <Input data-testid="input-base-url" placeholder="https://api.example.com" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Folder <span className="text-muted-foreground text-xs">(optional)</span></Label>
+                  <Select value={wizardFolderId} onValueChange={setWizardFolderId}>
+                    <SelectTrigger data-testid="select-folder"><SelectValue placeholder="No folder" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="">No folder (Unfiled)</SelectItem>
+                      {wizardFolders.map(f => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <Label>HTTP Method</Label>
