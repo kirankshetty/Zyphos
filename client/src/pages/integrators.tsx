@@ -947,6 +947,34 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   );
 }
 
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function derivePayloadText(schema: any[] | null | undefined): string {
+  if (!schema || schema.length === 0) return "{}";
+  const first = schema[0];
+  if (first?._mode === "none") return "{}";
+  if (first?._mode === "raw") return first.json || "{}";
+  if (first?._mode === "form-data") {
+    const rows: FormDataRow[] = first.rows || [];
+    const obj: Record<string, string> = {};
+    rows.filter(r => r.enabled && r.key).forEach(r => { obj[r.key] = r.value; });
+    return JSON.stringify(obj, null, 2);
+  }
+  // auto-parse: schema is array of PayloadField
+  const obj: Record<string, any> = {};
+  schema.forEach((f: PayloadField) => {
+    if (!f.key) return;
+    if (f.defaultValue) {
+      obj[f.key] = f.type === "number" ? Number(f.defaultValue) || f.defaultValue
+        : f.type === "boolean" ? f.defaultValue === "true"
+        : f.defaultValue;
+    } else {
+      obj[f.key] = `{{${f.key}}}`;
+    }
+  });
+  return Object.keys(obj).length ? JSON.stringify(obj, null, 2) : "{}";
+}
+
 // ─── API Tester ───────────────────────────────────────────────────────────────
 
 function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
@@ -960,7 +988,7 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
   const [authType, setAuthType] = useState(preloaded?.authType || "none");
   const [bearerToken, setBearerToken] = useState("");
   const [headersText, setHeadersText] = useState(preloaded?.headers ? JSON.stringify(preloaded.headers, null, 2) : "{}");
-  const [payloadText, setPayloadText] = useState("{}");
+  const [payloadText, setPayloadText] = useState(() => derivePayloadText(preloaded?.payloadSchema as any[] | null));
   const [testerParams, setTesterParams] = useState<FormDataRow[]>(
     preloaded?.queryParams || [{ enabled: true, key: "", value: "", description: "" }]
   );
@@ -977,7 +1005,7 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
     setMethod(intg.method);
     setAuthType(intg.authType);
     setHeadersText(intg.headers ? JSON.stringify(intg.headers, null, 2) : "{}");
-    setPayloadText("{}");
+    setPayloadText(derivePayloadText(intg.payloadSchema as any[] | null));
     setTesterParams(intg.queryParams || [{ enabled: true, key: "", value: "", description: "" }]);
   }
 
