@@ -9,6 +9,9 @@ import {
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
   salaryAdvances, payrollAdjustments, commandCentreInstructions,
   employeePayComponents, payTransactions, payItems,
+  integrations, integrationLogs,
+  type Integration, type InsertIntegration,
+  type IntegrationLog, type InsertIntegrationLog,
   type CommandCentreInstructions,
   type EmployeePayComponent, type InsertEmployeePayComponent,
   type PayTransaction, type InsertPayTransaction,
@@ -280,6 +283,17 @@ export interface IStorage {
   getPayItemsByTransaction(payTransactionId: string): Promise<PayItem[]>;
   getPayItemsByEmployee(employeeId: string, companyId: string, payMonth?: string, payYear?: number): Promise<PayItem[]>;
   upsertPayItems(items: InsertPayItem[]): Promise<PayItem[]>;
+
+  // Integrations
+  getIntegrations(): Promise<Integration[]>;
+  getIntegration(id: string): Promise<Integration | undefined>;
+  createIntegration(integration: InsertIntegration): Promise<Integration>;
+  updateIntegration(id: string, data: Partial<InsertIntegration>): Promise<Integration | undefined>;
+  deleteIntegration(id: string): Promise<void>;
+
+  // Integration Logs
+  getIntegrationLogs(integrationId?: string): Promise<IntegrationLog[]>;
+  createIntegrationLog(log: InsertIntegrationLog): Promise<IntegrationLog>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1244,6 +1258,50 @@ export class DatabaseStorage implements IStorage {
       inserted.push(row);
     }
     return inserted;
+  }
+
+  // ── Integrations ─────────────────────────────────────────────────────────────
+
+  async getIntegrations(): Promise<Integration[]> {
+    return db.select().from(integrations).orderBy(desc(integrations.createdAt));
+  }
+
+  async getIntegration(id: string): Promise<Integration | undefined> {
+    const [row] = await db.select().from(integrations).where(eq(integrations.id, id));
+    return row;
+  }
+
+  async createIntegration(integration: InsertIntegration): Promise<Integration> {
+    const [row] = await db.insert(integrations).values(integration).returning();
+    return row;
+  }
+
+  async updateIntegration(id: string, data: Partial<InsertIntegration>): Promise<Integration | undefined> {
+    const [row] = await db.update(integrations)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(integrations.id, id))
+      .returning();
+    return row;
+  }
+
+  async deleteIntegration(id: string): Promise<void> {
+    await db.delete(integrations).where(eq(integrations.id, id));
+  }
+
+  // ── Integration Logs ─────────────────────────────────────────────────────────
+
+  async getIntegrationLogs(integrationId?: string): Promise<IntegrationLog[]> {
+    if (integrationId) {
+      return db.select().from(integrationLogs)
+        .where(eq(integrationLogs.integrationId, integrationId))
+        .orderBy(desc(integrationLogs.createdAt));
+    }
+    return db.select().from(integrationLogs).orderBy(desc(integrationLogs.createdAt));
+  }
+
+  async createIntegrationLog(log: InsertIntegrationLog): Promise<IntegrationLog> {
+    const [row] = await db.insert(integrationLogs).values(log).returning();
+    return row;
   }
 }
 

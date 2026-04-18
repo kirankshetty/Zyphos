@@ -795,3 +795,45 @@ export type InsertPayItem = z.infer<typeof insertPayItemSchema>;
 export type PayItem = typeof payItems.$inferSelect;
 
 export { conversations, messages } from "./models/chat";
+
+// ─── Integrators ─────────────────────────────────────────────────────────────
+export const integrations = pgTable("integrations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  description: text("description"),
+  baseUrl: text("base_url").notNull(),
+  authType: text("auth_type").notNull().default("none"), // none | api_key | bearer | oauth2
+  authConfig: jsonb("auth_config").$type<Record<string, any>>(),
+  method: text("method").notNull().default("GET"),       // GET | POST | PUT | DELETE | PATCH
+  endpoint: text("endpoint").notNull().default("/"),
+  headers: jsonb("headers").$type<Record<string, string>>(),
+  payloadSchema: jsonb("payload_schema").$type<any[]>(),  // array of field definitions
+  responseSchema: jsonb("response_schema").$type<Record<string, any>>(),
+  mappingConfig: jsonb("mapping_config").$type<any[]>(),  // field mappings
+  status: text("status").notNull().default("active"),
+  createdBy: text("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertIntegrationSchema = createInsertSchema(integrations).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertIntegration = z.infer<typeof insertIntegrationSchema>;
+export type Integration = typeof integrations.$inferSelect;
+
+export const integrationLogs = pgTable("integration_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  integrationId: varchar("integration_id"),
+  integrationName: text("integration_name"),
+  requestUrl: text("request_url"),
+  requestMethod: text("request_method"),
+  requestHeaders: jsonb("request_headers").$type<Record<string, string>>(),
+  requestPayload: jsonb("request_payload").$type<Record<string, any>>(),
+  responseStatus: integer("response_status"),
+  responseBody: jsonb("response_body").$type<Record<string, any>>(),
+  responseError: text("response_error"),
+  executionTimeMs: integer("execution_time_ms"),
+  triggeredBy: text("triggered_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertIntegrationLogSchema = createInsertSchema(integrationLogs).omit({ id: true, createdAt: true });
+export type InsertIntegrationLog = z.infer<typeof insertIntegrationLogSchema>;
+export type IntegrationLog = typeof integrationLogs.$inferSelect;

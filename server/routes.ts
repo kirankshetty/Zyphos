@@ -6364,7 +6364,215 @@ Rules:
     }
   });
 
+  // ─── Integrators ─────────────────────────────────────────────────────────────
+
+  app.get("/api/integrations", requireAdmin, async (req, res) => {
+    try {
+      const list = await storage.getIntegrations();
+      res.json(list);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/integrations/:id", requireAdmin, async (req, res) => {
+    try {
+      const item = await storage.getIntegration(req.params.id);
+      if (!item) return res.status(404).json({ message: "Integration not found" });
+      const safeItem = { ...item, authConfig: item.authConfig ? maskSecrets(item.authConfig as any) : null };
+      res.json(safeItem);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/integrations", requireAdmin, async (req, res) => {
+    try {
+      const { name, description, baseUrl, authType, authConfig, method, endpoint, headers, payloadSchema, responseSchema, mappingConfig, status } = req.body;
+      if (!name || !baseUrl) return res.status(400).json({ message: "name and baseUrl are required" });
+      const validMethods = ["GET", "POST", "PUT", "DELETE", "PATCH"];
+      if (method && !validMethods.includes(method)) return res.status(400).json({ message: "Invalid method" });
+      const validAuthTypes = ["none", "api_key", "bearer", "oauth2"];
+      if (authType && !validAuthTypes.includes(authType)) return res.status(400).json({ message: "Invalid authType" });
+      const integration = await storage.createIntegration({
+        name, description, baseUrl, authType: authType || "none", authConfig: authConfig || null,
+        method: method || "GET", endpoint: endpoint || "/", headers: headers || null,
+        payloadSchema: payloadSchema || null, responseSchema: responseSchema || null,
+        mappingConfig: mappingConfig || null, status: status || "active",
+        createdBy: req.session.userId,
+      });
+      res.status(201).json(integration);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/integrations/:id", requireAdmin, async (req, res) => {
+    try {
+      const updated = await storage.updateIntegration(req.params.id, req.body);
+      if (!updated) return res.status(404).json({ message: "Integration not found" });
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/integrations/:id", requireAdmin, async (req, res) => {
+    try {
+      await storage.deleteIntegration(req.params.id);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // Execute / Test an integration (proxy call)
+  app.post("/api/integrations/:id/execute", requireAdmin, async (req, res) => {
+    try {
+      const integration = await storage.getIntegration(req.params.id);
+      if (!integration) return res.status(404).json({ message: "Integration not found" });
+      const result = await executeIntegration(integration, req.body?.variables || {}, req.body?.overridePayload);
+      await storage.createIntegrationLog({
+        integrationId: integration.id,
+        integrationName: integration.name,
+        requestUrl: result.request.url,
+        requestMethod: result.request.method,
+        requestHeaders: result.request.headers as any,
+        requestPayload: result.request.payload as any,
+        responseStatus: typeof result.response.status === "number" ? result.response.status : null,
+        responseBody: result.response.body as any,
+        responseError: result.response.error || null,
+        executionTimeMs: result.execution_time_ms,
+        triggeredBy: req.session.userId,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // Test without saving — ad-hoc call
+  app.post("/api/integrations/test", requireAdmin, async (req, res) => {
+    try {
+      const { baseUrl, endpoint, method, headers, authType, authConfig, payload } = req.body;
+      if (!baseUrl || !endpoint) return res.status(400).json({ message: "baseUrl and endpoint required" });
+      const fakeIntegration = { baseUrl, endpoint, method: method || "GET", headers, authType: authType || "none", authConfig } as any;
+      const result = await executeIntegration(fakeIntegration, {}, payload);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/integration-logs", requireAdmin, async (req, res) => {
+    try {
+      const { integrationId } = req.query;
+      const logs = await storage.getIntegrationLogs(integrationId as string | undefined);
+      // Mask sensitive data in logs
+      const safeLogs = logs.map(l => ({
+        ...l,
+        requestHeaders: maskSecrets(l.requestHeaders as any),
+      }));
+      res.json(safeLogs);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   startDailyUsageScheduler();
 
   return httpServer;
+}
+
+// ── Integration execution helper ─────────────────────────────────────────────
+
+function maskSecrets(obj: Record<string, any> | null | undefined): Record<string, any> {
+  if (!obj || typeof obj !== "object") return obj || {};
+  const masked: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const lower = k.toLowerCase();
+    if (lower.includes("secret") || lower.includes("password") || lower.includes("token") || lower.includes("key")) {
+      masked[k] = "***";
+    } else {
+      masked[k] = v;
+    }
+  }
+  return masked;
+}
+
+function interpolateVariables(template: string, variables: Record<string, any>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
+    return variables[key] !== undefined ? String(variables[key]) : `{{${key}}}`;
+  });
+}
+
+async function executeIntegration(
+  integration: { baseUrl: string; endpoint: string; method: string; headers?: any; authType?: string; authConfig?: any },
+  variables: Record<string, any>,
+  overridePayload?: Record<string, any>
+) {
+  const startTime = Date.now();
+  const url = interpolateVariables(`${integration.baseUrl}${integration.endpoint}`, variables);
+  const method = (integration.method || "GET").toUpperCase();
+
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+
+  // Apply stored headers
+  if (integration.headers && typeof integration.headers === "object") {
+    for (const [k, v] of Object.entries(integration.headers as Record<string, string>)) {
+      headers[k] = interpolateVariables(v, variables);
+    }
+  }
+
+  // Apply auth
+  const authType = integration.authType || "none";
+  const authConfig = (integration.authConfig || {}) as Record<string, any>;
+  if (authType === "api_key") {
+    const keyIn = authConfig.keyIn || "header";
+    const keyName = authConfig.keyName || "X-API-Key";
+    const keyValue = authConfig.keyValue || "";
+    if (keyIn === "header") headers[keyName] = keyValue;
+    // query params appended below if needed
+  } else if (authType === "bearer") {
+    headers["Authorization"] = `Bearer ${authConfig.token || ""}`;
+  }
+
+  const requestPayload = overridePayload || {};
+
+  const requestInfo = { url, method, headers: maskSecrets(headers), payload: requestPayload };
+
+  try {
+    const fetchOptions: RequestInit = { method, headers };
+    if (!["GET", "HEAD"].includes(method)) {
+      fetchOptions.body = JSON.stringify(requestPayload);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    fetchOptions.signal = controller.signal;
+
+    const response = await fetch(url, fetchOptions);
+    clearTimeout(timeout);
+    const executionTimeMs = Date.now() - startTime;
+
+    let body: any;
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      body = await response.json();
+    } else {
+      body = { _raw: await response.text() };
+    }
+
+    return {
+      request: requestInfo,
+      response: { status: response.status, body, error: response.ok ? "" : `HTTP ${response.status}` },
+      execution_time_ms: executionTimeMs,
+    };
+  } catch (err: any) {
+    return {
+      request: requestInfo,
+      response: { status: 0, body: {}, error: err.message || "Request failed" },
+      execution_time_ms: Date.now() - startTime,
+    };
+  }
 }

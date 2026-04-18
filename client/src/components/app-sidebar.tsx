@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -99,6 +99,7 @@ const configurationNav = [
   { title: "Templates", url: "/templates", icon: FileText },
   { title: "Pages", url: "/custom-pages", icon: FileText },
   { title: "Sections", url: "/page-sections", icon: LayoutGrid },
+  { title: "Integrators", url: "/integrators", icon: Plug },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
 ];
 
@@ -140,6 +141,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/custom-pages": "pages",
   "/page-sections": "sections",
   "/execution-logs": "execution-logs",
+  "/integrators": "integrators",
   "/access-control": "roles",
   "/control-panel": "payroll",
   "/payroll-command-centre": "payroll",

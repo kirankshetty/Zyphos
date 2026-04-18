@@ -1,0 +1,1011 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
+import {
+  Plug, Plus, Pencil, Trash2, Play, Send, ChevronRight, ChevronLeft,
+  LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
+  XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
+} from "lucide-react";
+import type { Integration } from "@shared/schema";
+
+type SubView = "dashboard" | "create" | "tester" | "embedding";
+
+const METHOD_COLORS: Record<string, string> = {
+  GET: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
+  POST: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300",
+  PUT: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+  PATCH: "bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300",
+  DELETE: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300",
+};
+
+// ─── Main Page ───────────────────────────────────────────────────────────────
+
+export default function IntegratorsPage() {
+  const [view, setView] = useState<SubView>("dashboard");
+  const [editingIntegration, setEditingIntegration] = useState<Integration | null>(null);
+  const [testerIntegration, setTesterIntegration] = useState<Integration | null>(null);
+
+  const nav = [
+    { id: "dashboard" as SubView, label: "Integration Dashboard", icon: LayoutDashboard },
+    { id: "create" as SubView, label: "Create Integration Flow", icon: Workflow },
+    { id: "tester" as SubView, label: "API Tester", icon: FlaskConical },
+    { id: "embedding" as SubView, label: "Embedding Interface", icon: Link2 },
+  ];
+
+  function handleEdit(integration: Integration) {
+    setEditingIntegration(integration);
+    setView("create");
+  }
+
+  function handleTest(integration: Integration) {
+    setTesterIntegration(integration);
+    setView("tester");
+  }
+
+  return (
+    <div className="flex h-full overflow-hidden">
+      {/* Left sub-nav */}
+      <aside className="w-56 border-r bg-muted/30 flex flex-col gap-1 p-3 shrink-0">
+        <div className="flex items-center gap-2 px-2 py-3 mb-1">
+          <Plug className="w-5 h-5 text-primary" />
+          <span className="font-semibold text-sm">Integrators</span>
+        </div>
+        {nav.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            data-testid={`nav-${id}`}
+            onClick={() => { setView(id); if (id !== "create") setEditingIntegration(null); if (id !== "tester") setTesterIntegration(null); }}
+            className={`flex items-center gap-2.5 w-full text-left rounded-md px-3 py-2 text-sm transition-colors ${
+              view === id
+                ? "bg-primary text-primary-foreground font-medium"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+          >
+            <Icon className="w-4 h-4 shrink-0" />
+            {label}
+          </button>
+        ))}
+      </aside>
+
+      {/* Main content */}
+      <div className="flex-1 overflow-y-auto">
+        {view === "dashboard" && <DashboardView onEdit={handleEdit} onTest={handleTest} onCreateNew={() => { setEditingIntegration(null); setView("create"); }} />}
+        {view === "create" && <CreateFlowView editing={editingIntegration} onDone={() => { setEditingIntegration(null); setView("dashboard"); }} />}
+        {view === "tester" && <ApiTesterView preloaded={testerIntegration} />}
+        {view === "embedding" && <EmbeddingView />}
+      </div>
+    </div>
+  );
+}
+
+// ─── Dashboard View ──────────────────────────────────────────────────────────
+
+function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onCreateNew: () => void }) {
+  const { toast } = useToast();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const { data: integrations = [], isLoading } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/integrations/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/integrations"] });
+      toast({ title: "Integration deleted" });
+      setDeletingId(null);
+    },
+    onError: (err: any) => toast({ title: "Delete failed", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold" data-testid="text-page-title">Integration Dashboard</h1>
+          <p className="text-sm text-muted-foreground">Manage all API integrations in one place</p>
+        </div>
+        <Button data-testid="button-create-integration" onClick={onCreateNew}>
+          <Plus className="w-4 h-4 mr-2" /> New Integration
+        </Button>
+      </div>
+
+      {isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map(i => <Skeleton key={i} className="h-20 w-full" />)}
+        </div>
+      ) : integrations.length === 0 ? (
+        <Card className="text-center py-16">
+          <CardContent>
+            <Globe className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+            <p className="text-muted-foreground">No integrations yet. Create your first one.</p>
+            <Button className="mt-4" onClick={onCreateNew}><Plus className="w-4 h-4 mr-2" /> Create Integration</Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="rounded-md border overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Method</TableHead>
+                <TableHead>Base URL</TableHead>
+                <TableHead>Auth</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {integrations.map((intg) => (
+                <TableRow key={intg.id} data-testid={`row-integration-${intg.id}`}>
+                  <TableCell>
+                    <div>
+                      <p className="font-medium" data-testid={`text-name-${intg.id}`}>{intg.name}</p>
+                      {intg.description && <p className="text-xs text-muted-foreground">{intg.description}</p>}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <span className={`px-2 py-0.5 rounded text-xs font-bold font-mono ${METHOD_COLORS[intg.method] || "bg-muted"}`}>
+                      {intg.method}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="text-xs font-mono text-muted-foreground truncate max-w-[200px] block">{intg.baseUrl}{intg.endpoint}</span>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="capitalize text-xs">{intg.authType}</Badge>
+                  </TableCell>
+                  <TableCell>
+                    {intg.status === "active"
+                      ? <Badge className="bg-emerald-600 text-white text-xs">Active</Badge>
+                      : <Badge variant="secondary" className="text-xs">Inactive</Badge>}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="ghost" data-testid={`button-test-${intg.id}`} onClick={() => onTest(intg)}>
+                        <Play className="w-4 h-4" />
+                      </Button>
+                      <Button size="sm" variant="ghost" data-testid={`button-edit-${intg.id}`} onClick={() => onEdit(intg)}>
+                        <Pencil className="w-4 h-4" />
+                      </Button>
+                      <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" data-testid={`button-delete-${intg.id}`} onClick={() => setDeletingId(intg.id)}>
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {/* Delete confirmation dialog */}
+      <Dialog open={!!deletingId} onOpenChange={(o) => !o && setDeletingId(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Delete Integration</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">This will permanently delete the integration and cannot be undone.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeletingId(null)}>Cancel</Button>
+            <Button variant="destructive" data-testid="button-confirm-delete" onClick={() => deletingId && deleteMutation.mutate(deletingId)} disabled={deleteMutation.isPending}>
+              {deleteMutation.isPending ? "Deleting..." : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+// ─── Create / Edit Flow ───────────────────────────────────────────────────────
+
+type PayloadField = { key: string; type: string; required: boolean; defaultValue: string; description: string };
+type MappingRow = { internalField: string; apiField: string; transform: string };
+
+function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDone: () => void }) {
+  const { toast } = useToast();
+  const [step, setStep] = useState(0);
+
+  // Step 1 — Basic Details
+  const [name, setName] = useState(editing?.name || "");
+  const [description, setDescription] = useState(editing?.description || "");
+  const [baseUrl, setBaseUrl] = useState(editing?.baseUrl || "");
+  const [endpoint, setEndpoint] = useState(editing?.endpoint || "/");
+  const [method, setMethod] = useState(editing?.method || "GET");
+
+  // Step 2 — Auth
+  const [authType, setAuthType] = useState(editing?.authType || "none");
+  const [apiKeyName, setApiKeyName] = useState((editing?.authConfig as any)?.keyName || "X-API-Key");
+  const [apiKeyValue, setApiKeyValue] = useState("");
+  const [apiKeyIn, setApiKeyIn] = useState((editing?.authConfig as any)?.keyIn || "header");
+  const [bearerToken, setBearerToken] = useState("");
+  const [oauthClientId, setOauthClientId] = useState((editing?.authConfig as any)?.clientId || "");
+  const [oauthTokenUrl, setOauthTokenUrl] = useState((editing?.authConfig as any)?.tokenUrl || "");
+
+  // Step 2 — Custom Headers
+  const [customHeaders, setCustomHeaders] = useState<{ key: string; value: string }[]>(
+    editing?.headers ? Object.entries(editing.headers as Record<string, string>).map(([key, value]) => ({ key, value })) : []
+  );
+
+  // Step 3 — Payload
+  const [payloadFields, setPayloadFields] = useState<PayloadField[]>(
+    (editing?.payloadSchema as PayloadField[] | null) || []
+  );
+  const [sampleJson, setSampleJson] = useState("");
+  const [parseError, setParseError] = useState("");
+
+  // Step 4 — Mapping
+  const [mappingRows, setMappingRows] = useState<MappingRow[]>(
+    (editing?.mappingConfig as MappingRow[] | null) || []
+  );
+
+  const steps = ["Basic Details", "Authentication", "Payload Config", "Mapping"];
+
+  const saveMutation = useMutation({
+    mutationFn: (data: any) => editing
+      ? apiRequest("PATCH", `/api/integrations/${editing.id}`, data)
+      : apiRequest("POST", "/api/integrations", data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/integrations"] });
+      toast({ title: editing ? "Integration updated" : "Integration created" });
+      onDone();
+    },
+    onError: (err: any) => toast({ title: "Save failed", description: err.message, variant: "destructive" }),
+  });
+
+  function buildAuthConfig() {
+    if (authType === "api_key") return { keyName: apiKeyName, keyValue: apiKeyValue, keyIn: apiKeyIn };
+    if (authType === "bearer") return { token: bearerToken };
+    if (authType === "oauth2") return { clientId: oauthClientId, tokenUrl: oauthTokenUrl };
+    return null;
+  }
+
+  function handleSave() {
+    if (!name || !baseUrl) {
+      toast({ title: "Name and Base URL are required", variant: "destructive" });
+      return;
+    }
+    const headers: Record<string, string> = {};
+    customHeaders.forEach(({ key, value }) => { if (key) headers[key] = value; });
+    saveMutation.mutate({
+      name, description, baseUrl, endpoint, method,
+      authType, authConfig: buildAuthConfig(),
+      headers: Object.keys(headers).length ? headers : null,
+      payloadSchema: payloadFields.length ? payloadFields : null,
+      mappingConfig: mappingRows.length ? mappingRows : null,
+    });
+  }
+
+  function parseSampleJson() {
+    setParseError("");
+    try {
+      const parsed = JSON.parse(sampleJson);
+      const fields = flattenJsonToFields(parsed);
+      setPayloadFields(fields);
+      setSampleJson("");
+    } catch {
+      setParseError("Invalid JSON — please check your input");
+    }
+  }
+
+  function flattenJsonToFields(obj: any, prefix = ""): PayloadField[] {
+    const fields: PayloadField[] = [];
+    for (const [k, v] of Object.entries(obj)) {
+      const key = prefix ? `${prefix}.${k}` : k;
+      if (v !== null && typeof v === "object" && !Array.isArray(v)) {
+        fields.push(...flattenJsonToFields(v, key));
+      } else {
+        fields.push({
+          key,
+          type: Array.isArray(v) ? "array" : typeof v === "number" ? "number" : typeof v === "boolean" ? "boolean" : "string",
+          required: false,
+          defaultValue: Array.isArray(v) || typeof v === "object" ? "" : String(v),
+          description: "",
+        });
+      }
+    }
+    return fields;
+  }
+
+  function addPayloadField() {
+    setPayloadFields(prev => [...prev, { key: "", type: "string", required: false, defaultValue: "", description: "" }]);
+  }
+
+  function updatePayloadField(i: number, field: Partial<PayloadField>) {
+    setPayloadFields(prev => prev.map((f, idx) => idx === i ? { ...f, ...field } : f));
+  }
+
+  function removePayloadField(i: number) {
+    setPayloadFields(prev => prev.filter((_, idx) => idx !== i));
+  }
+
+  function addMappingRow() {
+    setMappingRows(prev => [...prev, { internalField: "", apiField: "", transform: "none" }]);
+  }
+
+  function updateMappingRow(i: number, row: Partial<MappingRow>) {
+    setMappingRows(prev => prev.map((r, idx) => idx === i ? { ...r, ...row } : r));
+  }
+
+  function removeMappingRow(i: number) {
+    setMappingRows(prev => prev.filter((_, idx) => idx !== i));
+  }
+
+  function addHeader() { setCustomHeaders(prev => [...prev, { key: "", value: "" }]); }
+  function updateHeader(i: number, field: Partial<{ key: string; value: string }>) {
+    setCustomHeaders(prev => prev.map((h, idx) => idx === i ? { ...h, ...field } : h));
+  }
+  function removeHeader(i: number) { setCustomHeaders(prev => prev.filter((_, idx) => idx !== i)); }
+
+  return (
+    <div className="p-6 space-y-6 max-w-3xl">
+      <div>
+        <h1 className="text-2xl font-semibold" data-testid="text-page-title">
+          {editing ? "Edit Integration" : "Create Integration Flow"}
+        </h1>
+        <p className="text-sm text-muted-foreground">Configure a new API integration in {steps.length} steps</p>
+      </div>
+
+      {/* Step indicator */}
+      <div className="flex items-center gap-2">
+        {steps.map((s, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <button
+              onClick={() => setStep(i)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
+                step === i ? "bg-primary text-primary-foreground" :
+                i < step ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" :
+                "bg-muted text-muted-foreground"
+              }`}
+              data-testid={`step-${i}`}
+            >
+              {i < step ? <CheckCircle2 className="w-3 h-3" /> : <span>{i + 1}</span>}
+              {s}
+            </button>
+            {i < steps.length - 1 && <ChevronRight className="w-4 h-4 text-muted-foreground" />}
+          </div>
+        ))}
+      </div>
+
+      <Card>
+        <CardContent className="pt-6 space-y-5">
+          {/* Step 1 */}
+          {step === 0 && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5 col-span-2">
+                  <Label>Integration Name *</Label>
+                  <Input data-testid="input-name" placeholder="e.g., Slack Notifications" value={name} onChange={e => setName(e.target.value)} />
+                </div>
+                <div className="space-y-1.5 col-span-2">
+                  <Label>Description</Label>
+                  <Input data-testid="input-description" placeholder="What does this integration do?" value={description} onChange={e => setDescription(e.target.value)} />
+                </div>
+                <div className="space-y-1.5 col-span-2">
+                  <Label>Base URL *</Label>
+                  <Input data-testid="input-base-url" placeholder="https://api.example.com" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>HTTP Method</Label>
+                  <Select value={method} onValueChange={setMethod}>
+                    <SelectTrigger data-testid="select-method"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Endpoint Path</Label>
+                  <Input data-testid="input-endpoint" placeholder="/v1/messages" value={endpoint} onChange={e => setEndpoint(e.target.value)} />
+                </div>
+              </div>
+
+              {/* Custom headers */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Custom Headers</Label>
+                  <Button size="sm" variant="outline" onClick={addHeader} data-testid="button-add-header"><Plus className="w-3 h-3 mr-1" />Add Header</Button>
+                </div>
+                {customHeaders.map((h, i) => (
+                  <div key={i} className="flex gap-2 items-center">
+                    <Input placeholder="Header name" value={h.key} onChange={e => updateHeader(i, { key: e.target.value })} data-testid={`input-header-key-${i}`} />
+                    <Input placeholder="Header value" value={h.value} onChange={e => updateHeader(i, { value: e.target.value })} data-testid={`input-header-value-${i}`} />
+                    <Button size="sm" variant="ghost" onClick={() => removeHeader(i)}><Trash2 className="w-4 h-4 text-destructive" /></Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Step 2 */}
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label>Authentication Type</Label>
+                <Select value={authType} onValueChange={setAuthType}>
+                  <SelectTrigger data-testid="select-auth-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    <SelectItem value="api_key">API Key</SelectItem>
+                    <SelectItem value="bearer">Bearer Token</SelectItem>
+                    <SelectItem value="oauth2">OAuth2 (placeholder)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {authType === "api_key" && (
+                <div className="space-y-3 p-4 bg-muted/40 rounded-lg border">
+                  <div className="flex items-center gap-2 mb-1">
+                    <Shield className="w-4 h-4 text-primary" />
+                    <span className="text-sm font-medium">API Key Configuration</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Send In</Label>
+                      <Select value={apiKeyIn} onValueChange={setApiKeyIn}>
+                        <SelectTrigger data-testid="select-key-in"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="header">Header</SelectItem>
+                          <SelectItem value="query">Query Param</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Key Name</Label>
+                      <Input data-testid="input-api-key-name" value={apiKeyName} onChange={e => setApiKeyName(e.target.value)} placeholder="X-API-Key" />
+                    </div>
+                    <div className="space-y-1.5 col-span-2">
+                      <Label>API Key Value</Label>
+                      <Input data-testid="input-api-key-value" type="password" value={apiKeyValue} onChange={e => setApiKeyValue(e.target.value)} placeholder="Enter API key (stored encrypted)" />
+                      <p className="text-xs text-muted-foreground">Stored securely. Value masked in logs and UI.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {authType === "bearer" && (
+                <div className="space-y-3 p-4 bg-muted/40 rounded-lg border">
+                  <div className="flex items-center gap-2 mb-1">
+                    <Shield className="w-4 h-4 text-primary" />
+                    <span className="text-sm font-medium">Bearer Token</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Token</Label>
+                    <Input data-testid="input-bearer-token" type="password" value={bearerToken} onChange={e => setBearerToken(e.target.value)} placeholder="Enter bearer token" />
+                    <p className="text-xs text-muted-foreground">Will be sent as <code>Authorization: Bearer &lt;token&gt;</code></p>
+                  </div>
+                </div>
+              )}
+
+              {authType === "oauth2" && (
+                <div className="space-y-3 p-4 bg-muted/40 rounded-lg border">
+                  <div className="flex items-center gap-2 mb-1">
+                    <Shield className="w-4 h-4 text-primary" />
+                    <span className="text-sm font-medium">OAuth2 Configuration</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Client ID</Label>
+                      <Input data-testid="input-oauth-client-id" value={oauthClientId} onChange={e => setOauthClientId(e.target.value)} placeholder="Client ID" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Token URL</Label>
+                      <Input data-testid="input-oauth-token-url" value={oauthTokenUrl} onChange={e => setOauthTokenUrl(e.target.value)} placeholder="https://auth.example.com/token" />
+                    </div>
+                  </div>
+                  <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" /> OAuth2 full flow is a placeholder — token exchange handled externally.
+                  </p>
+                </div>
+              )}
+
+              {authType === "none" && (
+                <div className="flex items-center gap-2 p-4 bg-muted/30 rounded-lg text-sm text-muted-foreground">
+                  <Settings className="w-4 h-4" /> No authentication — requests sent without credentials.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Step 3 */}
+          {step === 2 && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-2 p-3 bg-muted/40 rounded-lg text-xs text-muted-foreground">
+                <Code2 className="w-4 h-4 shrink-0" /> Use <code className="font-mono bg-muted px-1 rounded">{"{{variable}}"}</code> syntax for dynamic values, e.g. <code className="font-mono bg-muted px-1 rounded">{"{{employee_id}}"}</code>
+              </div>
+
+              {/* Parse from JSON */}
+              <div className="space-y-2">
+                <Label>Parse from Sample JSON</Label>
+                <Textarea
+                  data-testid="textarea-sample-json"
+                  placeholder={'{\n  "employee_id": "{{employee_id}}",\n  "amount": 5000\n}'}
+                  rows={5}
+                  value={sampleJson}
+                  onChange={e => { setSampleJson(e.target.value); setParseError(""); }}
+                  className="font-mono text-xs"
+                />
+                {parseError && <p className="text-xs text-destructive">{parseError}</p>}
+                <Button size="sm" variant="outline" onClick={parseSampleJson} data-testid="button-parse-json" disabled={!sampleJson.trim()}>
+                  <Layers className="w-4 h-4 mr-1" /> Auto-parse Fields
+                </Button>
+              </div>
+
+              {/* Manual fields */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Payload Fields ({payloadFields.length})</Label>
+                  <Button size="sm" variant="outline" onClick={addPayloadField} data-testid="button-add-field">
+                    <Plus className="w-3 h-3 mr-1" /> Add Field
+                  </Button>
+                </div>
+                {payloadFields.length === 0 && (
+                  <p className="text-xs text-muted-foreground py-4 text-center">No fields defined. Add manually or parse from JSON above.</p>
+                )}
+                <div className="space-y-2">
+                  {payloadFields.map((f, i) => (
+                    <div key={i} className="grid grid-cols-12 gap-2 items-center p-2 border rounded-md">
+                      <Input className="col-span-3 text-xs" placeholder="field.key" value={f.key} onChange={e => updatePayloadField(i, { key: e.target.value })} data-testid={`input-field-key-${i}`} />
+                      <Select value={f.type} onValueChange={v => updatePayloadField(i, { type: v })}>
+                        <SelectTrigger className="col-span-2 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {["string", "number", "boolean", "array", "object"].map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      <Input className="col-span-3 text-xs" placeholder="default value" value={f.defaultValue} onChange={e => updatePayloadField(i, { defaultValue: e.target.value })} data-testid={`input-field-default-${i}`} />
+                      <Input className="col-span-2 text-xs" placeholder="description" value={f.description} onChange={e => updatePayloadField(i, { description: e.target.value })} />
+                      <div className="col-span-1 flex items-center gap-1">
+                        <input type="checkbox" checked={f.required} onChange={e => updatePayloadField(i, { required: e.target.checked })} className="rounded" title="Required" />
+                        <span className="text-xs text-muted-foreground">Req</span>
+                      </div>
+                      <Button size="sm" variant="ghost" className="col-span-1" onClick={() => removePayloadField(i)}>
+                        <Trash2 className="w-3 h-3 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4 */}
+          {step === 3 && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">Map internal system fields to API payload fields. Define transformations for type coercion or formatting.</p>
+
+              <div className="flex items-center justify-between">
+                <Label>Field Mappings ({mappingRows.length})</Label>
+                <Button size="sm" variant="outline" onClick={addMappingRow} data-testid="button-add-mapping">
+                  <Plus className="w-3 h-3 mr-1" /> Add Mapping
+                </Button>
+              </div>
+
+              {mappingRows.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-6 text-center">No mappings defined. Click "Add Mapping" to start.</p>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-11 gap-2 px-2 text-xs font-medium text-muted-foreground">
+                    <span className="col-span-4">Internal Field</span>
+                    <span className="col-span-4">API Field</span>
+                    <span className="col-span-2">Transform</span>
+                    <span />
+                  </div>
+                  {mappingRows.map((r, i) => (
+                    <div key={i} className="grid grid-cols-11 gap-2 items-center p-2 border rounded-md">
+                      <Input className="col-span-4 text-xs" placeholder="employee.id" value={r.internalField} onChange={e => updateMappingRow(i, { internalField: e.target.value })} data-testid={`input-map-internal-${i}`} />
+                      <Input className="col-span-4 text-xs" placeholder="employee_id" value={r.apiField} onChange={e => updateMappingRow(i, { apiField: e.target.value })} data-testid={`input-map-api-${i}`} />
+                      <Select value={r.transform} onValueChange={v => updateMappingRow(i, { transform: v })}>
+                        <SelectTrigger className="col-span-2 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">None</SelectItem>
+                          <SelectItem value="date_iso">Date → ISO</SelectItem>
+                          <SelectItem value="date_epoch">Date → Epoch</SelectItem>
+                          <SelectItem value="uppercase">Uppercase</SelectItem>
+                          <SelectItem value="lowercase">Lowercase</SelectItem>
+                          <SelectItem value="to_string">To String</SelectItem>
+                          <SelectItem value="to_number">To Number</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button size="sm" variant="ghost" onClick={() => removeMappingRow(i)}>
+                        <Trash2 className="w-3 h-3 text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Navigation buttons */}
+      <div className="flex justify-between">
+        <Button variant="outline" onClick={() => step > 0 ? setStep(s => s - 1) : onDone()} data-testid="button-back">
+          <ChevronLeft className="w-4 h-4 mr-1" /> {step === 0 ? "Cancel" : "Back"}
+        </Button>
+        <div className="flex gap-2">
+          {step < steps.length - 1 ? (
+            <Button onClick={() => setStep(s => s + 1)} data-testid="button-next">
+              Next <ChevronRight className="w-4 h-4 ml-1" />
+            </Button>
+          ) : (
+            <Button onClick={handleSave} disabled={saveMutation.isPending} data-testid="button-save-integration">
+              {saveMutation.isPending ? "Saving..." : editing ? "Update Integration" : "Create Integration"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── API Tester ───────────────────────────────────────────────────────────────
+
+function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
+  const { toast } = useToast();
+  const { data: integrations = [] } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
+
+  const [selectedId, setSelectedId] = useState(preloaded?.id || "");
+  const [baseUrl, setBaseUrl] = useState(preloaded?.baseUrl || "");
+  const [endpoint, setEndpoint] = useState(preloaded?.endpoint || "/");
+  const [method, setMethod] = useState(preloaded?.method || "GET");
+  const [authType, setAuthType] = useState(preloaded?.authType || "none");
+  const [bearerToken, setBearerToken] = useState("");
+  const [headersText, setHeadersText] = useState(preloaded?.headers ? JSON.stringify(preloaded.headers, null, 2) : "{}");
+  const [payloadText, setPayloadText] = useState("{}");
+  const [result, setResult] = useState<any>(null);
+  const [isRunning, setIsRunning] = useState(false);
+  const [activeTab, setActiveTab] = useState<"payload" | "headers" | "response">("payload");
+
+  function loadIntegration(id: string) {
+    setSelectedId(id);
+    const intg = integrations.find(i => i.id === id);
+    if (!intg) return;
+    setBaseUrl(intg.baseUrl);
+    setEndpoint(intg.endpoint);
+    setMethod(intg.method);
+    setAuthType(intg.authType);
+    setHeadersText(intg.headers ? JSON.stringify(intg.headers, null, 2) : "{}");
+    setPayloadText("{}");
+  }
+
+  async function runTest() {
+    if (!baseUrl) return toast({ title: "Base URL is required", variant: "destructive" });
+    setIsRunning(true);
+    setResult(null);
+    setActiveTab("response");
+    try {
+      let parsedPayload: any = {};
+      let parsedHeaders: any = {};
+      try { parsedPayload = JSON.parse(payloadText); } catch {}
+      try { parsedHeaders = JSON.parse(headersText); } catch {}
+      if (authType === "bearer" && bearerToken) {
+        parsedHeaders["Authorization"] = `Bearer ${bearerToken}`;
+      }
+      const res = await apiRequest("POST", "/api/integrations/test", {
+        baseUrl, endpoint, method, authType,
+        headers: parsedHeaders,
+        payload: parsedPayload,
+      });
+      setResult(res);
+    } catch (err: any) {
+      setResult({ error: err.message });
+    } finally {
+      setIsRunning(false);
+    }
+  }
+
+  const statusColor = result?.response?.status
+    ? result.response.status < 300 ? "text-emerald-600 dark:text-emerald-400"
+      : result.response.status < 500 ? "text-amber-600 dark:text-amber-400"
+      : "text-red-600 dark:text-red-400"
+    : "text-muted-foreground";
+
+  return (
+    <div className="p-6 space-y-4">
+      <div>
+        <h1 className="text-2xl font-semibold" data-testid="text-page-title">API Tester</h1>
+        <p className="text-sm text-muted-foreground">Test integrations with a Postman-like interface</p>
+      </div>
+
+      {/* Integration selector */}
+      {integrations.length > 0 && (
+        <Card>
+          <CardContent className="pt-4">
+            <Label className="text-xs text-muted-foreground mb-2 block">Load existing integration</Label>
+            <Select value={selectedId} onValueChange={loadIntegration}>
+              <SelectTrigger data-testid="select-integration"><SelectValue placeholder="Select integration..." /></SelectTrigger>
+              <SelectContent>
+                {integrations.map(i => (
+                  <SelectItem key={i.id} value={i.id}>
+                    <span className={`mr-2 text-xs font-bold font-mono px-1.5 py-0.5 rounded ${METHOD_COLORS[i.method]}`}>{i.method}</span>
+                    {i.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Request builder */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2"><Send className="w-4 h-4" /> Request</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {/* URL bar */}
+          <div className="flex gap-2">
+            <Select value={method} onValueChange={setMethod}>
+              <SelectTrigger className="w-28" data-testid="select-test-method">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {["GET", "POST", "PUT", "PATCH", "DELETE"].map(m => <SelectItem key={m} value={m}>{m}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Input placeholder="https://api.example.com" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} className="flex-1" data-testid="input-test-base-url" />
+            <Input placeholder="/endpoint" value={endpoint} onChange={e => setEndpoint(e.target.value)} className="w-44" data-testid="input-test-endpoint" />
+            <Button onClick={runTest} disabled={isRunning} data-testid="button-send-request">
+              <Play className="w-4 h-4 mr-1" /> {isRunning ? "Sending..." : "Send"}
+            </Button>
+          </div>
+
+          {/* Auth quick config */}
+          <div className="flex items-center gap-2">
+            <Select value={authType} onValueChange={setAuthType}>
+              <SelectTrigger className="w-36 text-xs" data-testid="select-test-auth"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">No Auth</SelectItem>
+                <SelectItem value="bearer">Bearer Token</SelectItem>
+                <SelectItem value="api_key">API Key</SelectItem>
+              </SelectContent>
+            </Select>
+            {authType === "bearer" && (
+              <Input type="password" placeholder="Bearer token" value={bearerToken} onChange={e => setBearerToken(e.target.value)} className="flex-1 text-xs" data-testid="input-test-bearer" />
+            )}
+          </div>
+
+          {/* Tabs */}
+          <div className="border rounded-lg overflow-hidden">
+            <div className="flex border-b bg-muted/30">
+              {(["payload", "headers", "response"] as const).map(tab => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`px-4 py-2 text-xs font-medium capitalize transition-colors ${
+                    activeTab === tab ? "bg-background border-b-2 border-primary text-primary" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  data-testid={`tab-${tab}`}
+                >
+                  {tab}
+                  {tab === "response" && result && (
+                    <span className={`ml-1.5 text-xs font-bold ${statusColor}`}>
+                      {result.response?.status || "ERR"}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-3">
+              {activeTab === "payload" && (
+                <Textarea
+                  data-testid="textarea-payload"
+                  rows={10}
+                  className="font-mono text-xs resize-none border-0 p-0 focus-visible:ring-0"
+                  value={payloadText}
+                  onChange={e => setPayloadText(e.target.value)}
+                  placeholder={"{\n  \"key\": \"value\"\n}"}
+                  disabled={["GET", "HEAD"].includes(method)}
+                />
+              )}
+              {activeTab === "headers" && (
+                <Textarea
+                  data-testid="textarea-headers"
+                  rows={10}
+                  className="font-mono text-xs resize-none border-0 p-0 focus-visible:ring-0"
+                  value={headersText}
+                  onChange={e => setHeadersText(e.target.value)}
+                  placeholder={"{\n  \"Content-Type\": \"application/json\"\n}"}
+                />
+              )}
+              {activeTab === "response" && (
+                <div className="space-y-3">
+                  {isRunning && (
+                    <div className="flex items-center gap-2 text-muted-foreground text-sm py-4">
+                      <div className="w-4 h-4 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+                      Sending request...
+                    </div>
+                  )}
+                  {!isRunning && !result && (
+                    <p className="text-xs text-muted-foreground py-4 text-center">Press Send to see the response</p>
+                  )}
+                  {result && !isRunning && (
+                    <div className="space-y-3">
+                      {/* Status row */}
+                      <div className="flex items-center gap-4 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          {result.response?.status && result.response.status < 400
+                            ? <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                            : <XCircle className="w-4 h-4 text-red-500" />}
+                          <span className={`font-bold text-sm ${statusColor}`}>{result.response?.status || "Error"}</span>
+                        </div>
+                        <span className="flex items-center gap-1 text-muted-foreground">
+                          <Clock className="w-3 h-3" /> {result.execution_time_ms}ms
+                        </span>
+                        <button
+                          onClick={() => { navigator.clipboard.writeText(JSON.stringify(result, null, 2)); toast({ title: "Copied to clipboard" }); }}
+                          className="ml-auto flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                          data-testid="button-copy-response"
+                        >
+                          <Copy className="w-3 h-3" /> Copy
+                        </button>
+                      </div>
+                      {result.response?.error && (
+                        <div className="flex items-start gap-2 p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
+                          <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                          {result.response.error}
+                        </div>
+                      )}
+                      <pre className="text-xs bg-muted/40 rounded p-3 overflow-x-auto max-h-64 overflow-y-auto font-mono" data-testid="pre-response">
+                        {JSON.stringify(result.response?.body ?? result, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ─── Embedding Interface ──────────────────────────────────────────────────────
+
+type TriggerType = "form_submit" | "field_change";
+type EmbedField = { internalField: string; apiField: string };
+
+function EmbeddingView() {
+  const { toast } = useToast();
+  const { data: integrations = [] } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
+
+  const [selectedId, setSelectedId] = useState("");
+  const [trigger, setTrigger] = useState<TriggerType>("form_submit");
+  const [triggerField, setTriggerField] = useState("");
+  const [embedFields, setEmbedFields] = useState<EmbedField[]>([{ internalField: "", apiField: "" }]);
+  const [generated, setGenerated] = useState("");
+
+  const selected = integrations.find(i => i.id === selectedId);
+
+  function addEmbedField() { setEmbedFields(prev => [...prev, { internalField: "", apiField: "" }]); }
+  function updateEmbedField(i: number, f: Partial<EmbedField>) { setEmbedFields(prev => prev.map((r, idx) => idx === i ? { ...r, ...f } : r)); }
+  function removeEmbedField(i: number) { setEmbedFields(prev => prev.filter((_, idx) => idx !== i)); }
+
+  function generateSnippet() {
+    if (!selected) return;
+    const mapping = Object.fromEntries(embedFields.filter(f => f.internalField && f.apiField).map(f => [f.internalField, f.apiField]));
+    const snippet = JSON.stringify({
+      integrationId: selected.id,
+      integrationName: selected.name,
+      trigger: { type: trigger, field: trigger === "field_change" ? triggerField : undefined },
+      fieldMapping: mapping,
+      endpoint: `${selected.baseUrl}${selected.endpoint}`,
+      method: selected.method,
+    }, null, 2);
+    setGenerated(snippet);
+    toast({ title: "Embed configuration generated" });
+  }
+
+  return (
+    <div className="p-6 space-y-6 max-w-2xl">
+      <div>
+        <h1 className="text-2xl font-semibold" data-testid="text-page-title">Embedding Interface</h1>
+        <p className="text-sm text-muted-foreground">Embed integrations into forms, fields, and workflows</p>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle className="text-base">Configure Embed</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>Select Integration</Label>
+            <Select value={selectedId} onValueChange={setSelectedId}>
+              <SelectTrigger data-testid="select-embed-integration"><SelectValue placeholder="Choose an integration..." /></SelectTrigger>
+              <SelectContent>
+                {integrations.map(i => (
+                  <SelectItem key={i.id} value={i.id}>
+                    <span className={`mr-2 text-xs font-bold font-mono px-1.5 py-0.5 rounded ${METHOD_COLORS[i.method]}`}>{i.method}</span>
+                    {i.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {selected && (
+            <div className="p-3 bg-muted/40 rounded-lg text-xs space-y-1">
+              <p><span className="text-muted-foreground">URL:</span> <code className="font-mono">{selected.baseUrl}{selected.endpoint}</code></p>
+              <p><span className="text-muted-foreground">Auth:</span> <Badge variant="outline" className="text-xs capitalize">{selected.authType}</Badge></p>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label>Trigger</Label>
+            <Select value={trigger} onValueChange={v => setTrigger(v as TriggerType)}>
+              <SelectTrigger data-testid="select-embed-trigger"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="form_submit">Form Submit</SelectItem>
+                <SelectItem value="field_change">Field Change</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {trigger === "field_change" && (
+            <div className="space-y-1.5">
+              <Label>Trigger Field Name</Label>
+              <Input placeholder="e.g., employee_id" value={triggerField} onChange={e => setTriggerField(e.target.value)} data-testid="input-trigger-field" />
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label>Field Mapping</Label>
+              <Button size="sm" variant="outline" onClick={addEmbedField} data-testid="button-add-embed-field">
+                <Plus className="w-3 h-3 mr-1" /> Add
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-1 text-xs text-muted-foreground px-1 mb-1">
+              <span>Form Field</span>
+              <span>API Field</span>
+            </div>
+            {embedFields.map((f, i) => (
+              <div key={i} className="flex gap-2 items-center">
+                <Input placeholder="form.fieldName" value={f.internalField} onChange={e => updateEmbedField(i, { internalField: e.target.value })} className="text-xs" data-testid={`input-embed-internal-${i}`} />
+                <Input placeholder="api_field" value={f.apiField} onChange={e => updateEmbedField(i, { apiField: e.target.value })} className="text-xs" data-testid={`input-embed-api-${i}`} />
+                <Button size="sm" variant="ghost" onClick={() => removeEmbedField(i)}><Trash2 className="w-3 h-3 text-destructive" /></Button>
+              </div>
+            ))}
+          </div>
+
+          <Button onClick={generateSnippet} disabled={!selectedId} className="w-full" data-testid="button-generate-embed">
+            <Code2 className="w-4 h-4 mr-2" /> Generate Embed Config
+          </Button>
+        </CardContent>
+      </Card>
+
+      {generated && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <CardTitle className="text-base">Generated Configuration</CardTitle>
+              <Button size="sm" variant="ghost" onClick={() => { navigator.clipboard.writeText(generated); toast({ title: "Copied!" }); }} data-testid="button-copy-embed">
+                <Copy className="w-4 h-4 mr-1" /> Copy
+              </Button>
+            </div>
+            <CardDescription>Use this config to embed the integration in your forms or workflows</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <pre className="text-xs bg-muted/40 rounded p-4 overflow-x-auto font-mono" data-testid="pre-embed-config">{generated}</pre>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

@@ -124,9 +124,11 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - orchestrator_role_mappings, notifications, account_transactions
 - autopay_cards, autopay_settings, credit_notes, command_centre_alerts
 - employee_pay_components (per-employee pay components + effective date/month/year, isActive flag)
-- pay_transactions (one per employee per pay cycle: grossEarnings, totalDeductions, netPay, status)
+- pay_transactions (one per employee per pay cycle: grossEarnings, totalDeductions, netPay, status, transactionType: salary|reimbursement|adhoc_payment|full_and_final); partial unique index on (company_id, employee_id, pay_month, pay_year) WHERE transaction_type='salary'
 - pay_items (one per component per transaction: actualAmount, arrearAmount, prorataAmount, lopAmount, revokeLopAmount, adjustment, earnedAmount)
 - earnedAmount formula: actual + arrear + prorata - lop + revokeLop +/- adjustment
+- integrations (integration registry: name, baseUrl, authType, authConfig, method, endpoint, headers, payloadSchema, responseSchema, mappingConfig)
+- integration_logs (audit log of all API calls: requestUrl, requestMethod, requestHeaders, requestPayload, responseStatus, responseBody, executionTimeMs)
 - stripe.* (auto-managed by stripe-replit-sync: products, prices, customers, subscriptions, payment_intents, etc.)
 
 ## Important Notes
