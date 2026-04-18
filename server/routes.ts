@@ -6454,9 +6454,9 @@ Rules:
   // Test without saving — ad-hoc call
   app.post("/api/integrations/test", requireAdmin, async (req, res) => {
     try {
-      const { baseUrl, endpoint, method, headers, authType, authConfig, payload } = req.body;
+      const { baseUrl, endpoint, method, headers, authType, authConfig, payload, queryParams } = req.body;
       if (!baseUrl || !endpoint) return res.status(400).json({ message: "baseUrl and endpoint required" });
-      const fakeIntegration = { baseUrl, endpoint, method: method || "GET", headers, authType: authType || "none", authConfig } as any;
+      const fakeIntegration = { baseUrl, endpoint, method: method || "GET", headers, authType: authType || "none", authConfig, queryParams } as any;
       const result = await executeIntegration(fakeIntegration, {}, payload);
       res.json(result);
     } catch (err: any) {
@@ -6507,12 +6507,21 @@ function interpolateVariables(template: string, variables: Record<string, any>):
 }
 
 async function executeIntegration(
-  integration: { baseUrl: string; endpoint: string; method: string; headers?: any; authType?: string; authConfig?: any },
+  integration: { baseUrl: string; endpoint: string; method: string; headers?: any; authType?: string; authConfig?: any; queryParams?: Array<{ enabled: boolean; key: string; value: string }> },
   variables: Record<string, any>,
   overridePayload?: Record<string, any>
 ) {
   const startTime = Date.now();
-  const url = interpolateVariables(`${integration.baseUrl}${integration.endpoint}`, variables);
+  let rawUrl = interpolateVariables(`${integration.baseUrl}${integration.endpoint}`, variables);
+  // Append query params
+  const activeParams = (integration.queryParams || []).filter(p => p.enabled && p.key);
+  if (activeParams.length) {
+    const qs = activeParams
+      .map(p => `${encodeURIComponent(interpolateVariables(p.key, variables))}=${encodeURIComponent(interpolateVariables(p.value || "", variables))}`)
+      .join("&");
+    rawUrl += (rawUrl.includes("?") ? "&" : "?") + qs;
+  }
+  const url = rawUrl;
   const method = (integration.method || "GET").toUpperCase();
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };

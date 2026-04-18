@@ -239,6 +239,11 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   const [oauthClientId, setOauthClientId] = useState((editing?.authConfig as any)?.clientId || "");
   const [oauthTokenUrl, setOauthTokenUrl] = useState((editing?.authConfig as any)?.tokenUrl || "");
 
+  // Step 1 — Query Params
+  const [queryParams, setQueryParams] = useState<FormDataRow[]>(
+    editing?.queryParams || [{ enabled: true, key: "", value: "", description: "" }]
+  );
+
   // Step 2 — Custom Headers
   const [customHeaders, setCustomHeaders] = useState<{ key: string; value: string }[]>(
     editing?.headers ? Object.entries(editing.headers as Record<string, string>).map(([key, value]) => ({ key, value })) : []
@@ -309,10 +314,12 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
     }
     const headers: Record<string, string> = {};
     customHeaders.forEach(({ key, value }) => { if (key) headers[key] = value; });
+    const activeParams = queryParams.filter(p => p.key);
     saveMutation.mutate({
       name, description, baseUrl, endpoint, method,
       authType, authConfig: buildAuthConfig(),
       headers: Object.keys(headers).length ? headers : null,
+      queryParams: activeParams.length ? activeParams : null,
       payloadSchema: buildPayloadSchema(),
       mappingConfig: mappingRows.length ? mappingRows : null,
     });
@@ -371,6 +378,18 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
 
   function removeFormDataRow(i: number) {
     setFormDataRows(prev => prev.filter((_, idx) => idx !== i));
+  }
+
+  function addQueryParam() {
+    setQueryParams(prev => [...prev, { enabled: true, key: "", value: "", description: "" }]);
+  }
+
+  function updateQueryParam(i: number, patch: Partial<FormDataRow>) {
+    setQueryParams(prev => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r));
+  }
+
+  function removeQueryParam(i: number) {
+    setQueryParams(prev => prev.filter((_, idx) => idx !== i));
   }
 
   function addMappingRow() {
@@ -451,6 +470,106 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
                 <div className="space-y-1.5">
                   <Label>Endpoint Path</Label>
                   <Input data-testid="input-endpoint" placeholder="/v1/messages" value={endpoint} onChange={e => setEndpoint(e.target.value)} />
+                </div>
+              </div>
+
+              {/* URL Preview */}
+              {(baseUrl || endpoint) && (() => {
+                const activeQP = queryParams.filter(p => p.enabled && p.key);
+                const qs = activeQP.length
+                  ? "?" + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
+                  : "";
+                return (
+                  <div className="flex items-center gap-2 px-3 py-2 bg-muted/50 rounded-md border font-mono text-xs overflow-x-auto">
+                    <Globe className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-muted-foreground">{method}</span>
+                    <span className="text-foreground break-all">{baseUrl}{endpoint}{qs}</span>
+                  </div>
+                );
+              })()}
+
+              {/* Query Params */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between mb-1">
+                  <Label>Query Parameters</Label>
+                  <Badge variant="outline" className="text-xs">
+                    {queryParams.filter(p => p.enabled && p.key).length} active
+                  </Badge>
+                </div>
+                <div className="rounded-md border overflow-hidden">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-muted/50 border-b">
+                        <th className="w-8 px-3 py-2 text-left font-medium text-muted-foreground"></th>
+                        <th className="px-3 py-2 text-left font-medium text-muted-foreground">Key</th>
+                        <th className="px-3 py-2 text-left font-medium text-muted-foreground">Value</th>
+                        <th className="px-3 py-2 text-left font-medium text-muted-foreground">Description</th>
+                        <th className="w-8"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {queryParams.map((row, i) => (
+                        <tr key={i} className="border-b last:border-0 hover:bg-muted/20">
+                          <td className="px-3 py-1.5">
+                            <input
+                              type="checkbox"
+                              checked={row.enabled}
+                              onChange={e => updateQueryParam(i, { enabled: e.target.checked })}
+                              className="accent-primary"
+                              data-testid={`checkbox-qp-enabled-${i}`}
+                            />
+                          </td>
+                          <td className="px-2 py-1">
+                            <Input
+                              value={row.key}
+                              onChange={e => updateQueryParam(i, { key: e.target.value })}
+                              placeholder="key"
+                              className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1"
+                              data-testid={`input-qp-key-${i}`}
+                            />
+                          </td>
+                          <td className="px-2 py-1">
+                            <Input
+                              value={row.value}
+                              onChange={e => updateQueryParam(i, { value: e.target.value })}
+                              placeholder="value or {{variable}}"
+                              className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1"
+                              data-testid={`input-qp-value-${i}`}
+                            />
+                          </td>
+                          <td className="px-2 py-1">
+                            <Input
+                              value={row.description}
+                              onChange={e => updateQueryParam(i, { description: e.target.value })}
+                              placeholder="optional description"
+                              className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1 text-muted-foreground"
+                              data-testid={`input-qp-desc-${i}`}
+                            />
+                          </td>
+                          <td className="px-1 py-1">
+                            <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => removeQueryParam(i)}>
+                              <Trash2 className="w-3 h-3 text-destructive" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="border-t bg-muted/10">
+                        <td className="px-3 py-1.5">
+                          <input type="checkbox" disabled className="opacity-30" />
+                        </td>
+                        <td colSpan={3} className="px-3 py-1.5">
+                          <button
+                            onClick={addQueryParam}
+                            className="text-xs text-muted-foreground hover:text-foreground"
+                            data-testid="button-add-qp-row"
+                          >
+                            + Add parameter
+                          </button>
+                        </td>
+                        <td />
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -841,9 +960,12 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
   const [bearerToken, setBearerToken] = useState("");
   const [headersText, setHeadersText] = useState(preloaded?.headers ? JSON.stringify(preloaded.headers, null, 2) : "{}");
   const [payloadText, setPayloadText] = useState("{}");
+  const [testerParams, setTesterParams] = useState<FormDataRow[]>(
+    preloaded?.queryParams || [{ enabled: true, key: "", value: "", description: "" }]
+  );
   const [result, setResult] = useState<any>(null);
   const [isRunning, setIsRunning] = useState(false);
-  const [activeTab, setActiveTab] = useState<"payload" | "headers" | "response">("payload");
+  const [activeTab, setActiveTab] = useState<"params" | "payload" | "headers" | "response">("params");
 
   function loadIntegration(id: string) {
     setSelectedId(id);
@@ -855,6 +977,19 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
     setAuthType(intg.authType);
     setHeadersText(intg.headers ? JSON.stringify(intg.headers, null, 2) : "{}");
     setPayloadText("{}");
+    setTesterParams(intg.queryParams || [{ enabled: true, key: "", value: "", description: "" }]);
+  }
+
+  function addTesterParam() {
+    setTesterParams(prev => [...prev, { enabled: true, key: "", value: "", description: "" }]);
+  }
+
+  function updateTesterParam(i: number, patch: Partial<FormDataRow>) {
+    setTesterParams(prev => prev.map((r, idx) => idx === i ? { ...r, ...patch } : r));
+  }
+
+  function removeTesterParam(i: number) {
+    setTesterParams(prev => prev.filter((_, idx) => idx !== i));
   }
 
   async function runTest() {
@@ -870,10 +1005,12 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
       if (authType === "bearer" && bearerToken) {
         parsedHeaders["Authorization"] = `Bearer ${bearerToken}`;
       }
+      const activeParams = testerParams.filter(p => p.enabled && p.key);
       const res = await apiRequest("POST", "/api/integrations/test", {
         baseUrl, endpoint, method, authType,
         headers: parsedHeaders,
         payload: parsedPayload,
+        queryParams: activeParams.length ? activeParams : undefined,
       });
       setResult(res);
     } catch (err: any) {
@@ -954,10 +1091,28 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
             )}
           </div>
 
+          {/* Live URL preview */}
+          {(() => {
+            const activeQP = testerParams.filter(p => p.enabled && p.key);
+            const qs = activeQP.length
+              ? "?" + activeQP.map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value || "")}`).join("&")
+              : "";
+            return (baseUrl || endpoint) ? (
+              <div className="flex items-center gap-2 px-3 py-2 bg-muted/50 rounded-md border font-mono text-xs overflow-x-auto">
+                <Globe className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">{method}</span>
+                <span className="text-foreground break-all">{baseUrl}{endpoint}{qs}</span>
+                {activeQP.length > 0 && (
+                  <Badge variant="secondary" className="ml-auto shrink-0 text-xs">{activeQP.length} param{activeQP.length > 1 ? "s" : ""}</Badge>
+                )}
+              </div>
+            ) : null;
+          })()}
+
           {/* Tabs */}
           <div className="border rounded-lg overflow-hidden">
             <div className="flex border-b bg-muted/30">
-              {(["payload", "headers", "response"] as const).map(tab => (
+              {(["params", "payload", "headers", "response"] as const).map(tab => (
                 <button
                   key={tab}
                   onClick={() => setActiveTab(tab)}
@@ -967,6 +1122,11 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
                   data-testid={`tab-${tab}`}
                 >
                   {tab}
+                  {tab === "params" && testerParams.filter(p => p.enabled && p.key).length > 0 && (
+                    <span className="ml-1 text-xs bg-primary/15 text-primary rounded-full px-1.5 py-0.5">
+                      {testerParams.filter(p => p.enabled && p.key).length}
+                    </span>
+                  )}
                   {tab === "response" && result && (
                     <span className={`ml-1.5 text-xs font-bold ${statusColor}`}>
                       {result.response?.status || "ERR"}
@@ -977,6 +1137,47 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
             </div>
 
             <div className="p-3">
+              {activeTab === "params" && (
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="w-8 px-2 py-1.5 text-left font-medium text-muted-foreground"></th>
+                      <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">Key</th>
+                      <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">Value</th>
+                      <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">Description</th>
+                      <th className="w-8"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {testerParams.map((row, i) => (
+                      <tr key={i} className="border-b last:border-0 hover:bg-muted/10">
+                        <td className="px-2 py-1">
+                          <input type="checkbox" checked={row.enabled} onChange={e => updateTesterParam(i, { enabled: e.target.checked })} className="accent-primary" data-testid={`checkbox-tp-enabled-${i}`} />
+                        </td>
+                        <td className="px-1 py-0.5">
+                          <Input value={row.key} onChange={e => updateTesterParam(i, { key: e.target.value })} placeholder="key" className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1" data-testid={`input-tp-key-${i}`} />
+                        </td>
+                        <td className="px-1 py-0.5">
+                          <Input value={row.value} onChange={e => updateTesterParam(i, { value: e.target.value })} placeholder="value" className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1" data-testid={`input-tp-value-${i}`} />
+                        </td>
+                        <td className="px-1 py-0.5">
+                          <Input value={row.description} onChange={e => updateTesterParam(i, { description: e.target.value })} placeholder="description" className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 px-1 text-muted-foreground" data-testid={`input-tp-desc-${i}`} />
+                        </td>
+                        <td className="px-1 py-0.5">
+                          <Button size="sm" variant="ghost" className="h-6 w-6 p-0" onClick={() => removeTesterParam(i)}><Trash2 className="w-3 h-3 text-destructive" /></Button>
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="border-t">
+                      <td className="px-2 py-1.5"><input type="checkbox" disabled className="opacity-30" /></td>
+                      <td colSpan={3} className="px-2 py-1.5">
+                        <button onClick={addTesterParam} className="text-xs text-muted-foreground hover:text-foreground" data-testid="button-add-tp-row">+ Add parameter</button>
+                      </td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
+              )}
               {activeTab === "payload" && (
                 <Textarea
                   data-testid="textarea-payload"

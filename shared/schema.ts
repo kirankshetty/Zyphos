@@ -807,6 +807,7 @@ export const integrations = pgTable("integrations", {
   method: text("method").notNull().default("GET"),       // GET | POST | PUT | DELETE | PATCH
   endpoint: text("endpoint").notNull().default("/"),
   headers: jsonb("headers").$type<Record<string, string>>(),
+  queryParams: jsonb("query_params").$type<Array<{ enabled: boolean; key: string; value: string; description: string }>>(),
   payloadSchema: jsonb("payload_schema").$type<any[]>(),  // array of field definitions
   responseSchema: jsonb("response_schema").$type<Record<string, any>>(),
   mappingConfig: jsonb("mapping_config").$type<any[]>(),  // field mappings
