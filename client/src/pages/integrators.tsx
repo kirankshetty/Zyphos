@@ -423,7 +423,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
                 </div>
                 {customHeaders.map((h, i) => (
                   <div key={i} className="flex gap-2 items-center">
-                    <Input placeholder="Header name" value={h.key} onChange={e => updateHeader(i, { key: e.target.value })} data-testid={`input-header-key-${i}`} />
+                    <Input placeholder="Header key" value={h.key} onChange={e => updateHeader(i, { key: e.target.value })} data-testid={`input-header-key-${i}`} />
                     <Input placeholder="Header value" value={h.value} onChange={e => updateHeader(i, { value: e.target.value })} data-testid={`input-header-value-${i}`} />
                     <Button size="sm" variant="ghost" onClick={() => removeHeader(i)}><Trash2 className="w-4 h-4 text-destructive" /></Button>
                   </div>
