@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, boolean, timestamp, date, decimal, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, boolean, timestamp, date, decimal, numeric, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -797,6 +797,23 @@ export type PayItem = typeof payItems.$inferSelect;
 export { conversations, messages } from "./models/chat";
 
 // ─── Integrators ─────────────────────────────────────────────────────────────
+// ── Pricing Config (singleton row, id always = 1) ────────────────────────────
+export const pricingConfig = pgTable("pricing_config", {
+  id: integer("id").primaryKey().default(1),
+  costPerUser:            numeric("cost_per_user", { precision: 12, scale: 4 }).notNull().default("5.00"),
+  costPerTransaction:     numeric("cost_per_transaction", { precision: 12, scale: 4 }).notNull().default("0.10"),
+  costPerDocument:        numeric("cost_per_document", { precision: 12, scale: 4 }).notNull().default("0.05"),
+  costPerGb:              numeric("cost_per_gb", { precision: 12, scale: 4 }).notNull().default("0.25"),
+  costPer1kInputBasic:    numeric("cost_per_1k_input_basic", { precision: 12, scale: 6 }).notNull().default("0.001000"),
+  costPer1kOutputBasic:   numeric("cost_per_1k_output_basic", { precision: 12, scale: 6 }).notNull().default("0.002000"),
+  costPer1kInputAdvanced: numeric("cost_per_1k_input_advanced", { precision: 12, scale: 6 }).notNull().default("0.010000"),
+  costPer1kOutputAdvanced:numeric("cost_per_1k_output_advanced", { precision: 12, scale: 6 }).notNull().default("0.030000"),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertPricingConfigSchema = createInsertSchema(pricingConfig).omit({ id: true, updatedAt: true });
+export type InsertPricingConfig = z.infer<typeof insertPricingConfigSchema>;
+export type PricingConfig = typeof pricingConfig.$inferSelect;
+
 export const integrationFolders = pgTable("integration_folders", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

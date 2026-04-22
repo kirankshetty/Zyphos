@@ -6364,6 +6364,22 @@ Rules:
     }
   });
 
+  // ─── Pricing Config ──────────────────────────────────────────────────────────
+
+  app.get("/api/pricing-config", requireAdmin, async (req, res) => {
+    try {
+      const cfg = await storage.getPricingConfig();
+      res.json(cfg || null);
+    } catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
+  app.put("/api/pricing-config", requireAdmin, async (req, res) => {
+    try {
+      const cfg = await storage.upsertPricingConfig(req.body);
+      res.json(cfg);
+    } catch (err: any) { res.status(500).json({ message: err.message }); }
+  });
+
   // ─── Integrators ─────────────────────────────────────────────────────────────
 
   // ── Integration Folders ────────────────────────────────────────────────────

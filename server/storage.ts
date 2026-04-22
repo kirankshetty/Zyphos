@@ -9,6 +9,8 @@ import {
   orchestratorRoleMappings, resourceAccessMappings, notifications, accountTransactions, autopayCards, autopaySettings, creditNotes, commandCentreAlerts, customPageSectionData,
   salaryAdvances, payrollAdjustments, commandCentreInstructions,
   employeePayComponents, payTransactions, payItems,
+  pricingConfig,
+  type PricingConfig, type InsertPricingConfig,
   integrationFolders, integrations, integrationLogs,
   type IntegrationFolder, type InsertIntegrationFolder,
   type Integration, type InsertIntegration,
@@ -284,6 +286,10 @@ export interface IStorage {
   getPayItemsByTransaction(payTransactionId: string): Promise<PayItem[]>;
   getPayItemsByEmployee(employeeId: string, companyId: string, payMonth?: string, payYear?: number): Promise<PayItem[]>;
   upsertPayItems(items: InsertPayItem[]): Promise<PayItem[]>;
+
+  // Pricing Config
+  getPricingConfig(): Promise<PricingConfig | undefined>;
+  upsertPricingConfig(data: InsertPricingConfig): Promise<PricingConfig>;
 
   // Integration Folders
   getFolders(): Promise<IntegrationFolder[]>;
@@ -1265,6 +1271,22 @@ export class DatabaseStorage implements IStorage {
       inserted.push(row);
     }
     return inserted;
+  }
+
+  // ── Pricing Config ────────────────────────────────────────────────────────────
+
+  async getPricingConfig(): Promise<PricingConfig | undefined> {
+    const [row] = await db.select().from(pricingConfig).where(eq(pricingConfig.id, 1));
+    return row;
+  }
+
+  async upsertPricingConfig(data: InsertPricingConfig): Promise<PricingConfig> {
+    const [row] = await db
+      .insert(pricingConfig)
+      .values({ ...data, id: 1, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: pricingConfig.id, set: { ...data, updatedAt: new Date() } })
+      .returning();
+    return row;
   }
 
   // ── Integration Folders ───────────────────────────────────────────────────────

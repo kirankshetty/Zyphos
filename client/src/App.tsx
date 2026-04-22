@@ -26,6 +26,7 @@ import ObservabilityPage from "@/pages/observability";
 import CountryPayrollPage from "@/pages/country-payroll";
 import InvoicingPage from "@/pages/invoicing";
 import PaymentMethodsPage from "@/pages/payment-methods";
+import PricingCalculatorPage from "@/pages/pricing-calculator";
 import HelpdeskPage from "@/pages/helpdesk";
 import EmailServicePage from "@/pages/email-service";
 import AiAgentsPage from "@/pages/ai-agents";
@@ -65,7 +66,7 @@ const RESERVED_PATHS = [
   "/templates", "/account-statement", "/notifications", "/pay-now", "/auto-pay",
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
-  "/biometric-capture", "/payroll-command-centre", "/control-panel",
+  "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
 ];
 
 function PlatformHeaderBar() {
@@ -204,6 +205,7 @@ function AuthenticatedLayout() {
               <Route path="/country-payroll" component={CountryPayrollPage} />
               <Route path="/invoicing" component={InvoicingPage} />
               <Route path="/payment-methods" component={PaymentMethodsPage} />
+              <Route path="/pricing-calculator" component={PricingCalculatorPage} />
               <Route path="/helpdesk" component={HelpdeskPage} />
               <Route path="/email-service" component={EmailServicePage} />
               <Route path="/ai-agents" component={AiAgentsPage} />

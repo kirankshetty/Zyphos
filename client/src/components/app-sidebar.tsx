@@ -25,7 +25,7 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useQuery } from "@tanstack/react-query";
@@ -64,6 +64,7 @@ const notificationsNav = [
 const billingNav = [
   { title: "Invoicing", url: "/invoicing", icon: FileText },
   { title: "Payment Methods", url: "/payment-methods", icon: CreditCard },
+  { title: "Pricing Calculator", url: "/pricing-calculator", icon: Calculator },
   { title: "Account Statement", url: "/account-statement", icon: Receipt },
 ];
 
