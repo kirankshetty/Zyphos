@@ -23,6 +23,7 @@ import {
   LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
   XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
   Folder, FolderOpen, FolderPlus, FolderInput, MoreHorizontal,
+  PauseCircle, PlayCircle,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -241,6 +242,16 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
     onError: (err: any) => toast({ title: "Move failed", description: err.message, variant: "destructive" }),
   });
 
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string }) =>
+      apiRequest("PATCH", `/api/integrations/${id}`, { status }),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/integrations"] });
+      toast({ title: vars.status === "active" ? "Integration resumed" : "Integration paused" });
+    },
+    onError: (err: any) => toast({ title: "Failed to update status", description: err.message, variant: "destructive" }),
+  });
+
   const createFolderMutation = useMutation({
     mutationFn: (data: { name: string; parentId: string | null }) =>
       apiRequest("POST", "/api/integration-folders", data),
@@ -434,16 +445,50 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" data-testid={`button-test-${intg.id}`} onClick={() => onTest(intg)} title="Test">
+                          <Button
+                            size="sm" variant="ghost"
+                            data-testid={`button-execute-${intg.id}`}
+                            onClick={() => onTest(intg)}
+                            title="Execute / Test"
+                            disabled={intg.status !== "active"}
+                          >
                             <Play className="w-4 h-4" />
                           </Button>
-                          <Button size="sm" variant="ghost" data-testid={`button-edit-${intg.id}`} onClick={() => onEdit(intg)} title="Edit">
+                          <Button
+                            size="sm" variant="ghost"
+                            data-testid={`button-edit-${intg.id}`}
+                            onClick={() => onEdit(intg)}
+                            title="Edit"
+                          >
                             <Pencil className="w-4 h-4" />
                           </Button>
-                          <Button size="sm" variant="ghost" data-testid={`button-move-${intg.id}`} onClick={() => setMovingIntg(intg)} title="Move to folder">
+                          <Button
+                            size="sm" variant="ghost"
+                            data-testid={`button-pause-${intg.id}`}
+                            title={intg.status === "active" ? "Pause" : "Resume"}
+                            disabled={statusMutation.isPending}
+                            onClick={() => statusMutation.mutate({ id: intg.id, status: intg.status === "active" ? "inactive" : "active" })}
+                            className={intg.status === "active" ? "text-amber-500 hover:text-amber-600" : "text-emerald-600 hover:text-emerald-700"}
+                          >
+                            {intg.status === "active"
+                              ? <PauseCircle className="w-4 h-4" />
+                              : <PlayCircle className="w-4 h-4" />}
+                          </Button>
+                          <Button
+                            size="sm" variant="ghost"
+                            data-testid={`button-move-${intg.id}`}
+                            onClick={() => setMovingIntg(intg)}
+                            title="Move to folder"
+                          >
                             <FolderInput className="w-4 h-4" />
                           </Button>
-                          <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" data-testid={`button-delete-${intg.id}`} onClick={() => setDeletingId(intg.id)}>
+                          <Button
+                            size="sm" variant="ghost"
+                            className="text-destructive hover:text-destructive"
+                            data-testid={`button-delete-${intg.id}`}
+                            onClick={() => setDeletingId(intg.id)}
+                            title="Delete"
+                          >
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
