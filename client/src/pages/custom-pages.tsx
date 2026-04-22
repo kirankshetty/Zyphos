@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection } from "@shared/schema";
+import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection, Integration } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,6 +92,7 @@ import {
   RefreshCcw,
   Wand2,
   ArrowUpDown,
+  Cable,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -259,7 +260,7 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                         {binding && (
                           <Badge className="absolute -top-2 -right-2 text-[8px] px-1 h-4 bg-purple-600">
                             <Zap className="h-2 w-2 mr-0.5" />
-                            {binding.targetType === "agent" ? "AI" : binding.targetType === "page" ? "Pg" : "Orch"}
+                            {binding.targetType === "agent" ? "AI" : binding.targetType === "page" ? "Pg" : binding.targetType === "integration" ? "API" : "Orch"}
                           </Badge>
                         )}
                       </div>
@@ -361,6 +362,10 @@ export default function CustomPagesPage() {
 
   const { data: workflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: ["/api/ai-workflows"],
+  });
+
+  const { data: integrations = [] } = useQuery<Integration[]>({
+    queryKey: ["/api/integrations"],
   });
 
   const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
@@ -770,6 +775,8 @@ export default function CustomPagesPage() {
       targetName = workflows.find(w => w.id === bindTargetId)?.name ?? bindTargetId;
     } else if (bindTargetType === "page") {
       targetName = pages.find(p => p.id === bindTargetId)?.name ?? bindTargetId;
+    } else if (bindTargetType === "integration") {
+      targetName = integrations.find(i => i.id === bindTargetId)?.name ?? bindTargetId;
     }
     return {
       elementId: bindElementId,
@@ -1239,6 +1246,8 @@ export default function CustomPagesPage() {
                             ? <Bot className="h-4 w-4 text-purple-600" />
                             : binding.targetType === "page"
                             ? <FileText className="h-4 w-4 text-purple-600" />
+                            : binding.targetType === "integration"
+                            ? <Cable className="h-4 w-4 text-purple-600" />
                             : <GitBranch className="h-4 w-4 text-purple-600" />}
                         </div>
 
@@ -1248,7 +1257,7 @@ export default function CustomPagesPage() {
                             <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            → {binding.targetType === "agent" ? "AI Agent" : binding.targetType === "page" ? "Page" : "Orchestrator"}: {binding.targetName}
+                            → {binding.targetType === "agent" ? "AI Agent" : binding.targetType === "page" ? "Page" : binding.targetType === "integration" ? "API Integration" : "Orchestrator"}: {binding.targetName}
                           </p>
                         </div>
 
@@ -1738,16 +1747,17 @@ export default function CustomPagesPage() {
                   <SelectItem value="agent">AI Agent</SelectItem>
                   <SelectItem value="orchestrator">Orchestrator Workflow</SelectItem>
                   <SelectItem value="page">Page</SelectItem>
+                  <SelectItem value="integration">API Integration</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
               <Label>
-                {bindTargetType === "agent" ? "AI Agent" : bindTargetType === "page" ? "Page" : "Orchestrator Workflow"}
+                {bindTargetType === "agent" ? "AI Agent" : bindTargetType === "page" ? "Page" : bindTargetType === "integration" ? "API Integration" : "Orchestrator Workflow"}
               </Label>
               <div className="relative">
                 <Input
-                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : "workflows"}...`}
+                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : bindTargetType === "integration" ? "integrations" : "workflows"}...`}
                   value={bindTargetSearch}
                   onChange={e => setBindTargetSearch(e.target.value)}
                   className="text-sm mb-1.5 pr-8"
@@ -1775,8 +1785,17 @@ export default function CustomPagesPage() {
                 const filteredPages = pages.filter(p =>
                   p.name.toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q)
                 );
-                const items = bindTargetType === "agent" ? filteredAgents : bindTargetType === "page" ? filteredPages : filteredWorkflows;
-                const emptyLabel = bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : "workflows";
+                const filteredIntegrations = integrations.filter(i =>
+                  i.name.toLowerCase().includes(q) || (i.baseUrl || "").toLowerCase().includes(q)
+                );
+                const items = bindTargetType === "agent" ? filteredAgents
+                  : bindTargetType === "page" ? filteredPages
+                  : bindTargetType === "integration" ? filteredIntegrations
+                  : filteredWorkflows;
+                const emptyLabel = bindTargetType === "agent" ? "agents"
+                  : bindTargetType === "page" ? "pages"
+                  : bindTargetType === "integration" ? "integrations"
+                  : "workflows";
 
                 if (items.length === 0) {
                   return (
@@ -1804,6 +1823,13 @@ export default function CustomPagesPage() {
                             <SelectItem key={p.id} value={p.id}>
                               <span className="font-medium">{p.name}</span>
                               {p.slug && <span className="text-muted-foreground ml-1 text-xs">/{p.slug}</span>}
+                            </SelectItem>
+                          ))
+                        : bindTargetType === "integration"
+                        ? filteredIntegrations.map(i => (
+                            <SelectItem key={i.id} value={i.id}>
+                              <span className="font-medium">{i.name}</span>
+                              <span className="text-muted-foreground ml-1 text-xs">{i.method} {i.baseUrl}</span>
                             </SelectItem>
                           ))
                         : filteredWorkflows.map(w => (

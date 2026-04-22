@@ -32,7 +32,7 @@ import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
   Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight, CalendarDays,
-  UserCheck, UserX, Timer, Clock,
+  UserCheck, UserX, Timer, Clock, Cable,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -573,6 +573,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [insightsData, setInsightsData] = useState<any>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
 
+  // Integration execution state
+  const [integrationRunning, setIntegrationRunning] = useState(false);
+  const [integrationResultOpen, setIntegrationResultOpen] = useState(false);
+  const [integrationResult, setIntegrationResult] = useState<any>(null);
+  const [integrationResultName, setIntegrationResultName] = useState("");
+
   // Agent file-upload modal
   const [agentModal, setAgentModal] = useState<AgentModal>({ open: false, agentId: "", agentName: "", binding: null });
   const [agentFile, setAgentFile] = useState<File | null>(null);
@@ -1085,6 +1091,28 @@ export default function PageRenderer({ slug }: { slug: string }) {
           setLocation(`/pages/${targetPage.slug}`);
         } else {
           toast({ title: "Page not found", description: "The linked page may have been deleted or unpublished.", variant: "destructive" });
+        }
+      } else if (binding.targetType === "integration") {
+        // Execute the bound API integration with current form values as variables
+        setIntegrationRunning(true);
+        setIntegrationResult(null);
+        setIntegrationResultName(binding.targetName || "API Integration");
+        try {
+          const res = await fetch(`/api/integrations/${binding.targetId}/execute`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ variables: formValues }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.message || "Integration call failed");
+          setIntegrationResult(data);
+          setIntegrationResultOpen(true);
+          toast({ title: `${binding.targetName} executed successfully` });
+        } catch (err: any) {
+          toast({ title: "Integration failed", description: err.message, variant: "destructive" });
+        } finally {
+          setIntegrationRunning(false);
         }
       } else {
         agentMutation.mutate({ binding });
@@ -1985,6 +2013,48 @@ export default function PageRenderer({ slug }: { slug: string }) {
             </div>
           </div>
         )}
+      </DialogContent>
+    </Dialog>
+
+    {/* Integration execution result dialog */}
+    <Dialog open={integrationResultOpen} onOpenChange={setIntegrationResultOpen}>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            <div className="flex items-center gap-2">
+              <Cable className="h-5 w-5 text-primary" />
+              {integrationResultName} — Response
+            </div>
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          {integrationResult && (
+            <>
+              <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
+                <CheckCircle2 className="h-4 w-4" />
+                Integration executed successfully
+              </div>
+              {integrationResult.statusCode && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">HTTP Status:</span>
+                  <Badge variant={integrationResult.statusCode < 300 ? "default" : "destructive"} className="text-xs">
+                    {integrationResult.statusCode}
+                  </Badge>
+                </div>
+              )}
+              <div className="border rounded-md bg-muted/30 p-3 max-h-64 overflow-y-auto">
+                <pre className="text-xs whitespace-pre-wrap">
+                  {typeof integrationResult.response === "string"
+                    ? integrationResult.response
+                    : JSON.stringify(integrationResult.response ?? integrationResult, null, 2)}
+                </pre>
+              </div>
+            </>
+          )}
+          <Button variant="outline" className="w-full" onClick={() => setIntegrationResultOpen(false)}>
+            Close
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
     </>

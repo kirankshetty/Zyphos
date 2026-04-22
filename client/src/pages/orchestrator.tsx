@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
-import type { AiOrchestratorWorkflow, AiAgent, AiExecutionLog } from "@shared/schema";
+import type { AiOrchestratorWorkflow, AiAgent, AiExecutionLog, Integration } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,6 +67,7 @@ import {
   ThumbsDown,
   AlertTriangle,
   History,
+  Cable,
 } from "lucide-react";
 import {
   Tabs,
@@ -82,6 +83,7 @@ const SERVICE_TYPES = [
   { value: "trigger-orchestration", label: "Trigger Sub-Orchestration", description: "Execute another orchestration workflow as a nested step" },
   { value: "trigger-agent", label: "Trigger Agent Directly", description: "Call a specific AI agent and capture its output" },
   { value: "http-request", label: "HTTP / External API Call", description: "Make an external HTTP request to any service or API" },
+  { value: "api-integration", label: "API Integration Touchpoint", description: "Execute a saved API integration from the Integrators module" },
 ];
 
 interface WorkflowStep {
@@ -89,6 +91,7 @@ interface WorkflowStep {
   stepType: StepType;
   agentId: string;
   workflowId: string;
+  integrationId: string;
   serviceType: string;
   serviceConfig: Record<string, any>;
   action: string;
@@ -557,6 +560,11 @@ export default function OrchestratorPage() {
     queryKey: ["/api/ai-agents"],
   });
 
+  const { data: allIntegrations = [] } = useQuery<Integration[]>({
+    queryKey: ["/api/integrations"],
+    enabled: !isPlatformUser,
+  });
+
   const { data: allWorkflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: ["/api/ai-workflows"],
     enabled: !isPlatformUser,
@@ -762,6 +770,7 @@ export default function OrchestratorPage() {
         stepType: (s.stepType as StepType) || "agent",
         agentId: s.agentId || "",
         workflowId: s.workflowId || "",
+        integrationId: s.integrationId || "",
         serviceType: s.serviceType || "trigger-payroll-run",
         serviceConfig: s.serviceConfig || {},
         action: s.action || "",
@@ -794,7 +803,8 @@ export default function OrchestratorPage() {
         if (step.serviceType === "trigger-orchestration" && step.workflowId) cfg.orchestrationId = step.workflowId;
         if (step.serviceType === "trigger-agent" && step.agentId) cfg.agentId = step.agentId;
         if (step.serviceType === "trigger-agent" && step.input.trim()) cfg.prompt = step.input.trim();
-        return { ...base, serviceType: step.serviceType, serviceConfig: cfg, agentId: "", workflowId: "", input: {} };
+        if (step.serviceType === "api-integration" && step.integrationId) cfg.integrationId = step.integrationId;
+        return { ...base, serviceType: step.serviceType, serviceConfig: cfg, integrationId: step.integrationId || "", agentId: "", workflowId: "", input: {} };
       }
       return { ...base, agentId: step.agentId, input: step.input.trim() ? { prompt: step.input.trim() } : {} };
     });
@@ -818,7 +828,7 @@ export default function OrchestratorPage() {
   }
 
   function addStep() {
-    setFormSteps([...formSteps, { name: "", stepType: "agent", agentId: "", workflowId: "", serviceType: "trigger-payroll-run", serviceConfig: {}, action: "", input: "", stopOnError: false, roleLabel: "", requiresHumanApproval: false, retryOnFailure: false }]);
+    setFormSteps([...formSteps, { name: "", stepType: "agent", agentId: "", workflowId: "", integrationId: "", serviceType: "trigger-payroll-run", serviceConfig: {}, action: "", input: "", stopOnError: false, roleLabel: "", requiresHumanApproval: false, retryOnFailure: false }]);
   }
 
   function removeStep(index: number) {
@@ -993,8 +1003,11 @@ export default function OrchestratorPage() {
                             {step.stepType === "orchestration" && (
                               <Badge variant="outline" className="text-[10px] shrink-0 border-blue-300 text-blue-600 dark:text-blue-400">Sub-Orch</Badge>
                             )}
-                            {step.stepType === "service" && (
+                            {step.stepType === "service" && step.serviceType !== "api-integration" && (
                               <Badge variant="outline" className="text-[10px] shrink-0 border-amber-300 text-amber-600 dark:text-amber-400">Service</Badge>
+                            )}
+                            {step.stepType === "service" && step.serviceType === "api-integration" && (
+                              <Badge variant="outline" className="text-[10px] shrink-0 border-cyan-300 text-cyan-600 dark:text-cyan-400">Integration</Badge>
                             )}
                             {step.roleLabel && step.stepType !== "orchestration" && step.stepType !== "service" && (
                               <Badge variant="outline" className="text-[10px] shrink-0">{step.roleLabel}</Badge>
@@ -1002,6 +1015,8 @@ export default function OrchestratorPage() {
                             <span className="text-muted-foreground truncate ml-auto">
                               {step.stepType === "orchestration"
                                 ? (workflows.find(w => w.id === step.workflowId)?.name || step.workflowId || "—")
+                                : step.stepType === "service" && step.serviceType === "api-integration"
+                                ? (allIntegrations.find(i => i.id === (step.integrationId || step.serviceConfig?.integrationId))?.name || "Integration")
                                 : step.stepType === "service"
                                 ? (SERVICE_TYPES.find(s => s.value === step.serviceType)?.label || step.serviceType || "—")
                                 : getAgentName(step.agentId)}
@@ -1370,6 +1385,32 @@ export default function OrchestratorPage() {
                               </div>
                             </div>
                           </>
+                        )}
+
+                        {step.serviceType === "api-integration" && (
+                          <div className="space-y-1">
+                            <Label>API Integration Touchpoint</Label>
+                            <Select value={step.integrationId} onValueChange={(val) => updateStep(idx, "integrationId", val)}>
+                              <SelectTrigger data-testid={`select-step-integration-${idx}`}><SelectValue placeholder="Select integration" /></SelectTrigger>
+                              <SelectContent>
+                                {allIntegrations.filter(i => i.status === "active").map((intg) => (
+                                  <SelectItem key={intg.id} value={intg.id}>
+                                    <div className="flex items-center gap-2">
+                                      <Cable className="h-3 w-3 shrink-0" />
+                                      <span>{intg.name}</span>
+                                      <span className="text-muted-foreground text-xs">{intg.method}</span>
+                                    </div>
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            {step.integrationId && (() => {
+                              const intg = allIntegrations.find(i => i.id === step.integrationId);
+                              return intg ? (
+                                <p className="text-[11px] text-muted-foreground pt-0.5">{intg.method} {intg.baseUrl}{intg.endpoint}</p>
+                              ) : null;
+                            })()}
+                          </div>
                         )}
 
                         <div className="space-y-1">

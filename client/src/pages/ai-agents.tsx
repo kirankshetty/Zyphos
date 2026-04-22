@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { AiAgent, AiAgentModule } from "@shared/schema";
+import type { AiAgent, AiAgentModule, Integration } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X, Cable } from "lucide-react";
 
 const DEFAULT_FORM = {
   name: "",
@@ -40,6 +40,7 @@ const DEFAULT_FORM = {
   temperature: "0.7",
   maxTokens: 2048,
   isActive: true,
+  integrationIds: [] as string[],
 };
 
 export default function AIAgentsPage() {
@@ -64,6 +65,10 @@ export default function AIAgentsPage() {
 
   const { data: modules = [] } = useQuery<AiAgentModule[]>({
     queryKey: ["/api/ai-agent-modules"],
+  });
+
+  const { data: allIntegrations = [] } = useQuery<Integration[]>({
+    queryKey: ["/api/integrations"],
   });
 
   const categorizedModules = useMemo(() => {
@@ -235,6 +240,10 @@ export default function AIAgentsPage() {
 
   function openEditDialog(agent: AiAgent) {
     setEditingAgent(agent);
+    const toolsArr: any[] = Array.isArray(agent.tools) ? agent.tools : [];
+    const existingIntegrationIds = toolsArr
+      .filter((t: any) => t?.type === "integration")
+      .map((t: any) => t.id);
     setFormData({
       name: agent.name,
       description: agent.description || "",
@@ -243,6 +252,7 @@ export default function AIAgentsPage() {
       temperature: agent.temperature,
       maxTokens: agent.maxTokens,
       isActive: agent.isActive,
+      integrationIds: existingIntegrationIds,
     });
     setDialogOpen(true);
   }
@@ -255,6 +265,10 @@ export default function AIAgentsPage() {
   }
 
   function handleSubmit() {
+    const integrationTools = formData.integrationIds.map(id => {
+      const intg = allIntegrations.find(i => i.id === id);
+      return { type: "integration", id, name: intg?.name || id };
+    });
     const payload = {
       name: formData.name,
       description: formData.description || null,
@@ -262,7 +276,7 @@ export default function AIAgentsPage() {
       systemPrompt: formData.systemPrompt || null,
       temperature: String(formData.temperature || "0.7"),
       maxTokens: typeof formData.maxTokens === "string" ? parseInt(formData.maxTokens, 10) || 2048 : formData.maxTokens,
-      tools: [],
+      tools: integrationTools,
       isActive: formData.isActive,
       module: effectiveModule,
     };
@@ -475,6 +489,16 @@ export default function AIAgentsPage() {
                     <Badge variant="outline" data-testid={`badge-agent-model-${agent.id}`}>
                       {agent.model}
                     </Badge>
+                    {(() => {
+                      const tools: any[] = Array.isArray(agent.tools) ? agent.tools : [];
+                      const integCount = tools.filter(t => t?.type === "integration").length;
+                      return integCount > 0 ? (
+                        <Badge variant="secondary" className="flex items-center gap-1 text-xs" data-testid={`badge-agent-tools-${agent.id}`}>
+                          <Cable className="h-3 w-3" />
+                          {integCount} tool{integCount !== 1 ? "s" : ""}
+                        </Badge>
+                      ) : null;
+                    })()}
                   </div>
 
                   {agent.systemPrompt && (
@@ -597,6 +621,43 @@ export default function AIAgentsPage() {
               />
               <Label htmlFor="agent-active">Active</Label>
             </div>
+
+            {allIntegrations.length > 0 && (
+              <div className="space-y-2">
+                <Label className="flex items-center gap-1.5">
+                  <Cable className="h-3.5 w-3.5" />
+                  API Integration Tools
+                  <span className="text-muted-foreground text-xs font-normal">(optional)</span>
+                </Label>
+                <p className="text-xs text-muted-foreground -mt-1">Select integrations this agent can call as tools</p>
+                <div className="border rounded-md divide-y max-h-40 overflow-y-auto" data-testid="list-agent-integrations">
+                  {allIntegrations.map(intg => (
+                    <label key={intg.id} className="flex items-center gap-3 px-3 py-2 hover:bg-muted/40 cursor-pointer">
+                      <Checkbox
+                        checked={formData.integrationIds.includes(intg.id)}
+                        onCheckedChange={(checked) => {
+                          setFormData(prev => ({
+                            ...prev,
+                            integrationIds: checked
+                              ? [...prev.integrationIds, intg.id]
+                              : prev.integrationIds.filter(id => id !== intg.id),
+                          }));
+                        }}
+                        data-testid={`checkbox-integration-${intg.id}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium truncate">{intg.name}</p>
+                        <p className="text-xs text-muted-foreground">{intg.method} {intg.baseUrl}</p>
+                      </div>
+                      <Badge variant={intg.status === "active" ? "default" : "secondary"} className="text-[10px] shrink-0">
+                        {intg.status}
+                      </Badge>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={closeDialog} data-testid="button-cancel-agent">
                 Cancel
