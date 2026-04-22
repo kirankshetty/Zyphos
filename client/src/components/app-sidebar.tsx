@@ -77,6 +77,7 @@ const accountStatementSubNav = [
   { title: "Invoices", url: "/billing/invoices", icon: FileText },
   { title: "Recent Transactions", url: "/billing/recent-transactions", icon: ArrowUpDown },
   { title: "Usage Details", url: "/billing/usage-details", icon: BarChart3 },
+  { title: "Pricing Calculator", url: "/pricing-calculator", icon: Calculator },
   { title: "Cost Details", url: "/billing/cost-details", icon: Wallet },
   { title: "Credit Details", url: "/billing/infra-credits", icon: Gift },
   { title: "Credit Notes", url: "/billing/credit-notes", icon: FileText },
@@ -355,13 +356,13 @@ export function AppSidebar() {
               })}
               {isPlatformUser && isAdmin && (
                 <Collapsible
-                  defaultOpen={location.startsWith("/billing/") || location === "/account-statement"}
+                  defaultOpen={location.startsWith("/billing/") || location === "/account-statement" || location === "/pricing-calculator"}
                   className="group/collapsible"
                 >
                   <SidebarMenuItem>
                     <CollapsibleTrigger asChild>
                       <SidebarMenuButton
-                        isActive={location.startsWith("/billing/") || location === "/account-statement"}
+                        isActive={location.startsWith("/billing/") || location === "/account-statement" || location === "/pricing-calculator"}
                         data-testid="nav-account-statement"
                       >
                         <Receipt className="w-4 h-4" />

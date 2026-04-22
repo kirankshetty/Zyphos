@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -73,6 +74,8 @@ const RATE_FIELDS: RateField[] = [
 
 export default function PricingCalculatorPage() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isSuperAdmin = !(user as any)?._isPlatformUser;
   const [configOpen, setConfigOpen] = useState(false);
 
   // ── Server State ──
@@ -173,19 +176,21 @@ export default function PricingCalculatorPage() {
             Estimate monthly costs based on usage of users, transactions, documents, storage, and AI/LLM consumption.
           </p>
         </div>
-        <Button
-          variant="outline"
-          onClick={() => setConfigOpen(o => !o)}
-          data-testid="button-toggle-config"
-        >
-          <Settings className="w-4 h-4 mr-2" />
-          {configOpen ? "Hide" : "Configure"} Pricing Rates
-          {configOpen ? <ChevronDown className="w-4 h-4 ml-2" /> : <ChevronRight className="w-4 h-4 ml-2" />}
-        </Button>
+        {isSuperAdmin && (
+          <Button
+            variant="outline"
+            onClick={() => setConfigOpen(o => !o)}
+            data-testid="button-toggle-config"
+          >
+            <Settings className="w-4 h-4 mr-2" />
+            {configOpen ? "Hide" : "Configure"} Pricing Rates
+            {configOpen ? <ChevronDown className="w-4 h-4 ml-2" /> : <ChevronRight className="w-4 h-4 ml-2" />}
+          </Button>
+        )}
       </div>
 
-      {/* ── Pricing Rate Configuration Panel ── */}
-      {configOpen && (
+      {/* ── Pricing Rate Configuration Panel (Super Admin only) ── */}
+      {isSuperAdmin && configOpen && (
         <Card className="border-primary/30 bg-primary/5">
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
