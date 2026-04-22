@@ -400,17 +400,17 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
               </Button>
             </div>
           ) : (
-            <div className="rounded-md border overflow-hidden">
-              <Table>
+            <div className="rounded-md border overflow-x-auto">
+              <Table className="min-w-[760px]">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Method</TableHead>
+                    <TableHead className="w-[200px]">Name</TableHead>
+                    <TableHead className="w-[80px]">Method</TableHead>
                     <TableHead>Base URL</TableHead>
-                    <TableHead>Auth</TableHead>
-                    <TableHead>Folder</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="w-[80px]">Auth</TableHead>
+                    <TableHead className="w-[110px]">Folder</TableHead>
+                    <TableHead className="w-[80px]">Status</TableHead>
+                    <TableHead className="w-[160px] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -428,14 +428,14 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
                         </span>
                       </TableCell>
                       <TableCell>
-                        <span className="text-xs font-mono text-muted-foreground truncate max-w-[180px] block">{intg.baseUrl}{intg.endpoint}</span>
+                        <span className="text-xs font-mono text-muted-foreground truncate max-w-[160px] block">{intg.baseUrl}{intg.endpoint}</span>
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="capitalize text-xs">{intg.authType}</Badge>
                       </TableCell>
                       <TableCell>
                         {intg.folderId
-                          ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><Folder className="w-3 h-3" />{folders.find(f => f.id === intg.folderId)?.name || "—"}</span>
+                          ? <span className="flex items-center gap-1 text-xs text-muted-foreground"><Folder className="w-3 h-3 shrink-0" /><span className="truncate max-w-[80px]">{folders.find(f => f.id === intg.folderId)?.name || "—"}</span></span>
                           : <span className="text-xs text-muted-foreground/50">—</span>}
                       </TableCell>
                       <TableCell>
@@ -444,52 +444,48 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
                           : <Badge variant="secondary" className="text-xs">Inactive</Badge>}
                       </TableCell>
                       <TableCell>
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-0.5">
                           <Button
-                            size="sm" variant="ghost"
+                            size="sm" variant="ghost" className="h-7 w-7 p-0"
                             data-testid={`button-execute-${intg.id}`}
                             onClick={() => onTest(intg)}
-                            title="Execute / Test"
+                            title="Execute"
                             disabled={intg.status !== "active"}
                           >
-                            <Play className="w-4 h-4" />
+                            <Play className="w-3.5 h-3.5" />
                           </Button>
                           <Button
-                            size="sm" variant="ghost"
+                            size="sm" variant="ghost" className="h-7 w-7 p-0"
                             data-testid={`button-edit-${intg.id}`}
                             onClick={() => onEdit(intg)}
                             title="Edit"
                           >
-                            <Pencil className="w-4 h-4" />
+                            <Pencil className="w-3.5 h-3.5" />
                           </Button>
                           <Button
-                            size="sm" variant="ghost"
+                            size="sm" variant="ghost" className={`h-7 w-7 p-0 ${intg.status === "active" ? "text-amber-500 hover:text-amber-600" : "text-emerald-600 hover:text-emerald-700"}`}
                             data-testid={`button-pause-${intg.id}`}
                             title={intg.status === "active" ? "Pause" : "Resume"}
                             disabled={statusMutation.isPending}
                             onClick={() => statusMutation.mutate({ id: intg.id, status: intg.status === "active" ? "inactive" : "active" })}
-                            className={intg.status === "active" ? "text-amber-500 hover:text-amber-600" : "text-emerald-600 hover:text-emerald-700"}
                           >
-                            {intg.status === "active"
-                              ? <PauseCircle className="w-4 h-4" />
-                              : <PlayCircle className="w-4 h-4" />}
+                            {intg.status === "active" ? <PauseCircle className="w-3.5 h-3.5" /> : <PlayCircle className="w-3.5 h-3.5" />}
                           </Button>
                           <Button
-                            size="sm" variant="ghost"
+                            size="sm" variant="ghost" className="h-7 w-7 p-0"
                             data-testid={`button-move-${intg.id}`}
                             onClick={() => setMovingIntg(intg)}
                             title="Move to folder"
                           >
-                            <FolderInput className="w-4 h-4" />
+                            <FolderInput className="w-3.5 h-3.5" />
                           </Button>
                           <Button
-                            size="sm" variant="ghost"
-                            className="text-destructive hover:text-destructive"
+                            size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive"
                             data-testid={`button-delete-${intg.id}`}
                             onClick={() => setDeletingId(intg.id)}
                             title="Delete"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       </TableCell>
