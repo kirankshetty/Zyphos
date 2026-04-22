@@ -590,7 +590,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl || "");
   const [endpoint, setEndpoint] = useState(editing?.endpoint || "/");
   const [method, setMethod] = useState(editing?.method || "GET");
-  const [wizardFolderId, setWizardFolderId] = useState<string>(editing?.folderId || "");
+  const [wizardFolderId, setWizardFolderId] = useState<string>(editing?.folderId || "__none__");
 
   const { data: wizardFolders = [] } = useQuery<IntegrationFolder[]>({ queryKey: ["/api/integration-folders"] });
 
@@ -686,7 +686,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
       queryParams: activeParams.length ? activeParams : null,
       payloadSchema: buildPayloadSchema(),
       mappingConfig: mappingRows.length ? mappingRows : null,
-      folderId: wizardFolderId || null,
+      folderId: wizardFolderId === "__none__" ? null : (wizardFolderId || null),
     });
   }
 
@@ -828,7 +828,7 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
                   <Select value={wizardFolderId} onValueChange={setWizardFolderId}>
                     <SelectTrigger data-testid="select-folder"><SelectValue placeholder="No folder" /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="">No folder (Unfiled)</SelectItem>
+                      <SelectItem value="__none__">No folder (Unfiled)</SelectItem>
                       {wizardFolders.map(f => <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
