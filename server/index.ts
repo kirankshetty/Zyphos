@@ -24,7 +24,8 @@ export function log(message: string, source = "express") {
 async function initStripe() {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
-    throw new Error('DATABASE_URL required for Stripe integration');
+    log('DATABASE_URL not set — Stripe integration disabled', 'stripe');
+    return;
   }
 
   try {
@@ -45,8 +46,7 @@ async function initStripe() {
       .then(() => log('Stripe data synced', 'stripe'))
       .catch((err: any) => log(`Error syncing Stripe data: ${err.message}`, 'stripe'));
   } catch (error: any) {
-    log(`Failed to initialize Stripe: ${error.message}`, 'stripe');
-    throw error;
+    log(`Stripe integration unavailable: ${error.message} — continuing without Stripe`, 'stripe');
   }
 }
 
