@@ -18,6 +18,7 @@ import {
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles, creditNotes, documentTemplates, payItems, payTransactions,
+  insertRegistrationRequestSchema, registrationRequests,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -447,6 +448,18 @@ export async function registerRoutes(
   );
 
   await seedDatabase();
+
+  // --- Public registration request ---
+  app.post("/api/register", async (req, res) => {
+    try {
+      const parsed = insertRegistrationRequestSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+      const result = await db.insert(registrationRequests).values(parsed.data).returning();
+      res.status(201).json({ message: "Registration request received", id: result[0].id });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to submit registration request" });
+    }
+  });
 
   app.post("/api/auth/login", async (req, res) => {
     try {
@@ -890,6 +903,32 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     const user = await storage.updatePlatformUser(req.params.id, { password: hashedPassword });
     if (!user) return res.status(404).json({ message: "User not found" });
     res.json({ message: "Password changed" });
+  });
+
+  // --- Registration Requests (admin) ---
+  app.get("/api/registrations", requireAdmin, async (_req, res) => {
+    try {
+      const result = await db.select().from(registrationRequests).orderBy(registrationRequests.createdAt);
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to fetch registrations" });
+    }
+  });
+
+  app.patch("/api/registrations/:id", requireAdmin, async (req, res) => {
+    try {
+      const { status } = req.body;
+      if (!["pending", "approved", "rejected"].includes(status)) {
+        return res.status(400).json({ message: "Invalid status" });
+      }
+      const result = await db.update(registrationRequests)
+        .set({ status })
+        .where(eq(registrationRequests.id, req.params.id))
+        .returning();
+      res.json(result[0]);
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to update registration" });
+    }
   });
 
   app.delete("/api/platform-users/:id", requireAdmin, async (req, res) => {

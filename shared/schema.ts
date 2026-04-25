@@ -866,3 +866,18 @@ export const integrationLogs = pgTable("integration_logs", {
 export const insertIntegrationLogSchema = createInsertSchema(integrationLogs).omit({ id: true, createdAt: true });
 export type InsertIntegrationLog = z.infer<typeof insertIntegrationLogSchema>;
 export type IntegrationLog = typeof integrationLogs.$inferSelect;
+
+export const registrationRequests = pgTable("registration_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  company: text("company"),
+  mobile: text("mobile"),
+  designation: text("designation"),
+  message: text("message"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertRegistrationRequestSchema = createInsertSchema(registrationRequests).omit({ id: true, createdAt: true, status: true });
+export type InsertRegistrationRequest = z.infer<typeof insertRegistrationRequestSchema>;
+export type RegistrationRequest = typeof registrationRequests.$inferSelect;

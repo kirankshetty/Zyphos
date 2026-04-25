@@ -13,11 +13,24 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Search, MoreVertical, Mail, Phone, MapPin, Building2,
-  ShieldCheck, Key, Hash, UserCog, Pencil
+  ShieldCheck, Key, Hash, UserCog, Pencil, Users, ClipboardList,
+  CheckCircle2, XCircle, Clock
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
+
+type RegistrationRequest = {
+  id: string;
+  name: string;
+  email: string;
+  company: string | null;
+  mobile: string | null;
+  designation: string | null;
+  message: string | null;
+  status: string;
+  createdAt: string | null;
+};
 
 type SafePlatformUser = {
   id: string;
@@ -51,6 +64,7 @@ type UserHashcode = {
 };
 
 export default function PlatformUsersPage() {
+  const [activeTab, setActiveTab] = useState<"users" | "registrations">("users");
   const [createOpen, setCreateOpen] = useState(false);
   const [editUser, setEditUser] = useState<SafePlatformUser | null>(null);
   const [editRoleIds, setEditRoleIds] = useState<string[]>([]);
@@ -232,14 +246,34 @@ export default function PlatformUsersPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight" data-testid="text-users-title">Platform Users</h1>
-          <p className="text-muted-foreground text-sm mt-1">{users.length} users with role-based access</p>
+          <p className="text-muted-foreground text-sm mt-1">Manage access and review registration requests</p>
         </div>
-        <Button onClick={() => { setCreateOpen(true); setSelectedRoleIds([]); }} data-testid="button-add-user">
-          <Plus className="w-4 h-4 mr-2" /> Add User
-        </Button>
+        {activeTab === "users" && (
+          <Button onClick={() => { setCreateOpen(true); setSelectedRoleIds([]); }} data-testid="button-add-user">
+            <Plus className="w-4 h-4 mr-2" /> Add User
+          </Button>
+        )}
       </div>
 
-      <div className="relative max-w-md">
+      <div className="flex gap-1 border-b border-border pb-0">
+        <button
+          onClick={() => setActiveTab("users")}
+          className={`flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "users" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          data-testid="tab-users"
+        >
+          <Users className="w-4 h-4" /> Users
+        </button>
+        <button
+          onClick={() => setActiveTab("registrations")}
+          className={`flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "registrations" ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          data-testid="tab-registrations"
+        >
+          <ClipboardList className="w-4 h-4" /> Registrations
+        </button>
+      </div>
+
+      {/* Dialogs – always mounted so state is preserved */}
+      <div className="relative max-w-md" style={{ display: activeTab === "users" ? undefined : "none" }}>
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
         <Input
           placeholder="Search users..."
@@ -501,7 +535,9 @@ export default function PlatformUsersPage() {
         </DialogContent>
       </Dialog>
 
-      {filtered.length === 0 ? (
+      {activeTab === "registrations" && <RegistrationsTab />}
+
+      {activeTab === "users" && (filtered.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center">
             <UserCog className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
@@ -590,7 +626,110 @@ export default function PlatformUsersPage() {
             </Card>
           ))}
         </div>
-      )}
+      ))}
+    </div>
+  );
+}
+
+function RegistrationsTab() {
+  const { toast } = useToast();
+  const { data: registrations = [], isLoading } = useQuery<RegistrationRequest[]>({
+    queryKey: ["/api/registrations"],
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+      const res = await apiRequest("PATCH", `/api/registrations/${id}`, { status });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/registrations"] });
+      toast({ title: "Status updated" });
+    },
+  });
+
+  const statusIcon = (status: string) => {
+    if (status === "approved") return <CheckCircle2 className="w-4 h-4 text-emerald-500" />;
+    if (status === "rejected") return <XCircle className="w-4 h-4 text-destructive" />;
+    return <Clock className="w-4 h-4 text-amber-500" />;
+  };
+
+  const statusBadge = (status: string) => {
+    if (status === "approved") return <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400">Approved</Badge>;
+    if (status === "rejected") return <Badge variant="destructive">Rejected</Badge>;
+    return <Badge variant="secondary" className="text-amber-600 bg-amber-50 dark:bg-amber-950/30">Pending</Badge>;
+  };
+
+  if (isLoading) {
+    return <div className="space-y-3">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>;
+  }
+
+  if (registrations.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-center gap-3">
+        <ClipboardList className="w-10 h-10 text-muted-foreground/40" />
+        <p className="text-sm text-muted-foreground">No registration requests yet</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3" data-testid="registrations-list">
+      {registrations.map((reg) => (
+        <Card key={reg.id} data-testid={`card-registration-${reg.id}`}>
+          <CardContent className="pt-4 pb-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="mt-0.5">{statusIcon(reg.status)}</div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-sm">{reg.name}</span>
+                    {statusBadge(reg.status)}
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+                    <span>{reg.email}</span>
+                    {reg.company && <span>{reg.company}</span>}
+                    {reg.designation && <span>{reg.designation}</span>}
+                    {reg.mobile && <span>{reg.mobile}</span>}
+                  </div>
+                  {reg.message && (
+                    <p className="text-xs text-muted-foreground italic mt-1 line-clamp-2">&ldquo;{reg.message}&rdquo;</p>
+                  )}
+                  {reg.createdAt && (
+                    <p className="text-[10px] text-muted-foreground">
+                      {new Date(reg.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {reg.status === "pending" && (
+                <div className="flex gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/30"
+                    onClick={() => updateMutation.mutate({ id: reg.id, status: "approved" })}
+                    disabled={updateMutation.isPending}
+                    data-testid={`button-approve-${reg.id}`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Approve
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive border-destructive/30 hover:bg-destructive/5"
+                    onClick={() => updateMutation.mutate({ id: reg.id, status: "rejected" })}
+                    disabled={updateMutation.isPending}
+                    data-testid={`button-reject-${reg.id}`}
+                  >
+                    <XCircle className="w-3.5 h-3.5 mr-1" /> Reject
+                  </Button>
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }

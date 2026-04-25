@@ -10,6 +10,8 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - **Auth**: Session-based with bcryptjs password hashing, PostgreSQL session store
 
 ## Key Features
+- **Public landing page** (/) — minimalistic dark-themed homepage showcasing AI Agents, Orchestrator, API Integrators, and Page Builder; Login button → /super-admin; Register button opens a dialog to collect user info (name, email, company, mobile, designation, message) and submits a registration request for super admin review
+- **Registration requests** — `registration_requests` table; public `POST /api/register` endpoint; admin `GET /api/registrations` and `PATCH /api/registrations/:id`; Registrations tab in Platform Users page with Approve/Reject actions
 - Super-admin login (/super-admin) with email/password auth
 - Dashboard with organizational overview (anonymized aggregates only)
 - Employee management (CRUD)
