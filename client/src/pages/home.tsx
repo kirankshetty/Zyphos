@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,10 @@ import {
   Globe,
   FileCheck,
   ShieldCheck,
+  SendHorizonal,
+  MessageSquare,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
 
 const FEATURES = [
@@ -88,6 +92,195 @@ const HOW_IT_WORKS = [
       "Use the Page Builder to compose pages and ship a fully functional app to your users.",
   },
 ];
+
+const MAX_QUESTIONS = 5;
+
+const SUGGESTED_QUESTIONS = [
+  "What modules does AppEx offer?",
+  "How do I get access to AppEx?",
+  "What is the Orchestrator module?",
+  "Is AppEx GDPR compliant?",
+  "How do AI Agents work in AppEx?",
+];
+
+interface QAItem {
+  question: string;
+  answer: string;
+  offTopic: boolean;
+}
+
+function FaqAssistant() {
+  const [question, setQuestion] = useState("");
+  const [qaList, setQaList] = useState<QAItem[]>([]);
+  const [used, setUsed] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const remaining = MAX_QUESTIONS - used;
+  const exhausted = used >= MAX_QUESTIONS;
+
+  const ask = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed || loading || exhausted) return;
+    setLoading(true);
+    setQuestion("");
+    try {
+      const res = await fetch("/api/faq-assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: trimmed }),
+      });
+      const data = await res.json();
+      setQaList((prev) => [
+        ...prev,
+        {
+          question: trimmed,
+          answer: res.ok ? data.answer : (data.message || "Something went wrong. Please try again."),
+          offTopic: res.ok ? data.offTopic : false,
+        },
+      ]);
+      setUsed((u) => u + 1);
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+    } catch {
+      setQaList((prev) => [...prev, { question: trimmed, answer: "Network error. Please try again.", offTopic: false }]);
+      setUsed((u) => u + 1);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section className="py-24 px-6 bg-[#09090b]" id="faq-assistant">
+      <div className="max-w-3xl mx-auto">
+        {/* Heading */}
+        <div className="text-center mb-10 space-y-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-medium mb-1">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI-Powered
+          </div>
+          <h2 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">
+            Have questions? Ask our assistant
+          </h2>
+          <p className="text-white/50 text-sm">
+            Get instant answers about AppEx — modules, access, security, and more.
+          </p>
+        </div>
+
+        {/* Assistant card */}
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur overflow-hidden">
+          {/* Q&A list */}
+          {qaList.length > 0 && (
+            <div className="divide-y divide-white/5 max-h-[480px] overflow-y-auto">
+              {qaList.map((item, i) => (
+                <div key={i} className="px-6 py-5 space-y-3">
+                  {/* Question */}
+                  <div className="flex items-start gap-3">
+                    <div className="w-6 h-6 rounded-full bg-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <MessageSquare className="w-3 h-3 text-primary" />
+                    </div>
+                    <p className="text-sm font-medium text-white/90">{item.question}</p>
+                  </div>
+                  {/* Answer */}
+                  <div className="flex items-start gap-3">
+                    <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${item.offTopic ? "bg-amber-500/20" : "bg-emerald-500/10"}`}>
+                      {item.offTopic
+                        ? <AlertCircle className="w-3 h-3 text-amber-400" />
+                        : <Sparkles className="w-3 h-3 text-emerald-400" />
+                      }
+                    </div>
+                    <p className={`text-sm leading-relaxed ${item.offTopic ? "text-amber-300/80" : "text-white/70"}`}>
+                      {item.answer}
+                    </p>
+                  </div>
+                </div>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+          )}
+
+          {/* Empty state / suggestions */}
+          {qaList.length === 0 && (
+            <div className="px-6 pt-8 pb-4">
+              <p className="text-xs font-medium text-white/30 uppercase tracking-widest mb-3">Suggested questions</p>
+              <div className="flex flex-wrap gap-2">
+                {SUGGESTED_QUESTIONS.map((sq) => (
+                  <button
+                    key={sq}
+                    onClick={() => ask(sq)}
+                    disabled={loading}
+                    className="text-xs px-3 py-1.5 rounded-full border border-white/10 text-white/50 hover:text-white/80 hover:border-white/20 transition-colors"
+                    data-testid={`button-suggested-${sq.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "")}`}
+                  >
+                    {sq}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Divider */}
+          <div className="border-t border-white/5" />
+
+          {/* Input area */}
+          <div className="px-6 py-4">
+            {exhausted ? (
+              <div className="flex items-center gap-2.5 text-sm text-white/40">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  You've used all {MAX_QUESTIONS} questions for this session.{" "}
+                  <button
+                    onClick={() => { setQaList([]); setUsed(0); }}
+                    className="text-primary hover:underline"
+                    data-testid="button-reset-faq"
+                  >
+                    Start a new session
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => { e.preventDefault(); ask(question); }}
+                className="flex items-center gap-3"
+              >
+                <input
+                  type="text"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder="Ask anything about AppEx…"
+                  maxLength={500}
+                  disabled={loading}
+                  className="flex-1 bg-transparent border-none outline-none text-sm text-white/80 placeholder:text-white/25 disabled:opacity-50"
+                  data-testid="input-faq-question"
+                />
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="text-[11px] text-white/20 tabular-nums">
+                    {remaining}/{MAX_QUESTIONS}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={loading || !question.trim()}
+                    className="w-8 h-8 rounded-full bg-primary/80 hover:bg-primary flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    data-testid="button-faq-send"
+                  >
+                    {loading
+                      ? <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
+                      : <SendHorizonal className="w-3.5 h-3.5 text-white" />
+                    }
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+
+        {/* Disclaimer */}
+        <p className="text-center text-xs text-white/20 mt-4">
+          Responses are AI-generated and limited to AppEx topics.
+        </p>
+      </div>
+    </section>
+  );
+}
 
 function RegisterDialog({
   open,
@@ -573,6 +766,9 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* FAQ AI Assistant */}
+      <FaqAssistant />
 
       {/* CTA Banner */}
       <section className="py-20 px-6 bg-primary">

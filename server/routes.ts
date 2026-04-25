@@ -461,6 +461,81 @@ export async function registerRoutes(
     }
   });
 
+  // --- Public: AI FAQ assistant ---
+  app.post("/api/faq-assistant", async (req, res) => {
+    const { question } = req.body as { question?: string };
+    if (!question || !question.trim()) {
+      return res.status(400).json({ message: "Question is required" });
+    }
+    if (question.trim().length > 500) {
+      return res.status(400).json({ message: "Question too long (max 500 characters)" });
+    }
+    try {
+      const openai = getOpenAIClient();
+      const systemPrompt = `You are AppEx Assistant, an AI-powered FAQ helper for AppEx — an AI-powered generic Business Apps platform.
+
+ABOUT APPEX:
+AppEx is a comprehensive platform that lets businesses build and deploy AI-powered applications without deep engineering expertise. It consists of four core modules:
+
+1. AI Agents — Deploy intelligent agents that reason, plan, and execute tasks autonomously. Agents can be assigned roles (Data Fetcher, Analyzer, Validator, etc.), given prompts, and connected to any data source.
+
+2. Orchestrator — Design multi-step workflows with conditional logic, parallel execution, nested sub-orchestrations, and error handling. Build complex pipelines that span multiple services and systems.
+
+3. API Integrators — Connect to any REST or GraphQL API with a Postman-like interface. Manage credentials, test requests, and bind APIs to app events.
+
+4. Page Builder — Build dynamic pages and dashboards without writing frontend code. Compose sections, bind data, and publish — all from within the platform.
+
+PLATFORM DETAILS:
+- Access: Users request access via the public registration form on the home page. A super administrator reviews and approves registrations. Approved users receive an email with a secure link to set up their password.
+- Admin: Super administrators can manage platform users, registrations, companies, roles, billing, email configuration, announcements, helpdesk tickets, AI agents, orchestrator workflows, integrations, custom pages, and more from the admin dashboard.
+- Billing: The platform includes credit-based billing, invoicing, payment methods, and account statements.
+- Security: GDPR compliant architecture, ISO 27001 aligned, OWASP Top 10 mitigated, encrypted data at rest and in transit, role-based access control.
+- Reliability: 99.9% uptime SLA, multi-region redundancy, real-time monitoring.
+- Helpdesk: Built-in ticketing system for support requests.
+- Notifications: Platform-wide announcement and notification system.
+- Email: Configurable SMTP email service for platform communications.
+
+HOW TO GET STARTED:
+1. Submit a registration request on the home page.
+2. A super admin approves your request (usually within 24 hours).
+3. You receive an email with a link to set your password.
+4. Log in and start building with AI Agents, Orchestrator, API Integrators, and Page Builder.
+
+YOUR RULES:
+- Answer ONLY questions about AppEx and its features, pricing concepts, access, modules, or usage.
+- If a question is clearly unrelated to AppEx (e.g., general coding questions, personal advice, math, weather, other products), respond with EXACTLY this JSON: {"offTopic": true, "answer": "I can only answer questions about AppEx and its features. Please ask something related to the platform."}
+- For questions about AppEx, respond with EXACTLY this JSON: {"offTopic": false, "answer": "YOUR ANSWER HERE"}
+- Keep answers concise, helpful, and friendly. Maximum 3 paragraphs.
+- Never make up pricing numbers — say pricing depends on usage and credits.
+- Always respond with valid JSON only. No markdown, no extra text.`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: question.trim() },
+        ],
+        max_tokens: 400,
+        temperature: 0.4,
+      });
+
+      const raw = response.choices[0]?.message?.content?.trim() || "{}";
+      let parsed: { offTopic?: boolean; answer?: string };
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = { offTopic: false, answer: raw };
+      }
+
+      res.json({
+        offTopic: !!parsed.offTopic,
+        answer: parsed.answer || "I'm sorry, I couldn't generate a response. Please try again.",
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: "AI service unavailable. Please try again later." });
+    }
+  });
+
   // --- Public: validate a setup token ---
   app.get("/api/auth/setup-password", async (req, res) => {
     const { token } = req.query as { token?: string };
