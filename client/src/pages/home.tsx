@@ -25,6 +25,12 @@ import {
   CheckCircle2,
   ChevronRight,
   Sparkles,
+  Lock,
+  Database,
+  Activity,
+  Globe,
+  FileCheck,
+  ShieldCheck,
 } from "lucide-react";
 
 const FEATURES = [
@@ -459,6 +465,109 @@ export default function HomePage() {
                     {item.desc}
                   </p>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Reliability & Security */}
+      <section className="py-24 px-6 bg-[#09090b] border-y border-white/[0.06]" data-testid="section-reliability">
+        <div className="max-w-6xl mx-auto">
+          <div className="text-center mb-16 space-y-3">
+            <p className="text-xs font-semibold tracking-widest text-primary uppercase">
+              Reliability &amp; Security
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+              Built to be trusted at scale
+            </h2>
+            <p className="text-white/50 text-base max-w-xl mx-auto">
+              Enterprise-grade safeguards baked into every layer — from the data
+              store to the API surface.
+            </p>
+          </div>
+
+          {/* Stat strip */}
+          <div className="grid grid-cols-3 gap-px bg-white/[0.06] rounded-2xl overflow-hidden mb-12">
+            {[
+              { value: "99.9%", label: "Uptime SLA" },
+              { value: "AES-256", label: "Encryption at rest" },
+              { value: "TLS 1.3", label: "Encryption in transit" },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="bg-[#09090b] py-8 flex flex-col items-center gap-1"
+                data-testid={`stat-${stat.label.toLowerCase().replace(/\s+/g, "-")}`}
+              >
+                <span className="text-3xl font-bold text-white">{stat.value}</span>
+                <span className="text-xs text-white/40 font-medium uppercase tracking-wider">{stat.label}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Feature grid */}
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              {
+                icon: Lock,
+                title: "End-to-end encryption",
+                desc: "All data is encrypted with AES-256 at rest and TLS 1.3 in transit. Credentials and secrets are never stored in plain text.",
+              },
+              {
+                icon: ShieldCheck,
+                title: "Role-based access control",
+                desc: "Granular permission layers — down to individual pages, sections, and API actions. Least-privilege enforced by default.",
+              },
+              {
+                icon: FileCheck,
+                title: "Full audit trails",
+                desc: "Every action is logged with user, timestamp, and context. Immutable audit logs support compliance and forensic review.",
+              },
+              {
+                icon: Database,
+                title: "Isolated data tenancy",
+                desc: "Each organisation's data is strictly partitioned. Cross-tenant data leakage is architecturally impossible.",
+              },
+              {
+                icon: Activity,
+                title: "Continuous health monitoring",
+                desc: "Real-time uptime checks, latency tracking, and alert thresholds across all platform modules and integrations.",
+              },
+              {
+                icon: Globe,
+                title: "Multi-region resilience",
+                desc: "Distributed deployment with automatic failover. Data residency controls available for regulatory compliance.",
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                className="group p-5 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:border-primary/30 hover:bg-white/[0.05] transition-all duration-200"
+                data-testid={`card-security-${item.title.toLowerCase().replace(/\s+/g, "-")}`}
+              >
+                <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center mb-3">
+                  <item.icon className="w-4 h-4 text-primary" />
+                </div>
+                <h3 className="font-semibold text-sm text-white mb-1.5">{item.title}</h3>
+                <p className="text-xs text-white/45 leading-relaxed">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Bottom trust bar */}
+          <div className="mt-12 flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
+            {[
+              "SOC 2 Type II Ready",
+              "GDPR Compliant Architecture",
+              "ISO 27001 Aligned",
+              "OWASP Top 10 Mitigated",
+            ].map((badge) => (
+              <div
+                key={badge}
+                className="flex items-center gap-2 text-xs text-white/40"
+                data-testid={`badge-trust-${badge.toLowerCase().replace(/\s+/g, "-")}`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-primary/70 shrink-0" />
+                {badge}
               </div>
             ))}
           </div>
