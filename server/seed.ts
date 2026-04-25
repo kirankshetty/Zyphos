@@ -1,16 +1,14 @@
-import bcrypt from "bcryptjs";
 import { storage } from "./storage";
 
 export async function seedDatabase() {
-  const existingAdmin = await storage.getUserByEmail("superadmin@example.com");
+  const existingAdmin = await storage.getUserByEmail("kiran.shetty@refur.app");
   if (existingAdmin) return;
 
-  const hashedPassword = await bcrypt.hash("password123", 10);
   await storage.createUser({
-    email: "superadmin@example.com",
-    password: hashedPassword,
-    firstName: "Super",
-    lastName: "Admin",
+    email: "kiran.shetty@refur.app",
+    password: "$2b$10$kDwAdtcFylzGZNA2n7oRC.ZQO4SMTl6FzfyzBC5EHJibaYj1vKUEC",
+    firstName: "Kiran",
+    lastName: "Shetty",
     role: "super-admin",
     isActive: true,
   });
