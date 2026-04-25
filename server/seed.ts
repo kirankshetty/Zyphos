@@ -1,7 +1,15 @@
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { users } from "@shared/schema";
 import { storage } from "./storage";
 
 export async function seedDatabase() {
-  const existingAdmin = await storage.getUserByEmail("kiran.shetty@refur.app");
+  // Guard: skip entirely if any super-admin already exists (dev or prod)
+  const [existingAdmin] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.role, "super-admin"))
+    .limit(1);
   if (existingAdmin) return;
 
   await storage.createUser({
