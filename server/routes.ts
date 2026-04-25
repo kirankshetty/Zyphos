@@ -1106,7 +1106,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             const configs = await storage.getEmailConfigs();
             if (!configs.length) return;
             const cfg = configs[0];
-            const appUrl = process.env.APP_URL || `https://${process.env.REPL_SLUG || "appex"}.replit.app`;
+            const appUrl = `${req.protocol}://${req.get("host")}`;
             const setupLink = `${appUrl}/setup-password?token=${(reg as any).setupToken || ""}`;
             const nodemailer = await import("nodemailer");
             const transporter = nodemailer.createTransport({
