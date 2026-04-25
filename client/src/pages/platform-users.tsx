@@ -639,8 +639,11 @@ function RegistrationsTab() {
   const [pwdReg, setPwdReg] = useState<RegistrationRequest | null>(null);
   const [newPassword, setNewPassword] = useState("");
 
-  const { data: registrations = [], isLoading } = useQuery<RegistrationRequest[]>({
+  const { data: registrations = [], isLoading, refetch } = useQuery<RegistrationRequest[]>({
     queryKey: ["/api/registrations"],
+    staleTime: 0,
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
   });
 
   const patchMutation = useMutation({
@@ -715,12 +718,21 @@ function RegistrationsTab() {
       <div className="flex flex-col items-center justify-center py-20 text-center gap-3">
         <ClipboardList className="w-10 h-10 text-muted-foreground/40" />
         <p className="text-sm text-muted-foreground">No registration requests yet</p>
+        <Button variant="outline" size="sm" onClick={() => refetch()} data-testid="button-refresh-registrations">
+          <RotateCcw className="w-3.5 h-3.5 mr-1.5" /> Refresh
+        </Button>
       </div>
     );
   }
 
   return (
     <>
+      <div className="flex items-center justify-between mb-1">
+        <p className="text-xs text-muted-foreground">{registrations.length} request{registrations.length !== 1 ? "s" : ""}</p>
+        <Button variant="ghost" size="sm" onClick={() => refetch()} className="h-7 text-xs gap-1.5" data-testid="button-refresh-registrations">
+          <RotateCcw className="w-3 h-3" /> Refresh
+        </Button>
+      </div>
       <div className="space-y-3" data-testid="registrations-list">
         {registrations.map((reg) => (
           <Card key={reg.id} data-testid={`card-registration-${reg.id}`}>
