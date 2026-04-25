@@ -429,6 +429,11 @@ export async function registerRoutes(
 ): Promise<Server> {
   const PgSession = connectPgSimple(session);
 
+  // Trust Replit's reverse proxy so that secure cookies work correctly in production.
+  // Without this, Express sees the connection as HTTP (not HTTPS) and refuses to
+  // send the Set-Cookie header when secure:true, breaking sessions in production.
+  app.set("trust proxy", 1);
+
   app.use(
     session({
       store: new PgSession({
