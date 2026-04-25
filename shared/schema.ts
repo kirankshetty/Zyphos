@@ -487,7 +487,7 @@ export const autopayCards = pgTable("autopay_cards", {
   cardLastFour: text("card_last_four").notNull(),
   cardExpiryMonth: integer("card_expiry_month").notNull(),
   cardExpiryYear: integer("card_expiry_year").notNull(),
-  paymentGateway: text("payment_gateway").notNull().default("stripe"),
+  paymentGateway: text("payment_gateway").notNull().default("none"),
   isPrimary: boolean("is_primary").notNull().default(false),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at").defaultNow(),

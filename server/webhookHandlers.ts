@@ -1,16 +1,8 @@
-import { getStripeSync } from './stripeClient';
+// Payment webhook handler stub.
+// Replace this when integrating a payment provider (e.g. Stripe, PayPal, Razorpay).
 
 export class WebhookHandlers {
-  static async processWebhook(payload: Buffer, signature: string): Promise<void> {
-    if (!Buffer.isBuffer(payload)) {
-      throw new Error(
-        'STRIPE WEBHOOK ERROR: Payload must be a Buffer. ' +
-        'Received type: ' + typeof payload + '. ' +
-        'Ensure webhook route is registered BEFORE app.use(express.json()).'
-      );
-    }
-
-    const sync = await getStripeSync();
-    await sync.processWebhook(payload, signature);
+  static async processWebhook(_payload: Buffer, _signature: string): Promise<void> {
+    throw new Error("No payment gateway configured");
   }
 }

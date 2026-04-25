@@ -285,7 +285,7 @@ export default function PayNowPage() {
               {topUpMutation.isPending ? "Processing..." : `Pay $${parsedAmount > 0 ? parsedAmount.toFixed(2) : "0.00"}`}
             </Button>
             <p className="text-xs text-center text-muted-foreground">
-              Payments are processed securely via Stripe
+              Payments are processed securely
             </p>
           </CardContent>
         </Card>

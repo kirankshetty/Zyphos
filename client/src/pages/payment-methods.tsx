@@ -902,12 +902,26 @@ function PaymentsTab() {
   );
 }
 
+function PaymentGatewayPlaceholder() {
+  return (
+    <Card>
+      <CardContent className="py-16 text-center">
+        <Wallet className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+        <h3 className="text-lg font-medium mb-2" data-testid="text-no-gateway-title">No Payment Gateway Configured</h3>
+        <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+          Connect a payment provider (such as Stripe, PayPal, or Razorpay) to manage products, customers, subscriptions, and transactions here.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function PaymentMethodsPage() {
   return (
     <div className="p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-semibold" data-testid="text-page-title">Payment Methods</h1>
-        <p className="text-sm text-muted-foreground" data-testid="text-page-description">Manage payment methods, Stripe products, customers, and receive payments</p>
+        <p className="text-sm text-muted-foreground" data-testid="text-page-description">Manage payment methods and configure a payment gateway to accept payments</p>
       </div>
 
       <Tabs defaultValue="methods">
@@ -933,16 +947,16 @@ export default function PaymentMethodsPage() {
           <MethodsTab />
         </TabsContent>
         <TabsContent value="products" forceMount className="data-[state=inactive]:hidden mt-6">
-          <ProductsTab />
+          <PaymentGatewayPlaceholder />
         </TabsContent>
         <TabsContent value="customers" forceMount className="data-[state=inactive]:hidden mt-6">
-          <CustomersTab />
+          <PaymentGatewayPlaceholder />
         </TabsContent>
         <TabsContent value="subscriptions" forceMount className="data-[state=inactive]:hidden mt-6">
-          <SubscriptionsTab />
+          <PaymentGatewayPlaceholder />
         </TabsContent>
         <TabsContent value="payments" forceMount className="data-[state=inactive]:hidden mt-6">
-          <PaymentsTab />
+          <PaymentGatewayPlaceholder />
         </TabsContent>
       </Tabs>
     </div>

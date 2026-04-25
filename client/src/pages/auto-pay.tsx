@@ -210,7 +210,7 @@ export default function AutoPayPage() {
       cardLastFour: last4,
       cardExpiryMonth: parseInt(expiryMonth),
       cardExpiryYear: parseInt(expiryYear),
-      paymentGateway: "stripe",
+      paymentGateway: "none",
       isPrimary: makePrimary || cards.length === 0,
     });
   }
@@ -497,7 +497,7 @@ export default function AutoPayPage() {
                 }}
                 data-testid="input-card-number"
               />
-              <p className="text-xs text-muted-foreground">Only the last 4 digits are stored securely. Payments processed via Stripe.</p>
+              <p className="text-xs text-muted-foreground">Only the last 4 digits are stored securely.</p>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

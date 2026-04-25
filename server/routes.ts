@@ -21,7 +21,6 @@ import {
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
-import { getUncachableStripeClient, getStripePublishableKey } from "./stripeClient";
 import { executeOrchestration } from "./orchestration-runner";
 
 function getOpenAIClient() {
@@ -1943,200 +1942,12 @@ Return ONLY valid JSON (no markdown):
     res.json({ message: "Deleted" });
   });
 
-  // --- Stripe Integration (payment processing) ---
-  app.get("/api/stripe/config", requireAdmin, async (_req, res) => {
-    try {
-      const publishableKey = await getStripePublishableKey();
-      res.json({ publishableKey });
-    } catch (error: any) {
-      res.status(500).json({ message: "Failed to get Stripe config" });
-    }
-  });
-
-  app.get("/api/stripe/products", requireAdmin, async (_req, res) => {
-    try {
-      const result = await db.execute(
-        sql`SELECT p.id, p.name, p.description, p.active, p.metadata,
-                   json_agg(json_build_object(
-                     'id', pr.id,
-                     'unit_amount', pr.unit_amount,
-                     'currency', pr.currency,
-                     'recurring', pr.recurring,
-                     'active', pr.active
-                   )) FILTER (WHERE pr.id IS NOT NULL) as prices
-            FROM stripe.products p
-            LEFT JOIN stripe.prices pr ON pr.product = p.id AND pr.active = true
-            WHERE p.active = true
-            GROUP BY p.id, p.name, p.description, p.active, p.metadata
-            ORDER BY p.name`
-      );
-      res.json(result.rows);
-    } catch (error: any) {
-      res.status(500).json({ message: "Failed to fetch products", error: error.message });
-    }
-  });
-
-  app.post("/api/stripe/products", requireAdmin, async (req, res) => {
-    try {
-      const { name, description, metadata } = req.body;
-      if (!name) return res.status(400).json({ message: "Name is required" });
-      const stripe = await getUncachableStripeClient();
-      const product = await stripe.products.create({
-        name,
-        description: description || undefined,
-        metadata: metadata || {},
-      });
-      res.status(201).json(product);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.post("/api/stripe/products/:productId/prices", requireAdmin, async (req, res) => {
-    try {
-      const { unit_amount, currency, recurring_interval } = req.body;
-      if (!unit_amount || !currency) return res.status(400).json({ message: "Amount and currency required" });
-      const stripe = await getUncachableStripeClient();
-      const priceData: any = {
-        product: req.params.productId,
-        unit_amount: Math.round(Number(unit_amount)),
-        currency: currency.toLowerCase(),
-      };
-      if (recurring_interval) {
-        priceData.recurring = { interval: recurring_interval };
-      }
-      const price = await stripe.prices.create(priceData);
-      res.status(201).json(price);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.patch("/api/stripe/products/:productId", requireAdmin, async (req, res) => {
-    try {
-      const { name, description, active, metadata } = req.body;
-      const stripe = await getUncachableStripeClient();
-      const product = await stripe.products.update(req.params.productId, {
-        ...(name !== undefined && { name }),
-        ...(description !== undefined && { description }),
-        ...(active !== undefined && { active }),
-        ...(metadata !== undefined && { metadata }),
-      });
-      res.json(product);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.get("/api/stripe/customers", requireAdmin, async (_req, res) => {
-    try {
-      const result = await db.execute(
-        sql`SELECT c.id, c.name, c.email, c.metadata, c.created,
-                   comp.org_name, comp.id as company_id
-            FROM stripe.customers c
-            LEFT JOIN companies comp ON comp.stripe_customer_id = c.id
-            ORDER BY c.created DESC`
-      );
-      res.json(result.rows);
-    } catch (error: any) {
-      res.status(500).json({ message: "Failed to fetch customers", error: error.message });
-    }
-  });
-
-  app.post("/api/stripe/customers", requireAdmin, async (req, res) => {
-    try {
-      const { email, name, companyId } = req.body;
-      if (!email || !name) return res.status(400).json({ message: "Email and name required" });
-      const stripe = await getUncachableStripeClient();
-      const customer = await stripe.customers.create({
-        email,
-        name,
-        metadata: companyId ? { companyId } : {},
-      });
-      if (companyId) {
-        await storage.updateCompany(companyId, { stripeCustomerId: customer.id } as any);
-      }
-      res.status(201).json(customer);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.get("/api/stripe/subscriptions", requireAdmin, async (_req, res) => {
-    try {
-      const result = await db.execute(
-        sql`SELECT s.id, s.customer, s.status, s.current_period_start,
-                   s.current_period_end, s.cancel_at_period_end, s.metadata, s.created,
-                   c.name as customer_name, c.email as customer_email
-            FROM stripe.subscriptions s
-            LEFT JOIN stripe.customers c ON c.id = s.customer
-            ORDER BY s.created DESC`
-      );
-      res.json(result.rows);
-    } catch (error: any) {
-      res.status(500).json({ message: "Failed to fetch subscriptions", error: error.message });
-    }
-  });
-
-  app.get("/api/stripe/payment-intents", requireAdmin, async (_req, res) => {
-    try {
-      const result = await db.execute(
-        sql`SELECT pi.id, pi.amount, pi.currency, pi.status, pi.created,
-                   pi.customer, pi.metadata,
-                   c.name as customer_name, c.email as customer_email
-            FROM stripe.payment_intents pi
-            LEFT JOIN stripe.customers c ON c.id = pi.customer
-            ORDER BY pi.created DESC
-            LIMIT 100`
-      );
-      res.json(result.rows);
-    } catch (error: any) {
-      res.status(500).json({ message: "Failed to fetch payment intents", error: error.message });
-    }
-  });
-
-  app.post("/api/stripe/checkout", requireAdmin, async (req, res) => {
-    try {
-      const { priceId, customerId, mode, successUrl, cancelUrl } = req.body;
-      if (!priceId || !customerId) return res.status(400).json({ message: "Price ID and customer ID required" });
-      const stripe = await getUncachableStripeClient();
-      const baseUrl = `${req.protocol}://${req.get('host')}`;
-      const session = await stripe.checkout.sessions.create({
-        customer: customerId,
-        payment_method_types: ['card'],
-        line_items: [{ price: priceId, quantity: 1 }],
-        mode: mode || 'subscription',
-        success_url: successUrl || `${baseUrl}/payment-methods?session=success`,
-        cancel_url: cancelUrl || `${baseUrl}/payment-methods?session=cancel`,
-      });
-      res.json({ url: session.url, sessionId: session.id });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.post("/api/stripe/payment-link", requireAdmin, async (req, res) => {
-    try {
-      const { priceId } = req.body;
-      if (!priceId) return res.status(400).json({ message: "Price ID required" });
-      const stripe = await getUncachableStripeClient();
-      const paymentLink = await stripe.paymentLinks.create({
-        line_items: [{ price: priceId, quantity: 1 }],
-      });
-      res.json({ url: paymentLink.url, id: paymentLink.id });
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
-
-  app.get("/api/stripe/balance", requireAdmin, async (_req, res) => {
-    try {
-      const stripe = await getUncachableStripeClient();
-      const balance = await stripe.balance.retrieve();
-      res.json(balance);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
+  // --- Payment Gateway (not yet configured — replace with your provider) ---
+  // These routes return a "not configured" response. When you're ready to add
+  // a payment provider (e.g. Stripe, PayPal, Razorpay), implement them here.
+  const PAYMENT_NOT_CONFIGURED = { message: "No payment gateway configured" };
+  app.all(/^\/api\/payment-gateway\/.*$/, requireAdmin, (_req, res) => {
+    res.status(503).json(PAYMENT_NOT_CONFIGURED);
   });
 
   // --- Observability ---
@@ -4752,7 +4563,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
       cardLastFour,
       cardExpiryMonth: parseInt(cardExpiryMonth),
       cardExpiryYear: parseInt(cardExpiryYear),
-      paymentGateway: paymentGateway || "stripe",
+      paymentGateway: paymentGateway || "none",
       isPrimary: !!isPrimary,
     });
     res.json(card);
