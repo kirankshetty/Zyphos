@@ -872,6 +872,7 @@ export const registrationRequests = pgTable("registration_requests", {
   name: text("name").notNull(),
   email: text("email").notNull(),
   company: text("company"),
+  shortCode: text("short_code"),
   mobile: text("mobile"),
   designation: text("designation"),
   message: text("message"),

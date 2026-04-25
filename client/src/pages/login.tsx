@@ -28,7 +28,11 @@ export default function LoginPage() {
       await login(data);
       setLocation("/");
     } catch (e: any) {
-      setError(e.message?.includes("401") ? "Invalid email or password" : "Login failed. Please try again.");
+      if (e.message?.includes("403") || e.message?.includes("company URL")) {
+        setError("Please log in using your company URL (e.g. /your-company-code).");
+      } else {
+        setError(e.message?.includes("401") ? "Invalid email or password" : "Login failed. Please try again.");
+      }
     } finally {
       setIsLoading(false);
     }

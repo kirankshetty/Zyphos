@@ -490,8 +490,67 @@ export async function registerRoutes(
   // --- Public registration request ---
   app.post("/api/register", async (req, res) => {
     try {
-      const parsed = insertRegistrationRequestSchema.safeParse(req.body);
+      const body = { ...req.body };
+      // Normalise short code
+      if (body.shortCode) body.shortCode = body.shortCode.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30);
+
+      const parsed = insertRegistrationRequestSchema.safeParse(body);
       if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
+
+      // Check if the requested short code is already taken by an existing company
+      if (parsed.data.shortCode) {
+        const existing = await storage.getCompanyByShortCode(parsed.data.shortCode);
+        if (existing) {
+          // Fire-and-forget: notify super-admins about the duplicate company registration attempt
+          (async () => {
+            try {
+              const configs = await storage.getEmailConfigs();
+              if (!configs.length) return;
+              const cfg = configs[0];
+              const appUrl = `${req.protocol}://${req.get("host")}`;
+              const nodemailer = await import("nodemailer");
+              const transporter = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.encryption === "ssl", auth: { user: cfg.username, pass: cfg.password } });
+              // Find all super-admin users
+              const adminUsers = await db.select().from(users).where(eq(users.role, "super-admin"));
+              const toEmails = adminUsers.map((u) => u.email).join(", ");
+              if (!toEmails) return;
+              await transporter.sendMail({
+                from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
+                to: toEmails,
+                subject: `[AppEx] Duplicate company registration attempt — ${parsed.data.shortCode}`,
+                text: `A new registration request was received for company "${parsed.data.company || "Unknown"}" (short code: ${parsed.data.shortCode}) but a company with this short code already exists.\n\nRegistrant: ${parsed.data.name} <${parsed.data.email}>\n\nPlease review the registration at ${appUrl}/super-admin and decide the next course of action.`,
+                html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
+<table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;"><tr><td align="center">
+<table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;overflow:hidden;">
+  <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;"><span style="color:#fff;font-size:18px;font-weight:700;">AppEx</span></td></tr>
+  <tr><td style="padding:32px;">
+    <p style="margin:0 0 8px;font-size:20px;font-weight:700;color:#09090b;">Duplicate company registration attempt</p>
+    <p style="margin:0 0 20px;font-size:14px;color:#52525b;">A registration request was received for a company whose short code is already in use.</p>
+    <div style="background:#fef9c3;border:1px solid #fde047;border-radius:8px;padding:16px 20px;margin-bottom:24px;">
+      <p style="margin:0;font-size:14px;color:#713f12;font-weight:500;">⚠ Short code <strong>${parsed.data.shortCode}</strong> is already registered</p>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;color:#52525b;">
+      <tr><td style="padding:6px 0;font-weight:600;width:130px;">Registrant</td><td>${parsed.data.name}</td></tr>
+      <tr><td style="padding:6px 0;font-weight:600;">Email</td><td>${parsed.data.email}</td></tr>
+      <tr><td style="padding:6px 0;font-weight:600;">Company</td><td>${parsed.data.company || "—"}</td></tr>
+      <tr><td style="padding:6px 0;font-weight:600;">Short Code</td><td>${parsed.data.shortCode}</td></tr>
+    </table>
+    <p style="margin:24px 0 0;font-size:14px;color:#52525b;">Please review this request and decide the next course of action.</p>
+    <div style="text-align:center;margin-top:24px;">
+      <a href="${appUrl}/super-admin" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 28px;border-radius:8px;">Review Registrations</a>
+    </div>
+  </td></tr>
+  <tr><td style="background:#fafafa;padding:16px 32px;text-align:center;border-top:1px solid #f4f4f5;">
+    <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} AppEx. All rights reserved.</p>
+  </td></tr>
+</table></td></tr></table></body></html>`,
+              });
+            } catch (_) {}
+          })();
+          return res.status(409).json({ message: `The company URL "/${parsed.data.shortCode}" is already registered. A notification has been sent to the administrator.` });
+        }
+      }
+
       const result = await db.insert(registrationRequests).values(parsed.data).returning();
       res.status(201).json({ message: "Registration request received", id: result[0].id });
     } catch (error: any) {
@@ -661,6 +720,9 @@ YOUR RULES:
           if (!company || company.id !== platformUser.companyId) {
             return res.status(401).json({ message: "Invalid email or password" });
           }
+        } else if (platformUser.companyId) {
+          // Platform users with a company must log in via their company URL
+          return res.status(403).json({ message: "Please log in using your company URL (e.g. /your-company-code)", requiresCompanyUrl: true });
         }
         req.session.userId = platformUser.id;
         const perms = await getPlatformUserPermissions(platformUser.id);
@@ -1134,10 +1196,34 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       const reg = result[0];
       res.json(reg);
 
-      // On approval: create platform user (if not already exists) + generate setup token
+      // On approval: create company (if shortCode provided) + platform user + setup token
       if (status === "approved" && reg?.id) {
         try {
-          // Create the platform user account if one doesn't exist yet
+          // 1. Create/find company for this registration
+          let companyId: string | null = null;
+          if (reg.shortCode) {
+            const existingCompany = await storage.getCompanyByShortCode(reg.shortCode);
+            if (existingCompany) {
+              companyId = existingCompany.id;
+            } else {
+              const newCompany = await storage.createCompany({
+                orgName: reg.company || reg.name,
+                orgType: "customer",
+                shortCode: reg.shortCode,
+                address: "—",
+                country: "—",
+                state: "—",
+                city: "—",
+                postalCode: "—",
+                emailId: reg.email,
+                contactNumber: reg.mobile || null,
+                status: "active",
+              } as any);
+              companyId = newCompany.id;
+            }
+          }
+
+          // 2. Create the platform user account if one doesn't exist yet, link to company
           const existing = await storage.getPlatformUserByEmail(reg.email);
           if (!existing) {
             const placeholderHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
@@ -1150,10 +1236,16 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
               mobileNumber: reg.mobile || null,
               password: placeholderHash,
               status: "active",
-              companyId: null,
+              companyId: companyId,
             });
+          } else if (companyId && !existing.companyId) {
+            await storage.updatePlatformUser(existing.id, { companyId });
           }
-          // Generate a password-setup token
+
+          // Store companyId for use in the email
+          (reg as any).resolvedCompanyId = companyId;
+
+          // 3. Generate a password-setup token
           const token = crypto.randomBytes(32).toString("hex");
           const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
           await db.update(registrationRequests)
@@ -1172,6 +1264,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             const cfg = configs[0];
             const appUrl = `${req.protocol}://${req.get("host")}`;
             const setupLink = `${appUrl}/setup-password?token=${(reg as any).setupToken || ""}`;
+            const companyLoginUrl = reg.shortCode ? `${appUrl}/${reg.shortCode}` : null;
             const nodemailer = await import("nodemailer");
             const transporter = nodemailer.createTransport({
               host: cfg.host,
@@ -1183,7 +1276,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
               from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
               to: reg.email,
               subject: "Your AppEx registration has been approved",
-              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved.\n\nSet up your password to get started:\n${setupLink}\n\nThis link expires in 7 days. If you have any questions, simply reply to this email.\n\nWelcome aboard,\nThe AppEx Team`,
+              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved.\n\nSet up your password to get started:\n${setupLink}\n\nThis link expires in 7 days.${companyLoginUrl ? `\n\nOnce your password is set, you can log in at your company URL:\n${companyLoginUrl}\n\nImportant: You can only log in via this company URL.` : ""}\n\nWelcome aboard,\nThe AppEx Team`,
               html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
   <tr><td align="center">
@@ -1203,6 +1296,13 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         </div>
         <p style="margin:0 0 8px;font-size:12px;color:#a1a1aa;">Or copy and paste this link into your browser:</p>
         <p style="margin:0 0 20px;font-size:12px;color:#6366f1;word-break:break-all;">${setupLink}</p>
+        ${companyLoginUrl ? `
+        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:16px 20px;margin-bottom:20px;">
+          <p style="margin:0 0 6px;font-size:14px;color:#1d4ed8;font-weight:600;">Your company login URL</p>
+          <p style="margin:0 0 8px;font-size:13px;color:#1e40af;">Once your password is set, always use this URL to log in:</p>
+          <a href="${companyLoginUrl}" style="font-size:14px;color:#1d4ed8;word-break:break-all;">${companyLoginUrl}</a>
+          <p style="margin:8px 0 0;font-size:12px;color:#3b82f6;font-style:italic;">Note: You can only log in via this company URL.</p>
+        </div>` : ""}
         ${reg.company ? `<p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.6;">We're looking forward to having <strong>${reg.company}</strong> on the platform.</p>` : ""}
         <p style="margin:0;font-size:14px;color:#52525b;line-height:1.6;">If you have any questions, simply reply to this email.</p>
       </td></tr>

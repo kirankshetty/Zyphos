@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -282,6 +282,10 @@ function FaqAssistant() {
   );
 }
 
+function toSlug(val: string) {
+  return val.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+}
+
 function RegisterDialog({
   open,
   onOpenChange,
@@ -292,34 +296,85 @@ function RegisterDialog({
   const { toast } = useToast();
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [shortCodeEdited, setShortCodeEdited] = useState(false);
+  const [codeStatus, setCodeStatus] = useState<"idle" | "checking" | "available" | "taken">("idle");
+  const checkRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [form, setForm] = useState({
     name: "",
     email: "",
     company: "",
+    shortCode: "",
     mobile: "",
     designation: "",
     message: "",
   });
 
-  const handleChange = (
-    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
-  ) => {
-    setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+  const checkCode = useCallback((code: string) => {
+    if (!code) { setCodeStatus("idle"); return; }
+    setCodeStatus("checking");
+    if (checkRef.current) clearTimeout(checkRef.current);
+    checkRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/auth/check-shortcode/${encodeURIComponent(code)}`);
+        const data = await res.json();
+        setCodeStatus(data.available ? "available" : "taken");
+      } catch {
+        setCodeStatus("idle");
+      }
+    }, 500);
+  }, []);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target;
+    if (name === "shortCode") {
+      const slug = toSlug(value);
+      setShortCodeEdited(true);
+      setForm((f) => ({ ...f, shortCode: slug }));
+      checkCode(slug);
+    } else if (name === "company" && !shortCodeEdited) {
+      const slug = toSlug(value);
+      setForm((f) => ({ ...f, company: value, shortCode: slug }));
+      checkCode(slug);
+    } else {
+      setForm((f) => ({ ...f, [name]: value }));
+    }
   };
+
+  useEffect(() => {
+    if (!open) {
+      setTimeout(() => {
+        setSubmitted(false);
+        setShortCodeEdited(false);
+        setCodeStatus("idle");
+        setForm({ name: "", email: "", company: "", shortCode: "", mobile: "", designation: "", message: "" });
+      }, 300);
+    }
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.email.trim()) return;
+    if (!form.name.trim() || !form.email.trim() || !form.company.trim() || !form.shortCode.trim()) return;
+    if (codeStatus === "taken") return;
     setLoading(true);
     try {
       await apiRequest("POST", "/api/register", form);
       setSubmitted(true);
-    } catch {
-      toast({
-        title: "Something went wrong",
-        description: "Please try again or contact support.",
-        variant: "destructive",
-      });
+    } catch (err: any) {
+      const msg = err?.message || "";
+      if (msg.startsWith("409:") || msg.includes("already registered")) {
+        setCodeStatus("taken");
+        toast({
+          title: "Company URL already taken",
+          description: "This company URL is already registered. Please choose a different one.",
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Something went wrong",
+          description: "Please try again or contact support.",
+          variant: "destructive",
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -327,8 +382,9 @@ function RegisterDialog({
 
   const handleClose = (v: boolean) => {
     onOpenChange(v);
-    if (!v) setTimeout(() => setSubmitted(false), 300);
   };
+
+  const canSubmit = !loading && form.name.trim() && form.email.trim() && form.company.trim() && form.shortCode.trim() && codeStatus !== "taken" && codeStatus !== "checking";
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -359,8 +415,7 @@ function RegisterDialog({
                 Request access
               </DialogTitle>
               <DialogDescription>
-                Tell us about yourself. A super admin will review your request
-                and create your account.
+                Tell us about yourself and your company. A super admin will review your request and create your account.
               </DialogDescription>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4 pt-1">
@@ -395,18 +450,67 @@ function RegisterDialog({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="reg-company">Company / Organisation</Label>
-                  <Input
-                    id="reg-company"
-                    name="company"
-                    value={form.company}
-                    onChange={handleChange}
-                    placeholder="Acme Corp"
-                    data-testid="input-reg-company"
-                  />
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-company">
+                  Company / Organisation <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="reg-company"
+                  name="company"
+                  value={form.company}
+                  onChange={handleChange}
+                  placeholder="Acme Corp"
+                  required
+                  data-testid="input-reg-company"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-shortcode">
+                  Company URL <span className="text-destructive">*</span>
+                </Label>
+                <div className="flex items-center gap-0">
+                  <span className="inline-flex items-center px-3 h-9 rounded-l-md border border-r-0 border-input bg-muted text-muted-foreground text-sm select-none shrink-0">
+                    {window.location.host}/
+                  </span>
+                  <div className="relative flex-1">
+                    <Input
+                      id="reg-shortcode"
+                      name="shortCode"
+                      value={form.shortCode}
+                      onChange={handleChange}
+                      placeholder="acme-corp"
+                      required
+                      className="rounded-l-none pr-8"
+                      data-testid="input-reg-shortcode"
+                    />
+                    {codeStatus === "checking" && (
+                      <Loader2 className="absolute right-2 top-2.5 h-4 w-4 animate-spin text-muted-foreground" />
+                    )}
+                    {codeStatus === "available" && (
+                      <CheckCircle2 className="absolute right-2 top-2.5 h-4 w-4 text-emerald-500" />
+                    )}
+                    {codeStatus === "taken" && (
+                      <AlertCircle className="absolute right-2 top-2.5 h-4 w-4 text-destructive" />
+                    )}
+                  </div>
                 </div>
+                {codeStatus === "taken" && (
+                  <p className="text-xs text-destructive" data-testid="text-shortcode-taken">
+                    This URL is already taken. Please choose a different one.
+                  </p>
+                )}
+                {codeStatus === "available" && (
+                  <p className="text-xs text-emerald-600" data-testid="text-shortcode-available">
+                    Available — this will be your login URL
+                  </p>
+                )}
+                {codeStatus === "idle" && form.shortCode && (
+                  <p className="text-xs text-muted-foreground">
+                    Your team will log in at <strong>{window.location.host}/{form.shortCode}</strong>
+                  </p>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="reg-mobile">Mobile</Label>
                   <Input
@@ -418,17 +522,17 @@ function RegisterDialog({
                     data-testid="input-reg-mobile"
                   />
                 </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="reg-designation">Role / Designation</Label>
-                <Input
-                  id="reg-designation"
-                  name="designation"
-                  value={form.designation}
-                  onChange={handleChange}
-                  placeholder="e.g. Product Manager, Developer"
-                  data-testid="input-reg-designation"
-                />
+                <div className="space-y-1.5">
+                  <Label htmlFor="reg-designation">Role / Designation</Label>
+                  <Input
+                    id="reg-designation"
+                    name="designation"
+                    value={form.designation}
+                    onChange={handleChange}
+                    placeholder="e.g. Product Manager"
+                    data-testid="input-reg-designation"
+                  />
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="reg-message">What do you want to build?</Label>
@@ -445,7 +549,7 @@ function RegisterDialog({
               <Button
                 type="submit"
                 className="w-full"
-                disabled={loading || !form.name || !form.email}
+                disabled={!canSubmit}
                 data-testid="button-submit-register"
               >
                 {loading ? "Submitting…" : "Request access"}

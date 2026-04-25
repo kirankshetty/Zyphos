@@ -766,6 +766,11 @@ function RegistrationsTab() {
                           <span className="font-medium text-foreground/60">Company: </span>{reg.company}
                         </span>
                       )}
+                      {(reg as any).shortCode && (
+                        <span className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground/60">URL: </span>/{(reg as any).shortCode}
+                        </span>
+                      )}
                       {reg.designation && (
                         <span className="text-xs text-muted-foreground">
                           <span className="font-medium text-foreground/60">Role: </span>{reg.designation}

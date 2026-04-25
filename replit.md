@@ -10,8 +10,9 @@ An agentic HRMS platform covering hire-to-retire functions with AI-driven orches
 - **Auth**: Session-based with bcryptjs password hashing, PostgreSQL session store
 
 ## Key Features
-- **Public landing page** (/) — minimalistic dark-themed homepage showcasing AI Agents, Orchestrator, API Integrators, and Page Builder; Login button → /super-admin; Register button opens a dialog to collect user info (name, email, company, mobile, designation, message) and submits a registration request for super admin review
-- **Registration requests** — `registration_requests` table; public `POST /api/register` endpoint; admin `GET /api/registrations` and `PATCH /api/registrations/:id`; Registrations tab in Platform Users page with Approve/Reject actions
+- **Public landing page** (/) — minimalistic dark-themed homepage showcasing AI Agents, Orchestrator, API Integrators, and Page Builder; Login button → /super-admin; Register button opens a dialog to collect user info (name, email, company, company URL short code, mobile, designation, message) and submits a registration request for super admin review
+- **Registration requests** — `registration_requests` table (with `short_code` column); public `POST /api/register` endpoint; admin `GET /api/registrations` and `PATCH /api/registrations/:id`; Registrations tab in Platform Users page with Approve/Reject actions
+- **Company URL registration flow**: On registration, user chooses a company short code (auto-generated from company name, editable). Real-time availability check via `/api/auth/check-shortcode/:code`. If short code is already taken, returns 409 and emails all super-admin users with details. On approval, company is auto-created with the short code and the platform user is linked to it. Approval email includes the company login URL. Platform users with a companyId must log in via their company URL (e.g. `/hfactor`); logging in without a short code returns 403.
 - Super-admin login (/super-admin) with email/password auth
 - Dashboard with organizational overview (anonymized aggregates only)
 - Employee management (CRUD)
