@@ -925,7 +925,61 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         .set({ status })
         .where(eq(registrationRequests.id, req.params.id))
         .returning();
-      res.json(result[0]);
+      const reg = result[0];
+      res.json(reg);
+
+      // Fire-and-forget email notification
+      if (status === "approved" && reg?.email) {
+        (async () => {
+          try {
+            const configs = await storage.getEmailConfigs();
+            if (!configs.length) return;
+            const cfg = configs[0];
+            const nodemailer = await import("nodemailer");
+            const transporter = nodemailer.createTransport({
+              host: cfg.host,
+              port: cfg.port,
+              secure: cfg.encryption === "ssl",
+              auth: { user: cfg.username, pass: cfg.password },
+            });
+            await transporter.sendMail({
+              from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
+              to: reg.email,
+              subject: "Your AppEx registration has been approved",
+              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved by our team.\n\nA super administrator will reach out to you shortly with your account credentials and onboarding details.\n\nIf you have any questions in the meantime, simply reply to this email.\n\nWelcome aboard,\nThe AppEx Team`,
+              html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
+<table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
+  <tr><td align="center">
+    <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;overflow:hidden;">
+      <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;">
+        <span style="display:inline-flex;align-items:center;gap:8px;color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">AppEx</span>
+      </td></tr>
+      <tr><td style="padding:36px 32px 24px;">
+        <p style="margin:0 0 8px;font-size:22px;font-weight:700;color:#09090b;">You're approved! 🎉</p>
+        <p style="margin:0 0 20px;font-size:15px;color:#71717a;">Hi <strong>${reg.name}</strong>, welcome to AppEx.</p>
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px 20px;margin-bottom:24px;">
+          <p style="margin:0;font-size:14px;color:#15803d;font-weight:500;">✓ Your registration request has been approved</p>
+        </div>
+        <p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.6;">A super administrator will reach out to you shortly with your account credentials and onboarding details. You'll be up and running in no time.</p>
+        ${reg.company ? `<p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.6;">We're looking forward to having <strong>${reg.company}</strong> on the platform.</p>` : ""}
+        <p style="margin:0;font-size:14px;color:#52525b;line-height:1.6;">If you have any questions, simply reply to this email.</p>
+      </td></tr>
+      <tr><td style="padding:20px 32px 28px;border-top:1px solid #f4f4f5;">
+        <p style="margin:0;font-size:12px;color:#a1a1aa;">Welcome aboard,<br/><strong style="color:#52525b;">The AppEx Team</strong></p>
+      </td></tr>
+      <tr><td style="background:#fafafa;padding:16px 32px;text-align:center;border-top:1px solid #f4f4f5;">
+        <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} AppEx. All rights reserved.</p>
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
+</body></html>`,
+            });
+          } catch (_) {
+            // silent — email failure should not affect the response
+          }
+        })();
+      }
     } catch (error: any) {
       res.status(500).json({ message: "Failed to update registration" });
     }

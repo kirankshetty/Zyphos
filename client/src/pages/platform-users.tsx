@@ -686,14 +686,30 @@ function RegistrationsTab() {
                     <span className="font-medium text-sm">{reg.name}</span>
                     {statusBadge(reg.status)}
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-                    <span>{reg.email}</span>
-                    {reg.company && <span>{reg.company}</span>}
-                    {reg.designation && <span>{reg.designation}</span>}
-                    {reg.mobile && <span>{reg.mobile}</span>}
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 mt-0.5">
+                    <span className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground/60">Email: </span>{reg.email}
+                    </span>
+                    {reg.company && (
+                      <span className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/60">Company: </span>{reg.company}
+                      </span>
+                    )}
+                    {reg.designation && (
+                      <span className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/60">Role: </span>{reg.designation}
+                      </span>
+                    )}
+                    {reg.mobile && (
+                      <span className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/60">Mobile: </span>{reg.mobile}
+                      </span>
+                    )}
                   </div>
                   {reg.message && (
-                    <p className="text-xs text-muted-foreground italic mt-1 line-clamp-2">&ldquo;{reg.message}&rdquo;</p>
+                    <p className="text-xs text-muted-foreground italic mt-1 line-clamp-2">
+                      <span className="font-medium not-italic text-foreground/60">Message: </span>&ldquo;{reg.message}&rdquo;
+                    </p>
                   )}
                   {reg.createdAt && (
                     <p className="text-[10px] text-muted-foreground">
