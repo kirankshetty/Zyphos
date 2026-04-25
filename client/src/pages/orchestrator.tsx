@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
@@ -527,6 +528,7 @@ export default function OrchestratorPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingWorkflow, setEditingWorkflow] = useState<AiOrchestratorWorkflow | null>(null);
+  const [pendingDeleteWorkflowId, setPendingDeleteWorkflowId] = useState<string | null>(null);
   const [executeDialogOpen, setExecuteDialogOpen] = useState(false);
   const [executingWorkflowId, setExecutingWorkflowId] = useState<string | null>(null);
   const [executeResult, setExecuteResult] = useState<string | null>(null);
@@ -963,7 +965,7 @@ export default function OrchestratorPage() {
                               <Pause className="h-4 w-4 mr-2" /> Pause
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuItem onClick={() => deleteMutation.mutate(workflow.id)} className="text-destructive" data-testid={`button-delete-workflow-${workflow.id}`}>
+                          <DropdownMenuItem onClick={() => setPendingDeleteWorkflowId(workflow.id)} className="text-destructive" data-testid={`button-delete-workflow-${workflow.id}`}>
                             <Trash2 className="h-4 w-4 mr-2" /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -1037,7 +1039,7 @@ export default function OrchestratorPage() {
                           <Button variant="outline" size="sm" className="flex-1" onClick={() => openEditDialog(workflow)} data-testid={`button-edit-local-${workflow.id}`}>
                             <Pencil className="h-4 w-4 mr-2" /> Edit
                           </Button>
-                          <Button variant="ghost" size="sm" onClick={() => deleteMutation.mutate(workflow.id)} disabled={deleteMutation.isPending} data-testid={`button-delete-local-${workflow.id}`}>
+                          <Button variant="ghost" size="sm" onClick={() => setPendingDeleteWorkflowId(workflow.id)} data-testid={`button-delete-local-${workflow.id}`}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </>
@@ -1658,6 +1660,15 @@ export default function OrchestratorPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteWorkflowId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteWorkflowId(null); }}
+        title="Delete workflow?"
+        description="This will permanently remove this AI orchestration workflow. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteWorkflowId) { deleteMutation.mutate(pendingDeleteWorkflowId); setPendingDeleteWorkflowId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

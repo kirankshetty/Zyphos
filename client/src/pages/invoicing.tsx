@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Invoice, InvoiceTemplate } from "@shared/schema";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -46,6 +47,7 @@ function InvoicesTab() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [search, setSearch] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const { toast } = useToast();
 
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -250,7 +252,7 @@ function InvoicesTab() {
                         Edit
                       </DropdownMenuItem>
                       <DropdownMenuItem
-                        onClick={() => deleteMutation.mutate(inv.id)}
+                        onClick={() => setPendingDeleteId(inv.id)}
                         className="text-destructive"
                         data-testid={`button-delete-invoice-${inv.id}`}
                       >
@@ -451,6 +453,15 @@ function InvoicesTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}
+        title="Delete invoice?"
+        description="This will permanently remove this invoice. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteId) { deleteMutation.mutate(pendingDeleteId); setPendingDeleteId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }
@@ -458,6 +469,7 @@ function InvoicesTab() {
 function TemplatesTab() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<InvoiceTemplate | null>(null);
+  const [pendingDeleteTemplateId, setPendingDeleteTemplateId] = useState<string | null>(null);
   const { toast } = useToast();
 
   const [name, setName] = useState("");
@@ -599,7 +611,7 @@ function TemplatesTab() {
                       Edit
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      onClick={() => deleteMutation.mutate(tpl.id)}
+                      onClick={() => setPendingDeleteTemplateId(tpl.id)}
                       className="text-destructive"
                       data-testid={`button-delete-template-${tpl.id}`}
                     >
@@ -700,6 +712,15 @@ function TemplatesTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteTemplateId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteTemplateId(null); }}
+        title="Delete template?"
+        description="This will permanently remove this invoice template. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteTemplateId) { deleteMutation.mutate(pendingDeleteTemplateId); setPendingDeleteTemplateId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

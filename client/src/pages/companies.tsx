@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import {
   Plus, Building2, Globe, Mail, Phone, MapPin, FileText,
   MoreVertical, CreditCard, Search, Link2, Copy
@@ -27,6 +28,7 @@ export default function CompaniesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [search, setSearch] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const { toast } = useToast();
 
   const { data: companies = [], isLoading } = useQuery<Company[]>({
@@ -188,7 +190,8 @@ export default function CompaniesPage() {
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           className="text-destructive"
-                          onClick={() => deleteMutation.mutate(company.id)}
+                          onClick={() => setPendingDeleteId(company.id)}
+                          data-testid={`button-delete-company-${company.id}`}
                         >
                           Delete Company
                         </DropdownMenuItem>
@@ -424,6 +427,15 @@ export default function CompaniesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}
+        title="Delete company?"
+        description="This will permanently remove the company and all its associated data. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteId) { deleteMutation.mutate(pendingDeleteId); setPendingDeleteId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

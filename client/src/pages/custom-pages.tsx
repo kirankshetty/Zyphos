@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection, Integration } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -288,6 +289,7 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
 
 export default function CustomPagesPage() {
   const [selectedPage, setSelectedPage] = useState<CustomPage | null>(null);
+  const [pendingDeletePageId, setPendingDeletePageId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const [pendingEditorOpen, setPendingEditorOpen] = useState<any>(null);
@@ -974,7 +976,7 @@ export default function CustomPagesPage() {
                           : <><Globe className="h-4 w-4 mr-2" /> Publish</>
                         }
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => deleteMutation.mutate(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
+                      <DropdownMenuItem onClick={() => setPendingDeletePageId(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
                         <Trash2 className="h-4 w-4 mr-2" /> Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -2143,6 +2145,15 @@ export default function CustomPagesPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeletePageId}
+        onOpenChange={(open) => { if (!open) setPendingDeletePageId(null); }}
+        title="Delete page?"
+        description="This will permanently remove this custom page and all its sections. This action cannot be undone."
+        onConfirm={() => { if (pendingDeletePageId) { deleteMutation.mutate(pendingDeletePageId); setPendingDeletePageId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

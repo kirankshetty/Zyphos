@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Mail, MoreVertical, Pencil, Trash2, Send,
@@ -75,6 +76,7 @@ export default function EmailServicePage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<EmailConfig | null>(null);
   const [testDialogConfig, setTestDialogConfig] = useState<EmailConfig | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState("smtp");
   const [isDefault, setIsDefault] = useState(false);
   const [isActive, setIsActive] = useState(true);
@@ -390,7 +392,7 @@ export default function EmailServicePage() {
                         <Send className="w-3.5 h-3.5 mr-2" /> Send Test Email
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(config.id)} data-testid={`button-delete-email-${config.id}`}>
+                      <DropdownMenuItem className="text-destructive" onClick={() => setPendingDeleteId(config.id)} data-testid={`button-delete-email-${config.id}`}>
                         <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -433,6 +435,15 @@ export default function EmailServicePage() {
           ))}
         </div>
       )}
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}
+        title="Delete email configuration?"
+        description="This will permanently remove this email service configuration. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteId) { deleteMutation.mutate(pendingDeleteId); setPendingDeleteId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

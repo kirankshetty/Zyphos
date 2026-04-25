@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Megaphone, Plus, Pencil, Trash2, Send } from "lucide-react";
 
@@ -47,6 +48,7 @@ export default function AnnouncementsPage() {
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState<FormData>(defaultForm);
 
   const { data: announcements, isLoading } = useQuery<Announcement[]>({
@@ -206,8 +208,7 @@ export default function AnnouncementsPage() {
                   <Button
                     size="icon"
                     variant="ghost"
-                    onClick={() => deleteMutation.mutate(a.id)}
-                    disabled={deleteMutation.isPending}
+                    onClick={() => setPendingDeleteId(a.id)}
                     data-testid={`button-delete-${a.id}`}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -312,6 +313,15 @@ export default function AnnouncementsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}
+        title="Delete announcement?"
+        description="This will permanently remove this announcement. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteId) { deleteMutation.mutate(pendingDeleteId); setPendingDeleteId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

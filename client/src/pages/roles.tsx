@@ -15,10 +15,12 @@ import { Plus, ShieldCheck, MoreVertical, Pencil } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 
 export default function RolesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const { toast } = useToast();
 
   const { data: roles = [], isLoading } = useQuery<Role[]>({
@@ -207,7 +209,7 @@ export default function RolesPage() {
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         className="text-destructive"
-                        onClick={() => deleteMutation.mutate(role.id)}
+                        onClick={() => setPendingDeleteId(role.id)}
                         data-testid={`button-delete-role-${role.id}`}
                       >
                         Delete
@@ -224,6 +226,15 @@ export default function RolesPage() {
           ))}
         </div>
       )}
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteId(null); }}
+        title="Delete role?"
+        description="This will permanently remove the role and its permission settings. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteId) { deleteMutation.mutate(pendingDeleteId); setPendingDeleteId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }

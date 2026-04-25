@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -302,6 +303,7 @@ export default function HelpdeskPage() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState("dashboard");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [pendingDeleteTicketId, setPendingDeleteTicketId] = useState<string | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -627,7 +629,7 @@ export default function HelpdeskPage() {
                           size="icon"
                           variant="ghost"
                           className="h-8 w-8 text-destructive"
-                          onClick={(e) => { e.stopPropagation(); deleteTicketMutation.mutate(ticket.id); }}
+                          onClick={(e) => { e.stopPropagation(); setPendingDeleteTicketId(ticket.id); }}
                           data-testid={`button-delete-${ticket.id}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -641,6 +643,15 @@ export default function HelpdeskPage() {
           )}
         </TabsContent>
       </Tabs>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteTicketId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteTicketId(null); }}
+        title="Delete ticket?"
+        description="This will permanently remove this helpdesk ticket and all its messages. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteTicketId) { deleteTicketMutation.mutate(pendingDeleteTicketId); setPendingDeleteTicketId(null); } }}
+        loading={deleteTicketMutation.isPending}
+      />
     </div>
   );
 }

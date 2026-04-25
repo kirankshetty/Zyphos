@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -75,6 +76,7 @@ export default function PlatformUsersPage() {
   const [passwordDialogUser, setPasswordDialogUser] = useState<SafePlatformUser | null>(null);
   const [search, setSearch] = useState("");
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [pendingDeleteUserId, setPendingDeleteUserId] = useState<string | null>(null);
   const { toast } = useToast();
 
   const { data: users = [], isLoading } = useQuery<SafePlatformUser[]>({
@@ -581,7 +583,7 @@ export default function PlatformUsersPage() {
                       <DropdownMenuItem onClick={() => setPasswordDialogUser(user)}>
                         <Key className="w-3.5 h-3.5 mr-2" /> Change Password
                       </DropdownMenuItem>
-                      <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate(user.id)}>
+                      <DropdownMenuItem className="text-destructive" onClick={() => setPendingDeleteUserId(user.id)} data-testid={`button-delete-user-${user.id}`}>
                         Delete User
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -628,6 +630,15 @@ export default function PlatformUsersPage() {
           ))}
         </div>
       ))}
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteUserId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteUserId(null); }}
+        title="Delete platform user?"
+        description="This will permanently remove this user's account and all associated data. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteUserId) { deleteMutation.mutate(pendingDeleteUserId); setPendingDeleteUserId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }
@@ -638,6 +649,7 @@ function RegistrationsTab() {
   const [editForm, setEditForm] = useState({ name: "", email: "", company: "", mobile: "", designation: "", message: "" });
   const [pwdReg, setPwdReg] = useState<RegistrationRequest | null>(null);
   const [newPassword, setNewPassword] = useState("");
+  const [pendingDeleteRegId, setPendingDeleteRegId] = useState<string | null>(null);
 
   const { data: registrations = [], isLoading, refetch } = useQuery<RegistrationRequest[]>({
     queryKey: ["/api/registrations"],
@@ -837,7 +849,7 @@ function RegistrationsTab() {
                       )}
                       <DropdownMenuItem
                         className="text-destructive focus:text-destructive"
-                        onClick={() => deleteMutation.mutate(reg.id)}
+                        onClick={() => setPendingDeleteRegId(reg.id)}
                         data-testid={`menu-delete-${reg.id}`}
                       >
                         <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
@@ -1079,6 +1091,15 @@ function UserDetail({ user }: { user: SafePlatformUser }) {
           Hashcodes are used as identifiers during data exchange and integrations. Raw user IDs are never shared externally.
         </p>
       </div>
+
+      <ConfirmDeleteDialog
+        open={!!pendingDeleteRegId}
+        onOpenChange={(open) => { if (!open) setPendingDeleteRegId(null); }}
+        title="Delete registration?"
+        description="This will permanently remove this registration request. This action cannot be undone."
+        onConfirm={() => { if (pendingDeleteRegId) { deleteMutation.mutate(pendingDeleteRegId); setPendingDeleteRegId(null); } }}
+        loading={deleteMutation.isPending}
+      />
     </div>
   );
 }
