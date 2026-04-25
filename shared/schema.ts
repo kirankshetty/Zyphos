@@ -876,8 +876,10 @@ export const registrationRequests = pgTable("registration_requests", {
   designation: text("designation"),
   message: text("message"),
   status: text("status").notNull().default("pending"),
+  setupToken: varchar("setup_token"),
+  setupTokenExpiresAt: timestamp("setup_token_expires_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
-export const insertRegistrationRequestSchema = createInsertSchema(registrationRequests).omit({ id: true, createdAt: true, status: true });
+export const insertRegistrationRequestSchema = createInsertSchema(registrationRequests).omit({ id: true, createdAt: true, status: true, setupToken: true, setupTokenExpiresAt: true });
 export type InsertRegistrationRequest = z.infer<typeof insertRegistrationRequestSchema>;
 export type RegistrationRequest = typeof registrationRequests.$inferSelect;

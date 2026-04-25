@@ -461,6 +461,47 @@ export async function registerRoutes(
     }
   });
 
+  // --- Public: validate a setup token ---
+  app.get("/api/auth/setup-password", async (req, res) => {
+    const { token } = req.query as { token?: string };
+    if (!token) return res.status(400).json({ message: "Token required" });
+    try {
+      const [reg] = await db.select().from(registrationRequests).where(eq(registrationRequests.setupToken, token));
+      if (!reg) return res.status(404).json({ message: "Invalid or expired link" });
+      if (!reg.setupTokenExpiresAt || reg.setupTokenExpiresAt < new Date()) {
+        return res.status(410).json({ message: "This link has expired. Please contact support." });
+      }
+      res.json({ name: reg.name, email: reg.email });
+    } catch {
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
+  // --- Public: submit new password via setup token ---
+  app.post("/api/auth/setup-password", async (req, res) => {
+    const { token, password } = req.body as { token?: string; password?: string };
+    if (!token || !password) return res.status(400).json({ message: "Token and password are required" });
+    if (password.length < 6) return res.status(400).json({ message: "Password must be at least 6 characters" });
+    try {
+      const [reg] = await db.select().from(registrationRequests).where(eq(registrationRequests.setupToken, token));
+      if (!reg) return res.status(404).json({ message: "Invalid or expired link" });
+      if (!reg.setupTokenExpiresAt || reg.setupTokenExpiresAt < new Date()) {
+        return res.status(410).json({ message: "This link has expired. Please contact support." });
+      }
+      const hashed = await bcrypt.hash(password, 10);
+      const user = await storage.getPlatformUserByEmail(reg.email);
+      if (!user) return res.status(404).json({ message: "No platform account found for this email. Please contact your administrator." });
+      await storage.updatePlatformUser(user.id, { password: hashed } as any);
+      // Invalidate the token so it can only be used once
+      await db.update(registrationRequests)
+        .set({ setupToken: null, setupTokenExpiresAt: null })
+        .where(eq(registrationRequests.id, reg.id));
+      res.json({ message: "Password set successfully. You can now log in." });
+    } catch {
+      res.status(500).json({ message: "Server error" });
+    }
+  });
+
   app.post("/api/auth/login", async (req, res) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
@@ -966,6 +1007,18 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       const reg = result[0];
       res.json(reg);
 
+      // Generate a password-setup token whenever approving
+      if (status === "approved" && reg?.id) {
+        try {
+          const token = crypto.randomBytes(32).toString("hex");
+          const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+          await db.update(registrationRequests)
+            .set({ setupToken: token, setupTokenExpiresAt: expires })
+            .where(eq(registrationRequests.id, reg.id));
+          (reg as any).setupToken = token;
+        } catch (_) { /* non-fatal */ }
+      }
+
       // Fire-and-forget email notification
       if (status === "approved" && reg?.email) {
         (async () => {
@@ -973,6 +1026,8 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             const configs = await storage.getEmailConfigs();
             if (!configs.length) return;
             const cfg = configs[0];
+            const appUrl = process.env.APP_URL || `https://${process.env.REPL_SLUG || "appex"}.replit.app`;
+            const setupLink = `${appUrl}/setup-password?token=${(reg as any).setupToken || ""}`;
             const nodemailer = await import("nodemailer");
             const transporter = nodemailer.createTransport({
               host: cfg.host,
@@ -984,13 +1039,13 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
               from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
               to: reg.email,
               subject: "Your AppEx registration has been approved",
-              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved by our team.\n\nA super administrator will reach out to you shortly with your account credentials and onboarding details.\n\nIf you have any questions in the meantime, simply reply to this email.\n\nWelcome aboard,\nThe AppEx Team`,
+              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved.\n\nSet up your password to get started:\n${setupLink}\n\nThis link expires in 7 days. If you have any questions, simply reply to this email.\n\nWelcome aboard,\nThe AppEx Team`,
               html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
   <tr><td align="center">
     <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;overflow:hidden;">
       <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;">
-        <span style="display:inline-flex;align-items:center;gap:8px;color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">AppEx</span>
+        <span style="color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">AppEx</span>
       </td></tr>
       <tr><td style="padding:36px 32px 24px;">
         <p style="margin:0 0 8px;font-size:22px;font-weight:700;color:#09090b;">You're approved! 🎉</p>
@@ -998,7 +1053,12 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px 20px;margin-bottom:24px;">
           <p style="margin:0;font-size:14px;color:#15803d;font-weight:500;">✓ Your registration request has been approved</p>
         </div>
-        <p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.6;">A super administrator will reach out to you shortly with your account credentials and onboarding details. You'll be up and running in no time.</p>
+        <p style="margin:0 0 20px;font-size:14px;color:#52525b;line-height:1.6;">To get started, please set up your account password by clicking the button below. This link will expire in <strong>7 days</strong>.</p>
+        <div style="text-align:center;margin-bottom:24px;">
+          <a href="${setupLink}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-size:15px;font-weight:600;padding:14px 32px;border-radius:8px;">Set Up My Password</a>
+        </div>
+        <p style="margin:0 0 8px;font-size:12px;color:#a1a1aa;">Or copy and paste this link into your browser:</p>
+        <p style="margin:0 0 20px;font-size:12px;color:#6366f1;word-break:break-all;">${setupLink}</p>
         ${reg.company ? `<p style="margin:0 0 16px;font-size:14px;color:#52525b;line-height:1.6;">We're looking forward to having <strong>${reg.company}</strong> on the platform.</p>` : ""}
         <p style="margin:0;font-size:14px;color:#52525b;line-height:1.6;">If you have any questions, simply reply to this email.</p>
       </td></tr>

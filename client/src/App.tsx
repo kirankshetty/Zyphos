@@ -57,9 +57,10 @@ import AccessControlPage from "@/pages/access-control";
 import BiometricCapturePage from "@/pages/biometric-capture";
 import { Skeleton } from "@/components/ui/skeleton";
 import HomePage from "@/pages/home";
+import SetupPasswordPage from "@/pages/setup-password";
 
 const RESERVED_PATHS = [
-  "/", "/super-admin", "/employees", "/leave", "/attendance", "/recruitment",
+  "/", "/super-admin", "/setup-password", "/employees", "/leave", "/attendance", "/recruitment",
   "/payroll", "/data-handling", "/companies", "/roles", "/platform-users",
   "/announcements", "/observability", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
@@ -274,6 +275,10 @@ function AppRoutes() {
       return <Redirect to="/" />;
     }
     return <LoginPage />;
+  }
+
+  if (location.startsWith("/setup-password")) {
+    return <SetupPasswordPage />;
   }
 
   const isCompanyLogin = location !== "/" && !RESERVED_PATHS.some(p => p !== "/" && location.startsWith(p)) && /^\/[a-zA-Z0-9_-]+$/.test(location);
