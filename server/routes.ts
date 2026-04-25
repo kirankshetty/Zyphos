@@ -18,7 +18,7 @@ import {
   insertPlatformAlertSchema, insertHelpdeskTicketSchema, insertEmailConfigSchema,
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles, creditNotes, documentTemplates, payItems, payTransactions,
-  insertRegistrationRequestSchema, registrationRequests,
+  insertRegistrationRequestSchema, registrationRequests, companies,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -453,6 +453,39 @@ export async function registerRoutes(
   );
 
   await seedDatabase();
+
+  // ONE-TIME: restore HfactoR company deleted from production
+  try {
+    const [existing] = await db.select({ id: companies.id }).from(companies)
+      .where(eq(companies.shortCode, "hfactor")).limit(1);
+    if (!existing) {
+      await db.insert(companies).values({
+        id: "ab5be64b-f51d-4b6a-932b-e50aefdbfbd2",
+        orgName: "HfactoR",
+        orgType: "private",
+        address: "",
+        country: "",
+        state: "",
+        city: "",
+        postalCode: "",
+        emailId: "",
+        companyProfile: "SaaS based company",
+        gstNumber: "NA",
+        companyLogoUrl: "/uploads/1772344380818-217193365.png",
+        url: "https://hfactor.app",
+        customerType: "trial",
+        currency: "INR",
+        creditsBased: false,
+        pauseBilling: false,
+        status: "active",
+        shortCode: "hfactor",
+        creditLimit: "-100.00",
+      });
+      console.log("[migration] HfactoR company restored");
+    }
+  } catch (e) {
+    console.error("[migration] HfactoR restore failed:", e);
+  }
 
   // --- Public registration request ---
   app.post("/api/register", async (req, res) => {
