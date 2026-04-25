@@ -569,9 +569,23 @@ YOUR RULES:
         return res.status(410).json({ message: "This link has expired. Please contact support." });
       }
       const hashed = await bcrypt.hash(password, 10);
-      const user = await storage.getPlatformUserByEmail(reg.email);
-      if (!user) return res.status(404).json({ message: "No platform account found for this email. Please contact your administrator." });
-      await storage.updatePlatformUser(user.id, { password: hashed } as any);
+      let user = await storage.getPlatformUserByEmail(reg.email);
+      if (!user) {
+        // Account doesn't exist yet — create it now (handles registrations approved before this fix)
+        const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
+        user = await storage.createPlatformUser({
+          code: userCode,
+          name: reg.name,
+          designation: reg.designation || "Member",
+          emailId: reg.email,
+          mobileNumber: reg.mobile || null,
+          password: hashed,
+          status: "active",
+          companyId: null,
+        });
+      } else {
+        await storage.updatePlatformUser(user.id, { password: hashed } as any);
+      }
       // Invalidate the token so it can only be used once
       await db.update(registrationRequests)
         .set({ setupToken: null, setupTokenExpiresAt: null })
@@ -1087,9 +1101,26 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       const reg = result[0];
       res.json(reg);
 
-      // Generate a password-setup token whenever approving
+      // On approval: create platform user (if not already exists) + generate setup token
       if (status === "approved" && reg?.id) {
         try {
+          // Create the platform user account if one doesn't exist yet
+          const existing = await storage.getPlatformUserByEmail(reg.email);
+          if (!existing) {
+            const placeholderHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
+            const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
+            await storage.createPlatformUser({
+              code: userCode,
+              name: reg.name,
+              designation: reg.designation || "Member",
+              emailId: reg.email,
+              mobileNumber: reg.mobile || null,
+              password: placeholderHash,
+              status: "active",
+              companyId: null,
+            });
+          }
+          // Generate a password-setup token
           const token = crypto.randomBytes(32).toString("hex");
           const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
           await db.update(registrationRequests)
