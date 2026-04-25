@@ -5,6 +5,7 @@ import type { Role, Company } from "@shared/schema";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
@@ -14,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Plus, Search, MoreVertical, Mail, Phone, MapPin, Building2,
   ShieldCheck, Key, Hash, UserCog, Pencil, Users, ClipboardList,
-  CheckCircle2, XCircle, Clock
+  CheckCircle2, XCircle, Clock, Trash2, Ban, RotateCcw, KeyRound
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
@@ -633,30 +634,75 @@ export default function PlatformUsersPage() {
 
 function RegistrationsTab() {
   const { toast } = useToast();
+  const [editReg, setEditReg] = useState<RegistrationRequest | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", email: "", company: "", mobile: "", designation: "", message: "" });
+  const [pwdReg, setPwdReg] = useState<RegistrationRequest | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+
   const { data: registrations = [], isLoading } = useQuery<RegistrationRequest[]>({
     queryKey: ["/api/registrations"],
   });
 
-  const updateMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      const res = await apiRequest("PATCH", `/api/registrations/${id}`, { status });
+  const patchMutation = useMutation({
+    mutationFn: async ({ id, ...body }: { id: string; [k: string]: any }) => {
+      const res = await apiRequest("PATCH", `/api/registrations/${id}`, body);
       return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/registrations"] });
-      toast({ title: "Status updated" });
+      toast({ title: "Registration updated" });
     },
   });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/registrations/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/registrations"] });
+      toast({ title: "Registration deleted" });
+    },
+  });
+
+  const changePwdMutation = useMutation({
+    mutationFn: async ({ id, newPassword }: { id: string; newPassword: string }) => {
+      const res = await apiRequest("POST", `/api/registrations/${id}/change-password`, { newPassword });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/registrations"] });
+      toast({ title: "Password changed successfully" });
+      setPwdReg(null);
+      setNewPassword("");
+    },
+    onError: (err: any) => {
+      toast({ title: "Failed to change password", description: err?.message || "Make sure a platform user account exists for this email.", variant: "destructive" });
+    },
+  });
+
+  const openEdit = (reg: RegistrationRequest) => {
+    setEditForm({ name: reg.name, email: reg.email, company: reg.company || "", mobile: reg.mobile || "", designation: reg.designation || "", message: reg.message || "" });
+    setEditReg(reg);
+  };
+
+  const handleEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editReg) return;
+    patchMutation.mutate({ id: editReg.id, ...editForm }, { onSuccess: () => setEditReg(null) });
+  };
 
   const statusIcon = (status: string) => {
     if (status === "approved") return <CheckCircle2 className="w-4 h-4 text-emerald-500" />;
     if (status === "rejected") return <XCircle className="w-4 h-4 text-destructive" />;
+    if (status === "suspended") return <Ban className="w-4 h-4 text-orange-500" />;
     return <Clock className="w-4 h-4 text-amber-500" />;
   };
 
   const statusBadge = (status: string) => {
     if (status === "approved") return <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400">Approved</Badge>;
     if (status === "rejected") return <Badge variant="destructive">Rejected</Badge>;
+    if (status === "suspended") return <Badge className="bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-400">Suspended</Badge>;
     return <Badge variant="secondary" className="text-amber-600 bg-amber-50 dark:bg-amber-950/30">Pending</Badge>;
   };
 
@@ -674,79 +720,241 @@ function RegistrationsTab() {
   }
 
   return (
-    <div className="space-y-3" data-testid="registrations-list">
-      {registrations.map((reg) => (
-        <Card key={reg.id} data-testid={`card-registration-${reg.id}`}>
-          <CardContent className="pt-4 pb-4">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="mt-0.5">{statusIcon(reg.status)}</div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-sm">{reg.name}</span>
-                    {statusBadge(reg.status)}
+    <>
+      <div className="space-y-3" data-testid="registrations-list">
+        {registrations.map((reg) => (
+          <Card key={reg.id} data-testid={`card-registration-${reg.id}`}>
+            <CardContent className="pt-4 pb-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="mt-0.5">{statusIcon(reg.status)}</div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-sm">{reg.name}</span>
+                      {statusBadge(reg.status)}
+                    </div>
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 mt-0.5">
+                      <span className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground/60">Email: </span>{reg.email}
+                      </span>
+                      {reg.company && (
+                        <span className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground/60">Company: </span>{reg.company}
+                        </span>
+                      )}
+                      {reg.designation && (
+                        <span className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground/60">Role: </span>{reg.designation}
+                        </span>
+                      )}
+                      {reg.mobile && (
+                        <span className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground/60">Mobile: </span>{reg.mobile}
+                        </span>
+                      )}
+                    </div>
+                    {reg.message && (
+                      <p className="text-xs text-muted-foreground italic mt-1 line-clamp-2">
+                        <span className="font-medium not-italic text-foreground/60">Message: </span>&ldquo;{reg.message}&rdquo;
+                      </p>
+                    )}
+                    {reg.createdAt && (
+                      <p className="text-[10px] text-muted-foreground">
+                        {new Date(reg.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-x-5 gap-y-1 mt-0.5">
-                    <span className="text-xs text-muted-foreground">
-                      <span className="font-medium text-foreground/60">Email: </span>{reg.email}
-                    </span>
-                    {reg.company && (
-                      <span className="text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground/60">Company: </span>{reg.company}
-                      </span>
-                    )}
-                    {reg.designation && (
-                      <span className="text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground/60">Role: </span>{reg.designation}
-                      </span>
-                    )}
-                    {reg.mobile && (
-                      <span className="text-xs text-muted-foreground">
-                        <span className="font-medium text-foreground/60">Mobile: </span>{reg.mobile}
-                      </span>
-                    )}
-                  </div>
-                  {reg.message && (
-                    <p className="text-xs text-muted-foreground italic mt-1 line-clamp-2">
-                      <span className="font-medium not-italic text-foreground/60">Message: </span>&ldquo;{reg.message}&rdquo;
-                    </p>
+                </div>
+
+                {/* Action controls */}
+                <div className="flex items-center gap-2 shrink-0">
+                  {reg.status === "pending" && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/30"
+                        onClick={() => patchMutation.mutate({ id: reg.id, status: "approved" })}
+                        disabled={patchMutation.isPending}
+                        data-testid={`button-approve-${reg.id}`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive border-destructive/30 hover:bg-destructive/5"
+                        onClick={() => patchMutation.mutate({ id: reg.id, status: "rejected" })}
+                        disabled={patchMutation.isPending}
+                        data-testid={`button-reject-${reg.id}`}
+                      >
+                        <XCircle className="w-3.5 h-3.5 mr-1" /> Reject
+                      </Button>
+                    </>
                   )}
-                  {reg.createdAt && (
-                    <p className="text-[10px] text-muted-foreground">
-                      {new Date(reg.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
-                    </p>
-                  )}
+
+                  {/* Management dropdown */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon" variant="ghost" data-testid={`button-reg-menu-${reg.id}`}>
+                        <MoreVertical className="w-4 h-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem onClick={() => openEdit(reg)} data-testid={`menu-edit-${reg.id}`}>
+                        <Pencil className="w-3.5 h-3.5 mr-2" /> Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => { setPwdReg(reg); setNewPassword(""); }} data-testid={`menu-pwd-${reg.id}`}>
+                        <KeyRound className="w-3.5 h-3.5 mr-2" /> Change Password
+                      </DropdownMenuItem>
+                      {reg.status !== "suspended" ? (
+                        <DropdownMenuItem
+                          className="text-orange-600 focus:text-orange-600"
+                          onClick={() => patchMutation.mutate({ id: reg.id, status: "suspended" })}
+                          data-testid={`menu-suspend-${reg.id}`}
+                        >
+                          <Ban className="w-3.5 h-3.5 mr-2" /> Suspend
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          onClick={() => patchMutation.mutate({ id: reg.id, status: "pending" })}
+                          data-testid={`menu-reactivate-${reg.id}`}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 mr-2" /> Reactivate
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onClick={() => deleteMutation.mutate(reg.id)}
+                        data-testid={`menu-delete-${reg.id}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
-              {reg.status === "pending" && (
-                <div className="flex gap-2 shrink-0">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/30"
-                    onClick={() => updateMutation.mutate({ id: reg.id, status: "approved" })}
-                    disabled={updateMutation.isPending}
-                    data-testid={`button-approve-${reg.id}`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/5"
-                    onClick={() => updateMutation.mutate({ id: reg.id, status: "rejected" })}
-                    disabled={updateMutation.isPending}
-                    data-testid={`button-reject-${reg.id}`}
-                  >
-                    <XCircle className="w-3.5 h-3.5 mr-1" /> Reject
-                  </Button>
-                </div>
-              )}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      {/* Edit Registration Dialog */}
+      <Dialog open={!!editReg} onOpenChange={(o) => { if (!o) setEditReg(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit Registration</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleEdit} className="space-y-4 pt-1">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-reg-name">Full Name *</Label>
+                <Input
+                  id="edit-reg-name"
+                  value={editForm.name}
+                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  required
+                  data-testid="input-edit-reg-name"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-reg-email">Email *</Label>
+                <Input
+                  id="edit-reg-email"
+                  type="email"
+                  value={editForm.email}
+                  onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))}
+                  required
+                  data-testid="input-edit-reg-email"
+                />
+              </div>
             </div>
-          </CardContent>
-        </Card>
-      ))}
-    </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-reg-company">Company</Label>
+                <Input
+                  id="edit-reg-company"
+                  value={editForm.company}
+                  onChange={(e) => setEditForm((f) => ({ ...f, company: e.target.value }))}
+                  data-testid="input-edit-reg-company"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-reg-mobile">Mobile</Label>
+                <Input
+                  id="edit-reg-mobile"
+                  value={editForm.mobile}
+                  onChange={(e) => setEditForm((f) => ({ ...f, mobile: e.target.value }))}
+                  data-testid="input-edit-reg-mobile"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-reg-designation">Role / Designation</Label>
+              <Input
+                id="edit-reg-designation"
+                value={editForm.designation}
+                onChange={(e) => setEditForm((f) => ({ ...f, designation: e.target.value }))}
+                data-testid="input-edit-reg-designation"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-reg-message">Message</Label>
+              <Textarea
+                id="edit-reg-message"
+                value={editForm.message}
+                onChange={(e) => setEditForm((f) => ({ ...f, message: e.target.value }))}
+                rows={3}
+                data-testid="input-edit-reg-message"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setEditReg(null)}>Cancel</Button>
+              <Button type="submit" disabled={patchMutation.isPending} data-testid="button-save-edit-reg">
+                {patchMutation.isPending ? "Saving…" : "Save Changes"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Change Password Dialog */}
+      <Dialog open={!!pwdReg} onOpenChange={(o) => { if (!o) { setPwdReg(null); setNewPassword(""); } }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Change Password</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Sets a new password for the platform user account linked to{" "}
+            <strong>{pwdReg?.email}</strong>. The account must already exist.
+          </p>
+          <div className="space-y-3 pt-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-new-pwd">New Password</Label>
+              <Input
+                id="reg-new-pwd"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Min. 6 characters"
+                minLength={6}
+                data-testid="input-reg-new-password"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => { setPwdReg(null); setNewPassword(""); }}>Cancel</Button>
+              <Button
+                onClick={() => pwdReg && changePwdMutation.mutate({ id: pwdReg.id, newPassword })}
+                disabled={changePwdMutation.isPending || newPassword.length < 6}
+                data-testid="button-submit-reg-password"
+              >
+                {changePwdMutation.isPending ? "Changing…" : "Change Password"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

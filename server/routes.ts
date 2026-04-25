@@ -915,14 +915,52 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     }
   });
 
+  app.delete("/api/registrations/:id", requireAdmin, async (req, res) => {
+    try {
+      await db.delete(registrationRequests).where(eq(registrationRequests.id, req.params.id));
+      res.json({ message: "Deleted" });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to delete registration" });
+    }
+  });
+
+  app.post("/api/registrations/:id/change-password", requireAdmin, async (req, res) => {
+    try {
+      const { newPassword } = req.body;
+      if (!newPassword || newPassword.length < 6) return res.status(400).json({ message: "Password must be at least 6 characters" });
+      const [reg] = await db.select().from(registrationRequests).where(eq(registrationRequests.id, req.params.id));
+      if (!reg) return res.status(404).json({ message: "Registration not found" });
+      const platformUser = await storage.getPlatformUserByEmail(reg.email);
+      if (!platformUser) return res.status(404).json({ message: "No platform user account found for this registrant's email. Create the user account first." });
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+      await storage.updatePlatformUser(platformUser.id, { password: hashedPassword });
+      res.json({ message: "Password changed successfully" });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to change password" });
+    }
+  });
+
   app.patch("/api/registrations/:id", requireAdmin, async (req, res) => {
     try {
-      const { status } = req.body;
-      if (!["pending", "approved", "rejected"].includes(status)) {
-        return res.status(400).json({ message: "Invalid status" });
+      const { status, name, email, company, mobile, designation, message } = req.body;
+      const updateData: Record<string, any> = {};
+      // Field edits
+      if (name !== undefined) updateData.name = name;
+      if (email !== undefined) updateData.email = email;
+      if (company !== undefined) updateData.company = company;
+      if (mobile !== undefined) updateData.mobile = mobile;
+      if (designation !== undefined) updateData.designation = designation;
+      if (message !== undefined) updateData.message = message;
+      // Status change
+      if (status !== undefined) {
+        if (!["pending", "approved", "rejected", "suspended"].includes(status)) {
+          return res.status(400).json({ message: "Invalid status" });
+        }
+        updateData.status = status;
       }
+      if (Object.keys(updateData).length === 0) return res.status(400).json({ message: "Nothing to update" });
       const result = await db.update(registrationRequests)
-        .set({ status })
+        .set(updateData)
         .where(eq(registrationRequests.id, req.params.id))
         .returning();
       const reg = result[0];
