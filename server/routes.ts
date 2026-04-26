@@ -6835,6 +6835,80 @@ Rules:
     }
   });
 
+  // Generate integration config with AI
+  app.post("/api/integrations/generate", requireAdmin, async (req, res) => {
+    try {
+      const { prompt } = req.body;
+      if (!prompt?.trim()) return res.status(400).json({ message: "Prompt is required" });
+
+      const openai = getOpenAIClient();
+      const systemPrompt = `You are an expert API integration architect for the Zyphos platform. Your task is to generate a complete, production-ready API integration configuration from a plain-language description.
+
+Return ONLY valid JSON — no markdown, no code fences, no extra text. The JSON must exactly match this schema:
+
+{
+  "name": "string — clear integration name (e.g. Slack — Send Message)",
+  "description": "string — one-sentence description of what it does",
+  "baseUrl": "string — API base URL only, no path (e.g. https://slack.com)",
+  "endpoint": "string — path only, starting with / (e.g. /api/chat.postMessage)",
+  "method": "GET | POST | PUT | PATCH | DELETE",
+  "authType": "none | api_key | bearer | oauth2",
+  "authConfig": {
+    "For api_key use": { "keyName": "Authorization", "keyValue": "YOUR_API_KEY_HERE", "keyIn": "header" },
+    "For bearer use": { "token": "YOUR_BEARER_TOKEN_HERE" },
+    "For oauth2 use": { "clientId": "YOUR_CLIENT_ID", "tokenUrl": "https://token-endpoint" },
+    "For none use": null
+  },
+  "headers": { "Content-Type": "application/json" },
+  "queryParams": [
+    { "enabled": true, "key": "param_name", "value": "param_value", "description": "what this param does" }
+  ],
+  "payloadSchema": [
+    { "key": "field_name", "type": "string | number | boolean | array", "required": true, "defaultValue": "", "description": "field description" }
+  ],
+  "mappingConfig": [
+    { "internalField": "employee.name", "apiField": "name", "transform": "none" }
+  ]
+}
+
+Rules:
+- authConfig must be null when authType is "none"
+- queryParams must be [] when there are no query params
+- payloadSchema should list all meaningful request body fields with accurate types and descriptions
+- mappingConfig should map sensible Zyphos internal fields (e.g. employee.id, employee.name, company.name) to the API's expected field names
+- Use real, documented endpoint paths from your knowledge of the specified service
+- Replace actual secrets with descriptive placeholders like YOUR_SLACK_BOT_TOKEN, sk_live_YOUR_STRIPE_KEY
+- Include Content-Type header for POST/PUT/PATCH requests
+- Return one integration (the most useful/primary one) for the given prompt`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `Generate a complete integration configuration for: ${prompt.trim()}` },
+        ],
+        temperature: 0.2,
+        max_tokens: 2000,
+      });
+
+      const content = response.choices[0]?.message?.content?.trim();
+      if (!content) return res.status(500).json({ message: "AI did not return a response" });
+
+      const cleaned = content.replace(/^```(?:json)?\n?/i, "").replace(/\n?```$/i, "").trim();
+
+      let generated: any;
+      try {
+        generated = JSON.parse(cleaned);
+      } catch {
+        return res.status(500).json({ message: "AI returned malformed JSON. Please try rephrasing your prompt.", raw: cleaned });
+      }
+
+      res.json(generated);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   // Test without saving — ad-hoc call
   app.post("/api/integrations/test", requireAdmin, async (req, res) => {
     try {

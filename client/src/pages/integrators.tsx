@@ -23,7 +23,7 @@ import {
   LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
   XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
   Folder, FolderOpen, FolderPlus, FolderInput, MoreHorizontal,
-  PauseCircle, PlayCircle,
+  PauseCircle, PlayCircle, Sparkles, Loader2,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -46,6 +46,7 @@ export default function IntegratorsPage() {
   const [view, setView] = useState<SubView>("dashboard");
   const [editingIntegration, setEditingIntegration] = useState<Integration | null>(null);
   const [testerIntegration, setTesterIntegration] = useState<Integration | null>(null);
+  const [aiSeed, setAiSeed] = useState<Record<string, any> | null>(null);
 
   const nav = [
     { id: "dashboard" as SubView, label: "Integration Dashboard", icon: LayoutDashboard },
@@ -56,12 +57,19 @@ export default function IntegratorsPage() {
 
   function handleEdit(integration: Integration) {
     setEditingIntegration(integration);
+    setAiSeed(null);
     setView("create");
   }
 
   function handleTest(integration: Integration) {
     setTesterIntegration(integration);
     setView("tester");
+  }
+
+  function handleGenerateWithAI(seed: Record<string, any>) {
+    setEditingIntegration(null);
+    setAiSeed(seed);
+    setView("create");
   }
 
   return (
@@ -76,7 +84,7 @@ export default function IntegratorsPage() {
           <button
             key={id}
             data-testid={`nav-${id}`}
-            onClick={() => { setView(id); if (id !== "create") setEditingIntegration(null); if (id !== "tester") setTesterIntegration(null); }}
+            onClick={() => { setView(id); if (id !== "create") { setEditingIntegration(null); setAiSeed(null); } if (id !== "tester") setTesterIntegration(null); }}
             className={`flex items-center gap-2.5 w-full text-left rounded-md px-3 py-2 text-sm transition-colors ${
               view === id
                 ? "bg-primary text-primary-foreground font-medium"
@@ -91,8 +99,8 @@ export default function IntegratorsPage() {
 
       {/* Main content */}
       <div className="flex-1 overflow-y-auto">
-        {view === "dashboard" && <DashboardView onEdit={handleEdit} onTest={handleTest} onCreateNew={() => { setEditingIntegration(null); setView("create"); }} />}
-        {view === "create" && <CreateFlowView editing={editingIntegration} onDone={() => { setEditingIntegration(null); setView("dashboard"); }} />}
+        {view === "dashboard" && <DashboardView onEdit={handleEdit} onTest={handleTest} onCreateNew={() => { setEditingIntegration(null); setAiSeed(null); setView("create"); }} onGenerateWithAI={handleGenerateWithAI} />}
+        {view === "create" && <CreateFlowView key={aiSeed ? JSON.stringify(aiSeed).slice(0, 40) : "edit"} editing={editingIntegration} aiSeed={aiSeed} onDone={() => { setEditingIntegration(null); setAiSeed(null); setView("dashboard"); }} />}
         {view === "tester" && <ApiTesterView preloaded={testerIntegration} />}
         {view === "embedding" && <EmbeddingView />}
       </div>
@@ -203,13 +211,16 @@ function FolderTreeItem({
 
 // ─── Dashboard View ──────────────────────────────────────────────────────────
 
-function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onCreateNew: () => void }) {
+function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEdit: (i: Integration) => void; onTest: (i: Integration) => void; onCreateNew: () => void; onGenerateWithAI: (seed: Record<string, any>) => void }) {
   const { toast } = useToast();
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null); // null = All
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [movingIntg, setMovingIntg] = useState<Integration | null>(null);
   const [newFolderParentId, setNewFolderParentId] = useState<string | null | undefined>(undefined); // undefined = not creating
   const [newFolderName, setNewFolderName] = useState("");
+  const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiGenerating, setAiGenerating] = useState(false);
   const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
 
   const { data: integrations = [], isLoading } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
@@ -286,6 +297,27 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
   function submitNewFolder() {
     if (!newFolderName.trim()) return;
     createFolderMutation.mutate({ name: newFolderName.trim(), parentId: newFolderParentId ?? null });
+  }
+
+  async function handleAIGenerate() {
+    if (!aiPrompt.trim()) return;
+    setAiGenerating(true);
+    try {
+      const res = await fetch("/api/integrations/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: aiPrompt.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || "Generation failed");
+      setAiDialogOpen(false);
+      setAiPrompt("");
+      onGenerateWithAI(data);
+    } catch (err: any) {
+      toast({ title: "Generation failed", description: err.message, variant: "destructive" });
+    } finally {
+      setAiGenerating(false);
+    }
   }
 
   return (
@@ -383,9 +415,14 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
                "Integrations in this folder"}
             </p>
           </div>
-          <Button data-testid="button-create-integration" onClick={onCreateNew}>
-            <Plus className="w-4 h-4 mr-2" /> New Integration
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" data-testid="button-generate-ai" onClick={() => setAiDialogOpen(true)}>
+              <Sparkles className="w-4 h-4 mr-2 text-violet-500" /> Generate with AI
+            </Button>
+            <Button data-testid="button-create-integration" onClick={onCreateNew}>
+              <Plus className="w-4 h-4 mr-2" /> New Integration
+            </Button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
@@ -546,6 +583,67 @@ function DashboardView({ onEdit, onTest, onCreateNew }: { onEdit: (i: Integratio
           {moveMutation.isPending && <p className="text-xs text-muted-foreground text-center">Moving...</p>}
         </DialogContent>
       </Dialog>
+
+      {/* ── Generate with AI Dialog ── */}
+      <Dialog open={aiDialogOpen} onOpenChange={(o) => { if (!aiGenerating) { setAiDialogOpen(o); if (!o) setAiPrompt(""); } }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-violet-500" />
+              Generate Integration with AI
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-muted-foreground">
+              Describe the integration you want to create. The AI will automatically configure the endpoint, authentication, payload schema, and field mappings.
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="ai-prompt">What would you like to integrate?</Label>
+              <Textarea
+                id="ai-prompt"
+                data-testid="input-ai-prompt"
+                placeholder="e.g. Create a Slack integration to send messages to a channel, or Connect to Stripe to create payment intents, or GitHub to create issues..."
+                value={aiPrompt}
+                onChange={e => setAiPrompt(e.target.value)}
+                rows={4}
+                disabled={aiGenerating}
+                className="resize-none"
+                onKeyDown={e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) handleAIGenerate(); }}
+              />
+              <p className="text-xs text-muted-foreground">Press Ctrl+Enter to generate</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {["Slack — Send message", "Stripe — Create payment intent", "GitHub — Create issue", "SendGrid — Send email", "Jira — Create ticket", "HubSpot — Create contact"].map(example => (
+                <button
+                  key={example}
+                  onClick={() => setAiPrompt(example)}
+                  className="px-2.5 py-1 rounded-full border text-xs hover:bg-muted transition-colors text-muted-foreground"
+                  data-testid={`example-${example.replace(/\s/g, "-").toLowerCase()}`}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setAiDialogOpen(false); setAiPrompt(""); }} disabled={aiGenerating}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAIGenerate}
+              disabled={!aiPrompt.trim() || aiGenerating}
+              data-testid="button-ai-generate-submit"
+              className="bg-violet-600 hover:bg-violet-700 text-white"
+            >
+              {aiGenerating ? (
+                <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Generating…</>
+              ) : (
+                <><Sparkles className="w-4 h-4 mr-2" /> Generate Integration</>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -576,43 +674,61 @@ type FormDataRow = { enabled: boolean; key: string; value: string; description: 
 type PayloadField = { key: string; type: string; required: boolean; defaultValue: string; description: string };
 type MappingRow = { internalField: string; apiField: string; transform: string };
 
-function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDone: () => void }) {
+function CreateFlowView({ editing, aiSeed, onDone }: { editing: Integration | null; aiSeed?: Record<string, any> | null; onDone: () => void }) {
   const { toast } = useToast();
   const [step, setStep] = useState(0);
 
+  // Seed priority: aiSeed > editing > defaults
+  const seed = aiSeed;
+
   // Step 1 — Basic Details
-  const [name, setName] = useState(editing?.name || "");
-  const [description, setDescription] = useState(editing?.description || "");
-  const [baseUrl, setBaseUrl] = useState(editing?.baseUrl || "");
-  const [endpoint, setEndpoint] = useState(editing?.endpoint || "/");
-  const [method, setMethod] = useState(editing?.method || "GET");
+  const [name, setName] = useState(seed?.name || editing?.name || "");
+  const [description, setDescription] = useState(seed?.description || editing?.description || "");
+  const [baseUrl, setBaseUrl] = useState(seed?.baseUrl || editing?.baseUrl || "");
+  const [endpoint, setEndpoint] = useState(seed?.endpoint || editing?.endpoint || "/");
+  const [method, setMethod] = useState(seed?.method || editing?.method || "GET");
   const [wizardFolderId, setWizardFolderId] = useState<string>(editing?.folderId || "__none__");
 
   const { data: wizardFolders = [] } = useQuery<IntegrationFolder[]>({ queryKey: ["/api/integration-folders"] });
 
   // Step 2 — Auth
-  const [authType, setAuthType] = useState(editing?.authType || "none");
-  const [apiKeyName, setApiKeyName] = useState((editing?.authConfig as any)?.keyName || "X-API-Key");
-  const [apiKeyValue, setApiKeyValue] = useState("");
-  const [apiKeyIn, setApiKeyIn] = useState((editing?.authConfig as any)?.keyIn || "header");
-  const [bearerToken, setBearerToken] = useState("");
-  const [oauthClientId, setOauthClientId] = useState((editing?.authConfig as any)?.clientId || "");
-  const [oauthTokenUrl, setOauthTokenUrl] = useState((editing?.authConfig as any)?.tokenUrl || "");
+  const _seedAuth = seed?.authConfig;
+  const _editAuth = editing?.authConfig as any;
+  const [authType, setAuthType] = useState(seed?.authType || editing?.authType || "none");
+  const [apiKeyName, setApiKeyName] = useState(_seedAuth?.keyName || _editAuth?.keyName || "X-API-Key");
+  const [apiKeyValue, setApiKeyValue] = useState(_seedAuth?.keyValue || "");
+  const [apiKeyIn, setApiKeyIn] = useState(_seedAuth?.keyIn || _editAuth?.keyIn || "header");
+  const [bearerToken, setBearerToken] = useState(_seedAuth?.token || "");
+  const [oauthClientId, setOauthClientId] = useState(_seedAuth?.clientId || _editAuth?.clientId || "");
+  const [oauthTokenUrl, setOauthTokenUrl] = useState(_seedAuth?.tokenUrl || _editAuth?.tokenUrl || "");
 
   // Step 1 — Query Params
+  const _seedParams: FormDataRow[] = Array.isArray(seed?.queryParams) && seed.queryParams.length > 0
+    ? seed.queryParams
+    : [];
   const [queryParams, setQueryParams] = useState<FormDataRow[]>(
-    editing?.queryParams || [{ enabled: true, key: "", value: "", description: "" }]
+    _seedParams.length > 0 ? _seedParams
+    : editing?.queryParams || [{ enabled: true, key: "", value: "", description: "" }]
   );
 
   // Step 2 — Custom Headers
+  const _seedHeaders = seed?.headers && typeof seed.headers === "object"
+    ? Object.entries(seed.headers as Record<string, string>).map(([key, value]) => ({ key, value }))
+    : [];
   const [customHeaders, setCustomHeaders] = useState<{ key: string; value: string }[]>(
-    editing?.headers ? Object.entries(editing.headers as Record<string, string>).map(([key, value]) => ({ key, value })) : []
+    _seedHeaders.length > 0 ? _seedHeaders
+    : editing?.headers ? Object.entries(editing.headers as Record<string, string>).map(([key, value]) => ({ key, value })) : []
   );
 
   // Step 3 — Payload
-  // Detect saved mode from payloadSchema structure
+  // AI seed always uses auto-parse mode with provided payloadSchema
+  const _aiPayloadFields: PayloadField[] = Array.isArray(seed?.payloadSchema) && seed.payloadSchema.length > 0
+    ? seed.payloadSchema.filter((f: any) => f.key && !f._mode)
+    : [];
+
   const _savedSchema = editing?.payloadSchema as any[] | null;
-  const _savedMode: PayloadMode = !_savedSchema ? "none"
+  const _savedMode: PayloadMode = _aiPayloadFields.length > 0 ? "auto-parse"
+    : !_savedSchema ? "none"
     : _savedSchema[0]?._mode === "raw" ? "raw"
     : _savedSchema[0]?._mode === "form-data" ? "form-data"
     : _savedSchema[0]?._mode === "auto-parse" ? "auto-parse"
@@ -628,14 +744,17 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
       : [{ enabled: true, key: "", value: "", description: "" }]
   );
   const [payloadFields, setPayloadFields] = useState<PayloadField[]>(
-    _savedMode === "auto-parse" ? (_savedSchema as PayloadField[] || []) : []
+    _aiPayloadFields.length > 0 ? _aiPayloadFields
+    : _savedMode === "auto-parse" ? (_savedSchema as PayloadField[] || []) : []
   );
   const [sampleJson, setSampleJson] = useState("");
   const [parseError, setParseError] = useState("");
 
   // Step 4 — Mapping
+  const _seedMapping: MappingRow[] = Array.isArray(seed?.mappingConfig) ? seed.mappingConfig : [];
   const [mappingRows, setMappingRows] = useState<MappingRow[]>(
-    (editing?.mappingConfig as MappingRow[] | null) || []
+    _seedMapping.length > 0 ? _seedMapping
+    : (editing?.mappingConfig as MappingRow[] | null) || []
   );
 
   const steps = ["Basic Details", "Authentication", "Payload Config", "Mapping"];
@@ -774,10 +893,17 @@ function CreateFlowView({ editing, onDone }: { editing: Integration | null; onDo
   return (
     <div className="p-6 space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-semibold" data-testid="text-page-title">
+        <h1 className="text-2xl font-semibold flex items-center gap-2" data-testid="text-page-title">
           {editing ? "Edit Integration" : "Create Integration Flow"}
+          {seed && !editing && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 text-xs font-medium">
+              <Sparkles className="w-3 h-3" /> AI Generated
+            </span>
+          )}
         </h1>
-        <p className="text-sm text-muted-foreground">Configure a new API integration in {steps.length} steps</p>
+        <p className="text-sm text-muted-foreground">
+          {seed && !editing ? "Review and adjust the AI-generated configuration, then save." : `Configure a new API integration in ${steps.length} steps`}
+        </p>
       </div>
 
       {/* Step indicator */}
