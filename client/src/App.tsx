@@ -158,7 +158,7 @@ function AuthenticatedLayout() {
     "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
     "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
     "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
-    "/access-control", "/biometric-capture",
+    "/biometric-capture",
   ];
   const isSuperAdminOnlyRoute = SUPER_ADMIN_ONLY.some(p => location.startsWith(p));
   const isPlatformUserOnlyRoute = PLATFORM_USER_ONLY.some(p => location.startsWith(p));
