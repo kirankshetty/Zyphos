@@ -135,7 +135,9 @@ async function getSessionCompanyId(req: Request): Promise<string | null> {
   const user = await storage.getUser(req.session.userId);
   if (user) return null;
   const pu = await storage.getPlatformUser(req.session.userId);
-  return pu?.companyId || null;
+  if (!pu) return null;
+  // Sub-company users are scoped to their sub-company, not the parent company
+  return pu.subCompanyId || pu.companyId || null;
 }
 
 async function deductCredits(companyId: string, amount: number, description: string, referenceId?: string) {
