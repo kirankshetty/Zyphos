@@ -1225,10 +1225,11 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
 
           // 2. Create the platform user account if one doesn't exist yet, link to company
           const existing = await storage.getPlatformUserByEmail(reg.email);
+          let platformUserId: string | null = null;
           if (!existing) {
             const placeholderHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
             const userCode = `USR-${Date.now().toString(36).toUpperCase()}`;
-            await storage.createPlatformUser({
+            const newUser = await storage.createPlatformUser({
               code: userCode,
               name: reg.name,
               designation: reg.designation || "Member",
@@ -1238,8 +1239,48 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
               status: "active",
               companyId: companyId,
             });
-          } else if (companyId && !existing.companyId) {
-            await storage.updatePlatformUser(existing.id, { companyId });
+            platformUserId = newUser.id;
+          } else {
+            if (companyId && !existing.companyId) {
+              await storage.updatePlatformUser(existing.id, { companyId });
+            }
+            platformUserId = existing.id;
+          }
+
+          // 3. Create a default "Company Admin" role and assign it to the user
+          if (platformUserId) {
+            const defaultPermissions = [
+              // Administration — unlocks isAdmin + all admin pages
+              "roles:read", "roles:write",
+              "users:read", "users:write",
+              "sub-companies:read", "sub-companies:write",
+              // Configuration
+              "ai-agents:read", "ai-agents:write",
+              "orchestrator:read", "orchestrator:write",
+              "pages:read", "pages:write",
+              "sections:read", "sections:write",
+              "execution-logs:read",
+              "integrators:read", "integrators:write",
+              "country-payroll:read",
+              // Billing
+              "invoicing:read", "invoicing:write",
+              "payment-methods:read", "payment-methods:write",
+              "account-statement:read",
+              // Notifications
+              "announcements:read", "announcements:write",
+              "notifications:read", "notifications:write",
+              // Support
+              "helpdesk:read", "helpdesk:write",
+              "email-service:read", "email-service:write",
+            ];
+            const roleSuffix = reg.company || reg.shortCode || Date.now().toString(36).toUpperCase();
+            const companyAdminRole = await storage.createRole({
+              name: `Company Admin — ${roleSuffix}`,
+              description: "Default administrator role for new company registrations",
+              permissions: defaultPermissions,
+              status: "active",
+            });
+            await storage.assignRole({ userId: platformUserId, roleId: companyAdminRole.id });
           }
 
           // Store companyId for use in the email
