@@ -144,7 +144,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/page-sections": "sections",
   "/execution-logs": "execution-logs",
   "/integrators": "integrators",
-  "/access-control": "roles",
+  "/access-control": "access-control",
   "/control-panel": "payroll",
   "/payroll-command-centre": "payroll",
 };

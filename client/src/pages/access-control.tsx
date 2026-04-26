@@ -24,7 +24,7 @@ import {
 
 const MODULE_GROUPS: { label: string; modules: string[] }[] = [
   { label: "Main", modules: ["employees", "recruitment", "leave", "attendance", "payroll"] },
-  { label: "Administration", modules: ["companies", "sub-companies", "users", "roles"] },
+  { label: "Administration", modules: ["companies", "sub-companies", "users", "roles", "access-control"] },
   { label: "Notifications", modules: ["announcements", "notifications"] },
   { label: "Finance", modules: ["country-payroll", "invoicing", "payment-methods", "account-statement"] },
   { label: "Support", modules: ["helpdesk", "email-service"] },
@@ -39,7 +39,7 @@ const MODULES = MODULE_GROUPS.flatMap(g => g.modules);
 const MODULE_LABELS: Record<string, string> = {
   employees: "Employees", recruitment: "Recruitment", leave: "Leave", attendance: "Attendance",
   payroll: "Payroll", companies: "Companies", "sub-companies": "Sub-Companies", users: "Platform Users",
-  roles: "Roles", announcements: "Announcements", notifications: "Notifications",
+  roles: "Roles", "access-control": "Access Control", announcements: "Announcements", notifications: "Notifications",
   "country-payroll": "Multi Country Payroll", invoicing: "Invoicing", "payment-methods": "Payment Methods",
   "account-statement": "Account Statement", helpdesk: "Helpdesk", "email-service": "Email Service",
   observability: "Observability", "ai-agents": "AI Agents", orchestrator: "Orchestrator",
@@ -61,6 +61,7 @@ const PERMISSION_MATRIX: Record<string, Action[]> = {
   "sub-companies": ["read", "write", "delete"],
   users: ["read", "write", "delete"],
   roles: ["read", "write"],
+  "access-control": ["read", "write"],
   announcements: ["read", "write", "delete"],
   notifications: ["read", "write"],
   "country-payroll": ["read", "write"],

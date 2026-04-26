@@ -74,7 +74,7 @@ function normalizePlatformUser(pu: any, permissions?: string[]) {
     isActive: pu.status === "active",
     password: pu.password,
     _isPlatformUser: true,
-    _isAdmin: perms.some(p => p.startsWith("roles:")),
+    _isAdmin: perms.some(p => p.startsWith("roles:") || p.startsWith("access-control:")),
     code: pu.code,
     designation: pu.designation,
     companyId: pu.companyId,
@@ -1258,6 +1258,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             const defaultPermissions = [
               // Administration — unlocks isAdmin + all admin pages
               "roles:read", "roles:write",
+              "access-control:read", "access-control:write",
               "users:read", "users:write",
               "sub-companies:read", "sub-companies:write",
               // Configuration
