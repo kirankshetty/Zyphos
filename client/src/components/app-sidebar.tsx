@@ -115,7 +115,7 @@ const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/biometric-capture",
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
-  "/command-centre", "/control-panel", "/payroll-command-centre", "/access-control", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
+  "/command-centre", "/control-panel", "/payroll-command-centre", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",
 ];
 
