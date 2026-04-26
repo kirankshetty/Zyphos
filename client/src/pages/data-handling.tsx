@@ -81,7 +81,7 @@ export default function DataHandlingPage() {
             <h3 className="font-semibold text-sm">Core Principles</h3>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Our commitment to data security and privacy in the AppEx platform.
+            Our commitment to data security and privacy in the Zyphos platform.
           </p>
         </CardHeader>
         <CardContent className="space-y-3">

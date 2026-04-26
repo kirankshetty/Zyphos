@@ -586,7 +586,7 @@ function ProductsTab() {
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="product-name">Product Name</Label>
-              <Input id="product-name" value={productForm.name} onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} placeholder="e.g. AppEx Pro Plan" data-testid="input-product-name" />
+              <Input id="product-name" value={productForm.name} onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} placeholder="e.g. Zyphos Pro Plan" data-testid="input-product-name" />
             </div>
             <div className="space-y-2">
               <Label htmlFor="product-desc">Description</Label>

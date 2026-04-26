@@ -519,12 +519,12 @@ export async function registerRoutes(
               await transporter.sendMail({
                 from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
                 to: toEmails,
-                subject: `[AppEx] Duplicate company registration attempt — ${parsed.data.shortCode}`,
+                subject: `[Zyphos] Duplicate company registration attempt — ${parsed.data.shortCode}`,
                 text: `A new registration request was received for company "${parsed.data.company || "Unknown"}" (short code: ${parsed.data.shortCode}) but a company with this short code already exists.\n\nRegistrant: ${parsed.data.name} <${parsed.data.email}>\n\nPlease review the registration at ${appUrl}/super-admin and decide the next course of action.`,
                 html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;"><tr><td align="center">
 <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;overflow:hidden;">
-  <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;"><span style="color:#fff;font-size:18px;font-weight:700;">AppEx</span></td></tr>
+  <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;"><span style="color:#fff;font-size:18px;font-weight:700;">Zyphos</span></td></tr>
   <tr><td style="padding:32px;">
     <p style="margin:0 0 8px;font-size:20px;font-weight:700;color:#09090b;">Duplicate company registration attempt</p>
     <p style="margin:0 0 20px;font-size:14px;color:#52525b;">A registration request was received for a company whose short code is already in use.</p>
@@ -543,7 +543,7 @@ export async function registerRoutes(
     </div>
   </td></tr>
   <tr><td style="background:#fafafa;padding:16px 32px;text-align:center;border-top:1px solid #f4f4f5;">
-    <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} AppEx. All rights reserved.</p>
+    <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} Zyphos. All rights reserved.</p>
   </td></tr>
 </table></td></tr></table></body></html>`,
               });
@@ -571,10 +571,10 @@ export async function registerRoutes(
     }
     try {
       const openai = getOpenAIClient();
-      const systemPrompt = `You are AppEx Assistant, an AI-powered FAQ helper for AppEx — an AI-powered generic Business Apps platform.
+      const systemPrompt = `You are Zyphos Assistant, an AI-powered FAQ helper for Zyphos — an AI-powered generic Business Apps platform.
 
-ABOUT APPEX:
-AppEx is a comprehensive platform that lets businesses build and deploy AI-powered applications without deep engineering expertise. It consists of four core modules:
+ABOUT ZYPHOS:
+Zyphos is a comprehensive platform that lets businesses build and deploy AI-powered applications without deep engineering expertise. It consists of four core modules:
 
 1. AI Agents — Deploy intelligent agents that reason, plan, and execute tasks autonomously. Agents can be assigned roles (Data Fetcher, Analyzer, Validator, etc.), given prompts, and connected to any data source.
 
@@ -601,9 +601,9 @@ HOW TO GET STARTED:
 4. Log in and start building with AI Agents, Orchestrator, API Integrators, and Page Builder.
 
 YOUR RULES:
-- Answer ONLY questions about AppEx and its features, pricing concepts, access, modules, or usage.
-- If a question is clearly unrelated to AppEx (e.g., general coding questions, personal advice, math, weather, other products), respond with EXACTLY this JSON: {"offTopic": true, "answer": "I can only answer questions about AppEx and its features. Please ask something related to the platform."}
-- For questions about AppEx, respond with EXACTLY this JSON: {"offTopic": false, "answer": "YOUR ANSWER HERE"}
+- Answer ONLY questions about Zyphos and its features, pricing concepts, access, modules, or usage.
+- If a question is clearly unrelated to Zyphos (e.g., general coding questions, personal advice, math, weather, other products), respond with EXACTLY this JSON: {"offTopic": true, "answer": "I can only answer questions about Zyphos and its features. Please ask something related to the platform."}
+- For questions about Zyphos, respond with EXACTLY this JSON: {"offTopic": false, "answer": "YOUR ANSWER HERE"}
 - Keep answers concise, helpful, and friendly. Maximum 3 paragraphs.
 - Never make up pricing numbers — say pricing depends on usage and credits.
 - Always respond with valid JSON only. No markdown, no extra text.`;
@@ -871,9 +871,9 @@ YOUR RULES:
 
       const openai = getOpenAIClient();
 
-      const systemPrompt = `You are the AppEx Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
+      const systemPrompt = `You are the Zyphos Onboarding Co-Pilot — a warm, enthusiastic, and knowledgeable guide for new users.
 
-The user "${userName || "there"}" just registered for "${companyName || "their organisation"}" on the AppEx platform.
+The user "${userName || "there"}" just registered for "${companyName || "their organisation"}" on the Zyphos platform.
 
 Your role:
 1. Welcome them warmly and make them feel excited about the platform
@@ -1322,18 +1322,18 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             await transporter.sendMail({
               from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
               to: reg.email,
-              subject: "Your AppEx registration has been approved",
-              text: `Hi ${reg.name},\n\nGreat news! Your registration request for AppEx has been approved.\n\nSet up your password to get started:\n${setupLink}\n\nThis link expires in 7 days.${companyLoginUrl ? `\n\nOnce your password is set, you can log in at your company URL:\n${companyLoginUrl}\n\nImportant: You can only log in via this company URL.` : ""}\n\nWelcome aboard,\nThe AppEx Team`,
+              subject: "Your Zyphos registration has been approved",
+              text: `Hi ${reg.name},\n\nGreat news! Your registration request for Zyphos has been approved.\n\nSet up your password to get started:\n${setupLink}\n\nThis link expires in 7 days.${companyLoginUrl ? `\n\nOnce your password is set, you can log in at your company URL:\n${companyLoginUrl}\n\nImportant: You can only log in via this company URL.` : ""}\n\nWelcome aboard,\nThe Zyphos Team`,
               html: `<!DOCTYPE html><html><body style="margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f4f4f5;">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 0;">
   <tr><td align="center">
     <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;border:1px solid #e4e4e7;overflow:hidden;">
       <tr><td style="background:#0a1628;padding:28px 32px;text-align:center;">
-        <span style="color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">AppEx</span>
+        <span style="color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">Zyphos</span>
       </td></tr>
       <tr><td style="padding:36px 32px 24px;">
         <p style="margin:0 0 8px;font-size:22px;font-weight:700;color:#09090b;">You're approved! 🎉</p>
-        <p style="margin:0 0 20px;font-size:15px;color:#71717a;">Hi <strong>${reg.name}</strong>, welcome to AppEx.</p>
+        <p style="margin:0 0 20px;font-size:15px;color:#71717a;">Hi <strong>${reg.name}</strong>, welcome to Zyphos.</p>
         <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px 20px;margin-bottom:24px;">
           <p style="margin:0;font-size:14px;color:#15803d;font-weight:500;">✓ Your registration request has been approved</p>
         </div>
@@ -1354,10 +1354,10 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         <p style="margin:0;font-size:14px;color:#52525b;line-height:1.6;">If you have any questions, simply reply to this email.</p>
       </td></tr>
       <tr><td style="padding:20px 32px 28px;border-top:1px solid #f4f4f5;">
-        <p style="margin:0;font-size:12px;color:#a1a1aa;">Welcome aboard,<br/><strong style="color:#52525b;">The AppEx Team</strong></p>
+        <p style="margin:0;font-size:12px;color:#a1a1aa;">Welcome aboard,<br/><strong style="color:#52525b;">The Zyphos Team</strong></p>
       </td></tr>
       <tr><td style="background:#fafafa;padding:16px 32px;text-align:center;border-top:1px solid #f4f4f5;">
-        <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} AppEx. All rights reserved.</p>
+        <p style="margin:0;font-size:11px;color:#a1a1aa;">© ${new Date().getFullYear()} Zyphos. All rights reserved.</p>
       </td></tr>
     </table>
   </td></tr>
@@ -2668,7 +2668,7 @@ Return ONLY valid JSON (no markdown):
         messages: [
           {
             role: "system",
-            content: `You are an AI helpdesk agent for AppEx, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
+            content: `You are an AI helpdesk agent for Zyphos, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
 
 Guidelines:
 - Be professional, helpful, and concise
@@ -3471,7 +3471,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
       const agentRegistry = (agentRows.rows as any[]).map((r: any) => `id:"${r.id}" name:"${r.name}"`).join("\n");
       const pageCtx = JSON.stringify({ content: page.content, eventBindings: page.eventBindings }, null, 2);
 
-      const aiPrompt = `You are a page configuration auditor for AppEx. The deterministic scanner has already handled all event binding checks (elementId, outputSectionId, outputTransform, wrong agent IDs). Do NOT report those.
+      const aiPrompt = `You are a page configuration auditor for Zyphos. The deterministic scanner has already handled all event binding checks (elementId, outputSectionId, outputTransform, wrong agent IDs). Do NOT report those.
 
 Your job is to check FIELD and SECTION issues only:
 
@@ -3577,7 +3577,7 @@ If no field/section issues found, return: { "issues": [] }`;
       ).join("\n");
 
       const isVerification = mode === "verify";
-      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for AppEx, an HR platform.
+      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for Zyphos, an HR platform.
 You understand the full runtime behavior of the page renderer — not just the JSON schema — and can identify root causes in both configuration AND code behavior.
 
 CURRENT PAGE DEFINITION (live, post-fix state):
@@ -4655,9 +4655,9 @@ Provide a consolidated summary with key findings, recommendations, and any items
       await transporter.sendMail({
         from: `"${config.fromName}" <${config.fromEmail}>`,
         to: testEmail,
-        subject: "AppEx - Email Service Test",
-        text: "This is a test email from AppEx. Your email service configuration is working correctly.",
-        html: `<div style="font-family:sans-serif;padding:20px;"><h2>AppEx Email Test</h2><p>This is a test email. Your email service configuration <strong>${config.name}</strong> is working correctly.</p><p style="color:#666;font-size:12px;">Sent at ${new Date().toISOString()}</p></div>`,
+        subject: "Zyphos - Email Service Test",
+        text: "This is a test email from Zyphos. Your email service configuration is working correctly.",
+        html: `<div style="font-family:sans-serif;padding:20px;"><h2>Zyphos Email Test</h2><p>This is a test email. Your email service configuration <strong>${config.name}</strong> is working correctly.</p><p style="color:#666;font-size:12px;">Sent at ${new Date().toISOString()}</p></div>`,
       });
       res.json({ success: true, message: "Test email sent successfully" });
     } catch (error: any) {
@@ -5616,7 +5616,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
       const openai = getOpenAIClient();
 
-      const systemPrompt = `You are the AppEx Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
+      const systemPrompt = `You are the Zyphos Command Centre AI Resolution Agent. You help administrators monitor and resolve issues with AI agent orchestration.
 
 Your capabilities:
 - Analyze execution anomalies (high error rates, latency spikes, agent failures)
@@ -5766,7 +5766,7 @@ Be concise, action-oriented, and confirm resolution clearly.`;
       const currentMonth = new Date().toLocaleString("en-US", { month: "long" });
       const currentYear = new Date().getFullYear();
 
-      const systemPrompt = `You are an intelligent Payroll Command Interpreter for AppEx. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
+      const systemPrompt = `You are an intelligent Payroll Command Interpreter for Zyphos. Your job is to parse natural language payroll commands from payroll operators and return a structured JSON action plan. Keep your responses compact — never repeat employee lists or large data in the response.
 ${savedInstructions ? `\n== ADMIN INSTRUCTIONS (always follow these) ==\n${savedInstructions}\n== END ADMIN INSTRUCTIONS ==\n` : ""}
 Available employees (${employeeList.length} total):
 ${JSON.stringify(employeeList.map(e => ({ id: e.id, name: e.name, department: e.department, designation: e.designation, salary: e.salary, location: e.location })))}

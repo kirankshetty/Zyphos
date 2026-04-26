@@ -51,7 +51,7 @@ export default function LoginPage() {
             <div className="w-10 h-10 rounded-md bg-white/20 flex items-center justify-center">
               <Shield className="w-6 h-6 text-white" />
             </div>
-            <span className="text-2xl font-bold text-white tracking-tight">AppEx</span>
+            <span className="text-2xl font-bold text-white tracking-tight">Zyphos</span>
           </div>
           <p className="text-primary-foreground/70 text-sm mt-1">AI-Powered Business Apps Platform</p>
         </div>
@@ -107,7 +107,7 @@ export default function LoginPage() {
             <div className="w-10 h-10 rounded-md bg-primary flex items-center justify-center">
               <Shield className="w-6 h-6 text-primary-foreground" />
             </div>
-            <span className="text-2xl font-bold tracking-tight">AppEx</span>
+            <span className="text-2xl font-bold tracking-tight">Zyphos</span>
           </div>
 
           <div className="mb-8">

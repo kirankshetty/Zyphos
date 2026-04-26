@@ -96,11 +96,11 @@ const HOW_IT_WORKS = [
 const MAX_QUESTIONS = 5;
 
 const SUGGESTED_QUESTIONS = [
-  "What modules does AppEx offer?",
-  "How do I get access to AppEx?",
+  "What modules does Zyphos offer?",
+  "How do I get access to Zyphos?",
   "What is the Orchestrator module?",
-  "Is AppEx GDPR compliant?",
-  "How do AI Agents work in AppEx?",
+  "Is Zyphos GDPR compliant?",
+  "How do AI Agents work in Zyphos?",
 ];
 
 interface QAItem {
@@ -162,7 +162,7 @@ function FaqAssistant() {
             Have questions? Ask our assistant
           </h2>
           <p className="text-white/50 text-sm">
-            Get instant answers about AppEx — modules, access, security, and more.
+            Get instant answers about Zyphos — modules, access, security, and more.
           </p>
         </div>
 
@@ -246,7 +246,7 @@ function FaqAssistant() {
                   type="text"
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  placeholder="Ask anything about AppEx…"
+                  placeholder="Ask anything about Zyphos…"
                   maxLength={500}
                   disabled={loading}
                   className="flex-1 bg-transparent border-none outline-none text-sm text-white/80 placeholder:text-white/25 disabled:opacity-50"
@@ -275,7 +275,7 @@ function FaqAssistant() {
 
         {/* Disclaimer */}
         <p className="text-center text-xs text-white/20 mt-4">
-          Responses are AI-generated and limited to AppEx topics.
+          Responses are AI-generated and limited to Zyphos topics.
         </p>
       </div>
     </section>
@@ -576,7 +576,7 @@ export default function HomePage() {
               <Sparkles className="w-4 h-4 text-white" />
             </div>
             <span className="text-white font-semibold text-base tracking-tight" data-testid="text-logo">
-              AppEx
+              Zyphos
             </span>
           </div>
           <nav className="flex items-center gap-2">
@@ -622,7 +622,7 @@ export default function HomePage() {
             className="text-lg text-white/50 max-w-2xl mx-auto leading-relaxed"
             data-testid="text-hero-subheadline"
           >
-            AppEx gives functional and technical teams the building blocks to
+            Zyphos gives functional and technical teams the building blocks to
             create, automate, and deploy production-grade apps — powered by AI
             agents, workflow orchestration, and API integrations.
           </p>
@@ -719,7 +719,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Why AppEx */}
+      {/* Why Zyphos */}
       <section className="py-24 px-6 bg-white dark:bg-[#09090b]">
         <div className="max-w-5xl mx-auto">
           <div className="text-center mb-14 space-y-3">
@@ -918,10 +918,10 @@ export default function HomePage() {
             <div className="w-5 h-5 rounded bg-primary flex items-center justify-center">
               <Sparkles className="w-3 h-3 text-white" />
             </div>
-            <span className="text-white/60 text-sm font-medium">AppEx</span>
+            <span className="text-white/60 text-sm font-medium">Zyphos</span>
           </div>
           <p className="text-white/30 text-xs">
-            © {new Date().getFullYear()} AppEx. All rights reserved.
+            © {new Date().getFullYear()} Zyphos. All rights reserved.
           </p>
         </div>
       </footer>

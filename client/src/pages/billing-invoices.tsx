@@ -86,7 +86,7 @@ function InvoiceDetailDialog({ invoice, open, onClose }: { invoice: Invoice | nu
         <div className="space-y-6 text-sm" data-testid="invoice-detail">
           <div className="flex justify-between items-start">
             <div>
-              <h3 className="text-base font-bold text-primary">AppEx Platform</h3>
+              <h3 className="text-base font-bold text-primary">Zyphos Platform</h3>
               <p className="text-muted-foreground text-xs mt-1">AI-Powered Business Apps Solution</p>
             </div>
             <div className="text-right">

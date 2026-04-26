@@ -90,7 +90,7 @@ export default function SetupPasswordPage() {
       <div className="w-full max-w-md space-y-6">
         {/* Logo */}
         <div className="text-center">
-          <span className="text-2xl font-bold text-white tracking-tight">AppEx</span>
+          <span className="text-2xl font-bold text-white tracking-tight">Zyphos</span>
         </div>
 
         <Card className="border-zinc-800 bg-zinc-900 shadow-2xl">
@@ -133,7 +133,7 @@ export default function SetupPasswordPage() {
               </CardHeader>
               <CardContent className="pb-8 text-center space-y-4">
                 <p className="text-sm text-zinc-400">
-                  Your password has been set successfully. You can now log in to AppEx with your email and new password.
+                  Your password has been set successfully. You can now log in to Zyphos with your email and new password.
                 </p>
                 <Button
                   className="bg-primary hover:bg-primary/90 w-full"
@@ -248,7 +248,7 @@ export default function SetupPasswordPage() {
         </Card>
 
         <p className="text-center text-xs text-zinc-600">
-          © {new Date().getFullYear()} AppEx. All rights reserved.
+          © {new Date().getFullYear()} Zyphos. All rights reserved.
         </p>
       </div>
     </div>
