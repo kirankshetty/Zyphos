@@ -203,13 +203,13 @@ function PermissionMatrix({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <Label className="text-sm font-semibold">Module Permissions</Label>
-        <label className="flex items-center gap-2 cursor-pointer text-xs" data-testid="checkbox-select-all">
+        <div className="flex items-center gap-2 text-xs" data-testid="checkbox-select-all">
           <Checkbox
             checked={allSelected ? true : someSelected ? "indeterminate" : false}
             onCheckedChange={toggleSelectAll}
           />
-          <span className="font-medium">Select All</span>
-        </label>
+          <span className="font-medium cursor-pointer select-none" onClick={toggleSelectAll}>Select All</span>
+        </div>
       </div>
       <div className="rounded-md border overflow-x-auto">
         <table className="w-full text-xs" data-testid="table-permissions">
@@ -252,7 +252,7 @@ function PermissionMatrix({
                 <Fragment key={`group-${group.label}`}>
                   <tr className="bg-muted/50 border-t">
                     <td className="px-3 py-1.5 font-semibold text-[10px] uppercase tracking-wider text-muted-foreground" colSpan={ACTIONS.length + 1}>
-                      <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-group-${group.label.toLowerCase()}`}>
+                      <div className="flex items-center gap-2" data-testid={`checkbox-group-${group.label.toLowerCase()}`}>
                         <Checkbox
                           checked={allGroupSelected ? true : someGroupSelected ? "indeterminate" : false}
                           onCheckedChange={() => {
@@ -264,8 +264,14 @@ function PermissionMatrix({
                           }}
                           className="h-3 w-3"
                         />
-                        <span>{group.label}</span>
-                      </label>
+                        <span className="cursor-pointer select-none" onClick={() => {
+                          if (allGroupSelected) {
+                            setSelectedPerms(selectedPerms.filter(p => !groupPerms.includes(p)));
+                          } else {
+                            setSelectedPerms([...new Set([...selectedPerms, ...groupPerms])]);
+                          }
+                        }}>{group.label}</span>
+                      </div>
                     </td>
                   </tr>
                   {group.modules.map((mod, idx) => {
@@ -277,14 +283,14 @@ function PermissionMatrix({
                     return (
                       <tr key={mod} className={idx % 2 === 0 ? "bg-background" : "bg-muted/20"}>
                         <td className="px-3 py-2 font-medium pl-6">
-                          <label className="flex items-center gap-2 cursor-pointer" data-testid={`checkbox-row-${mod}`}>
+                          <div className="flex items-center gap-2" data-testid={`checkbox-row-${mod}`}>
                             <Checkbox
                               checked={allRowSelected ? true : someRowSelected ? "indeterminate" : false}
                               onCheckedChange={() => toggleRow(mod)}
                               className="h-3.5 w-3.5"
                             />
-                            <span>{displayName}</span>
-                          </label>
+                            <span className="cursor-pointer select-none" onClick={() => toggleRow(mod)}>{displayName}</span>
+                          </div>
                         </td>
                         {ACTIONS.map(action => {
                           const perm = `${mod}:${action}`;
