@@ -29,7 +29,7 @@ const MODULE_GROUPS: { label: string; modules: string[] }[] = [
   { label: "Finance", modules: ["country-payroll", "invoicing", "payment-methods", "account-statement"] },
   { label: "Support", modules: ["helpdesk", "email-service"] },
   { label: "Operations", modules: ["observability"] },
-  { label: "Configuration", modules: ["ai-agents", "orchestrator", "pages", "sections", "execution-logs", "templates"] },
+  { label: "Configuration", modules: ["ai-agents", "orchestrator", "pages", "sections", "execution-logs", "integrators", "templates"] },
   { label: "Compliance", modules: ["customer-profile", "data-handling"] },
   { label: "System", modules: ["reports", "settings"] },
 ];
@@ -75,6 +75,7 @@ const PERMISSION_MATRIX: Record<string, Action[]> = {
   pages: ["read", "write", "delete"],
   sections: ["read", "write", "delete"],
   "execution-logs": ["read", "view", "delete"],
+  integrators: ["read", "write", "delete"],
   templates: ["read", "write", "delete"],
   "customer-profile": ["read", "write"],
   "data-handling": ["read", "view"],
