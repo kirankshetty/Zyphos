@@ -1002,15 +1002,17 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Roles ---
-  app.get("/api/roles", requireAdmin, async (_req, res) => {
-    const list = await storage.getRoles();
+  app.get("/api/roles", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getRoles(companyId);
     res.json(list);
   });
 
   app.post("/api/roles", requireAdmin, async (req, res) => {
     const parsed = insertRoleSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const role = await storage.createRole(parsed.data);
+    const companyId = await getSessionCompanyId(req);
+    const role = await storage.createRole({ ...parsed.data, ...(companyId ? { companyId } : {}) });
     res.status(201).json(role);
   });
 
@@ -1028,8 +1030,9 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Platform Users ---
-  app.get("/api/platform-users", requireAdmin, async (_req, res) => {
-    const list = await storage.getPlatformUsers();
+  app.get("/api/platform-users", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getPlatformUsers(companyId);
     const safeList = list.map(({ password, ...rest }) => rest);
     res.json(safeList);
   });
@@ -1042,8 +1045,9 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   app.get("/api/platform-users/:id/roles", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
     const userRolesList = await storage.getUserRoles(req.params.id);
-    const allRoles = await storage.getRoles();
+    const allRoles = await storage.getRoles(companyId);
     const assignedRoles = userRolesList.map(ur => {
       const role = allRoles.find(r => r.id === ur.roleId);
       return { ...ur, roleName: role?.name, roleDescription: role?.description };
@@ -2331,15 +2335,17 @@ Return ONLY valid JSON (no markdown):
   });
 
   // --- Invoice Templates ---
-  app.get("/api/invoice-templates", requireAdmin, async (_req, res) => {
-    const list = await storage.getInvoiceTemplates();
+  app.get("/api/invoice-templates", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getInvoiceTemplates(companyId);
     res.json(list);
   });
 
   app.post("/api/invoice-templates", requireAdmin, async (req, res) => {
     const parsed = insertInvoiceTemplateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const tmpl = await storage.createInvoiceTemplate(parsed.data);
+    const companyId = await getSessionCompanyId(req);
+    const tmpl = await storage.createInvoiceTemplate({ ...parsed.data, ...(companyId ? { companyId } : {}) });
     res.status(201).json(tmpl);
   });
 
@@ -2359,10 +2365,7 @@ Return ONLY valid JSON (no markdown):
   // --- Invoices ---
   app.get("/api/invoices", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const list = await storage.getInvoices();
-    if (companyId) {
-      return res.json(list.filter((inv: any) => inv.companyId === companyId));
-    }
+    const list = await storage.getInvoices(companyId);
     res.json(list);
   });
 
@@ -2393,15 +2396,17 @@ Return ONLY valid JSON (no markdown):
   });
 
   // --- Payment Methods ---
-  app.get("/api/payment-methods", requireAdmin, async (_req, res) => {
-    const list = await storage.getPaymentMethods();
+  app.get("/api/payment-methods", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const list = await storage.getPaymentMethods(companyId);
     res.json(list);
   });
 
   app.post("/api/payment-methods", requireAdmin, async (req, res) => {
     const parsed = insertPaymentMethodSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const pm = await storage.createPaymentMethod(parsed.data);
+    const companyId = await getSessionCompanyId(req);
+    const pm = await storage.createPaymentMethod({ ...parsed.data, ...(companyId ? { companyId } : {}) });
     res.status(201).json(pm);
   });
 
@@ -2708,15 +2713,17 @@ Ticket Details:
   });
 
   // --- Page Sections ---
-  app.get("/api/page-sections", requireAdmin, async (_req, res) => {
-    const sections = await storage.getPageSections();
+  app.get("/api/page-sections", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const sections = await storage.getPageSections(companyId);
     res.json(sections);
   });
 
   app.post("/api/page-sections", requireAdmin, async (req, res) => {
     const parsed = insertPageSectionSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.errors });
-    const section = await storage.createPageSection(parsed.data);
+    const companyId = await getSessionCompanyId(req);
+    const section = await storage.createPageSection({ ...parsed.data, ...(companyId ? { companyId } : {}) });
     res.status(201).json(section);
   });
 
@@ -2775,60 +2782,89 @@ Ticket Details:
   });
 
   // --- Custom Pages ---
-  app.get("/api/custom-pages", requireAdmin, async (_req, res) => {
-    const pages = await storage.getCustomPages();
+  app.get("/api/custom-pages", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const pages = await storage.getCustomPages(companyId);
     res.json(pages);
   });
 
-  app.get("/api/custom-pages/published", requireAdmin, async (_req, res) => {
-    const pages = await storage.getPublishedCustomPages();
+  app.get("/api/custom-pages/published", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const pages = await storage.getPublishedCustomPages(companyId);
     res.json(pages);
   });
 
   app.get("/api/my-pages", async (req, res) => {
     if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
-    const allPages = await storage.getPublishedCustomPages();
     const superAdmin = await storage.getUser(req.session.userId);
     if (superAdmin) return res.json([]);
     const platformUser = await storage.getPlatformUser(req.session.userId);
-    if (!platformUser || !platformUser.companyId) return res.json(allPages);
+    if (!platformUser || !platformUser.companyId) return res.json([]);
+
+    // Pages owned by this company (all users in the company see them)
+    const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+
+    // Global super-admin pages (companyId=null) subscribed for this company via resourceAccessMappings
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
-    const userRoleIds = userRoleRows.map(r => r.roleId);
-    const permsPages = await getPlatformUserPermissions(platformUser.id);
-    if (permsPages.some(p => p.startsWith("roles:"))) return res.json(allPages);
+    const userRoleIds = userRoleRows.map((r: any) => r.roleId);
     const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
-    const filtered = allPages.filter(page => {
-      const mappingsForPage = pageMappings.filter(m => m.resourceId === page.id);
+    const allGlobalPublished = await storage.getPublishedCustomPages(); // all published (no filter)
+    const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
+    const subscribedGlobalPages = globalPages.filter((page: any) => {
+      const mappingsForPage = pageMappings.filter((m: any) => m.resourceId === page.id);
       if (mappingsForPage.length === 0) return false;
-      return mappingsForPage.some(m =>
+      return mappingsForPage.some((m: any) =>
         (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
         (m.targetType === "user" && m.targetId === platformUser.id)
       );
     });
-    res.json(filtered);
+
+    const seen = new Set<string>();
+    const result = [...companyOwnedPages, ...subscribedGlobalPages].filter((p: any) => {
+      if (seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+    res.json(result);
   });
 
   app.get("/api/my-sections", async (req, res) => {
     if (!req.session.userId) return res.status(401).json({ message: "Unauthorized" });
-    const allSections = await storage.getPageSections();
     const superAdmin = await storage.getUser(req.session.userId);
     if (superAdmin) return res.json([]);
     const platformUser = await storage.getPlatformUser(req.session.userId);
-    if (!platformUser || !platformUser.companyId) return res.json(allSections);
+    if (!platformUser || !platformUser.companyId) return res.json([]);
+
+    // Get the pages visible to this user first, then derive visible sections
+    const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
-    const userRoleIds = userRoleRows.map(r => r.roleId);
-    const permsSections = await getPlatformUserPermissions(platformUser.id);
-    if (permsSections.some(p => p.startsWith("roles:"))) return res.json(allSections);
-    const sectionMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "section");
-    const filtered = allSections.filter(section => {
-      const mappingsForSection = sectionMappings.filter(m => m.resourceId === section.id);
-      if (mappingsForSection.length === 0) return false;
-      return mappingsForSection.some(m =>
+    const userRoleIds = userRoleRows.map((r: any) => r.roleId);
+    const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
+    const allGlobalPublished = await storage.getPublishedCustomPages();
+    const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
+    const subscribedGlobalPages = globalPages.filter((page: any) => {
+      const mappingsForPage = pageMappings.filter((m: any) => m.resourceId === page.id);
+      if (mappingsForPage.length === 0) return false;
+      return mappingsForPage.some((m: any) =>
         (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
         (m.targetType === "user" && m.targetId === platformUser.id)
       );
     });
-    res.json(filtered);
+    const visiblePages = [...companyOwnedPages, ...subscribedGlobalPages];
+    const visibleSectionIds = new Set(visiblePages.map((p: any) => p.sectionId).filter(Boolean));
+
+    // Company sections + global sections that contain visible pages
+    const companySections = await storage.getPageSections(platformUser.companyId);
+    const allGlobalSections = await storage.getPageSections();
+    const globalSections = allGlobalSections.filter((s: any) => !s.companyId && visibleSectionIds.has(s.id));
+
+    const seen = new Set<string>();
+    const result = [...companySections, ...globalSections].filter((s: any) => {
+      if (seen.has(s.id)) return false;
+      seen.add(s.id);
+      return visibleSectionIds.has(s.id);
+    });
+    res.json(result);
   });
 
   app.get("/api/custom-pages/:id", requireAdmin, async (req, res) => {
@@ -2841,7 +2877,8 @@ Ticket Details:
     const parsed = insertCustomPageSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
     try {
-      const page = await storage.createCustomPage(parsed.data);
+      const companyId = await getSessionCompanyId(req);
+      const page = await storage.createCustomPage({ ...parsed.data, ...(companyId ? { companyId } : {}) });
       res.json(page);
     } catch (error: any) {
       if (error.message?.includes("unique") || error.code === "23505") {
@@ -4553,14 +4590,16 @@ Provide a consolidated summary with key findings, recommendations, and any items
   });
 
   // --- AI Execution Logs ---
-  app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (_req, res) => {
-    const logs = await storage.getAiExecutionLogs();
+  app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const logs = await storage.getAiExecutionLogs(companyId);
     res.json(logs);
   });
 
   // --- Email Service Configuration ---
-  app.get("/api/email-configs", requireAdmin, async (_req, res) => {
-    const configs = await storage.getEmailConfigs();
+  app.get("/api/email-configs", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const configs = await storage.getEmailConfigs(companyId);
     const safe = configs.map(c => ({ ...c, password: "••••••••" }));
     res.json(safe);
   });
@@ -4574,7 +4613,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.post("/api/email-configs", requireAdmin, async (req, res) => {
     const parsed = insertEmailConfigSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
-    const config = await storage.createEmailConfig(parsed.data);
+    const companyId = await getSessionCompanyId(req);
+    const config = await storage.createEmailConfig({ ...parsed.data, ...(companyId ? { companyId } : {}) });
     res.json({ ...config, password: "••••••••" });
   });
 
@@ -6671,7 +6711,10 @@ Rules:
 
   // ── Integration Folders ────────────────────────────────────────────────────
   app.get("/api/integration-folders", requireAdmin, async (req, res) => {
-    try { res.json(await storage.getFolders()); }
+    try {
+      const companyId = await getSessionCompanyId(req);
+      res.json(await storage.getFolders(companyId));
+    }
     catch (err: any) { res.status(500).json({ message: err.message }); }
   });
 
@@ -6679,7 +6722,8 @@ Rules:
     try {
       const { name, parentId } = req.body;
       if (!name?.trim()) return res.status(400).json({ message: "name is required" });
-      const folder = await storage.createFolder({ name: name.trim(), parentId: parentId || null });
+      const companyId = await getSessionCompanyId(req);
+      const folder = await storage.createFolder({ name: name.trim(), parentId: parentId || null, ...(companyId ? { companyId } : {}) });
       res.status(201).json(folder);
     } catch (err: any) { res.status(500).json({ message: err.message }); }
   });
@@ -6701,7 +6745,8 @@ Rules:
 
   app.get("/api/integrations", requireAdmin, async (req, res) => {
     try {
-      const list = await storage.getIntegrations();
+      const companyId = await getSessionCompanyId(req);
+      const list = await storage.getIntegrations(companyId);
       res.json(list);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -6727,6 +6772,7 @@ Rules:
       if (method && !validMethods.includes(method)) return res.status(400).json({ message: "Invalid method" });
       const validAuthTypes = ["none", "api_key", "bearer", "oauth2"];
       if (authType && !validAuthTypes.includes(authType)) return res.status(400).json({ message: "Invalid authType" });
+      const companyId = await getSessionCompanyId(req);
       const integration = await storage.createIntegration({
         name, description, baseUrl, authType: authType || "none", authConfig: authConfig || null,
         method: method || "GET", endpoint: endpoint || "/", headers: headers || null,
@@ -6735,6 +6781,7 @@ Rules:
         mappingConfig: mappingConfig || null, status: status || "active",
         folderId: folderId || null,
         createdBy: req.session.userId,
+        ...(companyId ? { companyId } : {}),
       });
       res.status(201).json(integration);
     } catch (err: any) {
@@ -6802,7 +6849,8 @@ Rules:
   app.get("/api/integration-logs", requireAdmin, async (req, res) => {
     try {
       const { integrationId } = req.query;
-      const logs = await storage.getIntegrationLogs(integrationId as string | undefined);
+      const companyId = await getSessionCompanyId(req);
+      const logs = await storage.getIntegrationLogs(integrationId as string | undefined, companyId);
       // Mask sensitive data in logs
       const safeLogs = logs.map(l => ({
         ...l,

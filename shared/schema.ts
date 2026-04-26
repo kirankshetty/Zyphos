@@ -52,6 +52,7 @@ export const roles = pgTable("roles", {
   description: text("description"),
   permissions: text("permissions").array(),
   status: text("status").notNull().default("active"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -223,6 +224,7 @@ export const invoiceTemplates = pgTable("invoice_templates", {
   footerText: text("footer_text"),
   isDefault: boolean("is_default").notNull().default(false),
   status: text("status").notNull().default("active"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -254,6 +256,7 @@ export const paymentMethods = pgTable("payment_methods", {
   isDefault: boolean("is_default").notNull().default(false),
   supportedCurrencies: text("supported_currencies").array(),
   status: text("status").notNull().default("active"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -333,6 +336,7 @@ export const emailConfigs = pgTable("email_configs", {
   replyToEmail: text("reply_to_email"),
   isDefault: boolean("is_default").notNull().default(false),
   isActive: boolean("is_active").notNull().default(true),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -404,6 +408,7 @@ export const aiExecutionLogs = pgTable("ai_execution_logs", {
   requiresHumanReview: boolean("requires_human_review").notNull().default(false),
   humanReviewStatus: text("human_review_status"),
   humanReviewNotes: text("human_review_notes"),
+  companyId: varchar("company_id"),
   startedAt: timestamp("started_at").defaultNow(),
   completedAt: timestamp("completed_at"),
 });
@@ -462,6 +467,7 @@ export const customPages = pgTable("custom_pages", {
   sourceType: text("source_type").default("prompt"),
   generationPrompt: text("generation_prompt"),
   sectionId: varchar("section_id"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -474,6 +480,7 @@ export const pageSections = pgTable("page_sections", {
   icon: text("icon").default("Folder"),
   sortOrder: integer("sort_order").notNull().default(0),
   status: text("status").notNull().default("active"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -818,6 +825,7 @@ export const integrationFolders = pgTable("integration_folders", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   parentId: varchar("parent_id"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 export const insertIntegrationFolderSchema = createInsertSchema(integrationFolders).omit({ id: true, createdAt: true });
@@ -841,6 +849,7 @@ export const integrations = pgTable("integrations", {
   mappingConfig: jsonb("mapping_config").$type<any[]>(),  // field mappings
   status: text("status").notNull().default("active"),
   createdBy: text("created_by"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -861,6 +870,7 @@ export const integrationLogs = pgTable("integration_logs", {
   responseError: text("response_error"),
   executionTimeMs: integer("execution_time_ms"),
   triggeredBy: text("triggered_by"),
+  companyId: varchar("company_id"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 export const insertIntegrationLogSchema = createInsertSchema(integrationLogs).omit({ id: true, createdAt: true });

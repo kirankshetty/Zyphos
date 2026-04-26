@@ -71,13 +71,13 @@ export interface IStorage {
   updateCompany(id: string, company: Partial<InsertCompany>): Promise<Company | undefined>;
   deleteCompany(id: string): Promise<void>;
 
-  getRoles(): Promise<Role[]>;
+  getRoles(companyId?: string | null): Promise<Role[]>;
   getRole(id: string): Promise<Role | undefined>;
   createRole(role: InsertRole): Promise<Role>;
   updateRole(id: string, role: Partial<InsertRole>): Promise<Role | undefined>;
   deleteRole(id: string): Promise<void>;
 
-  getPlatformUsers(): Promise<PlatformUser[]>;
+  getPlatformUsers(companyId?: string | null): Promise<PlatformUser[]>;
   getPlatformUser(id: string): Promise<PlatformUser | undefined>;
   getPlatformUserByEmail(email: string): Promise<PlatformUser | undefined>;
   createPlatformUser(user: InsertPlatformUser): Promise<PlatformUser>;
@@ -132,19 +132,19 @@ export interface IStorage {
   updateCountryPayrollConfig(id: string, config: Partial<InsertCountryPayrollConfig>): Promise<CountryPayrollConfig | undefined>;
   deleteCountryPayrollConfig(id: string): Promise<void>;
 
-  getInvoiceTemplates(): Promise<InvoiceTemplate[]>;
+  getInvoiceTemplates(companyId?: string | null): Promise<InvoiceTemplate[]>;
   getInvoiceTemplate(id: string): Promise<InvoiceTemplate | undefined>;
   createInvoiceTemplate(tmpl: InsertInvoiceTemplate): Promise<InvoiceTemplate>;
   updateInvoiceTemplate(id: string, tmpl: Partial<InsertInvoiceTemplate>): Promise<InvoiceTemplate | undefined>;
   deleteInvoiceTemplate(id: string): Promise<void>;
 
-  getInvoices(): Promise<Invoice[]>;
+  getInvoices(companyId?: string | null): Promise<Invoice[]>;
   getInvoice(id: string): Promise<Invoice | undefined>;
   createInvoice(inv: InsertInvoice): Promise<Invoice>;
   updateInvoice(id: string, inv: Partial<InsertInvoice>): Promise<Invoice | undefined>;
   deleteInvoice(id: string): Promise<void>;
 
-  getPaymentMethods(): Promise<PaymentMethod[]>;
+  getPaymentMethods(companyId?: string | null): Promise<PaymentMethod[]>;
   getPaymentMethod(id: string): Promise<PaymentMethod | undefined>;
   createPaymentMethod(pm: InsertPaymentMethod): Promise<PaymentMethod>;
   updatePaymentMethod(id: string, pm: Partial<InsertPaymentMethod>): Promise<PaymentMethod | undefined>;
@@ -163,21 +163,21 @@ export interface IStorage {
   getTicketMessages(ticketId: string): Promise<HelpdeskMessage[]>;
   createTicketMessage(msg: InsertHelpdeskMessage): Promise<HelpdeskMessage>;
 
-  getEmailConfigs(): Promise<EmailConfig[]>;
+  getEmailConfigs(companyId?: string | null): Promise<EmailConfig[]>;
   getEmailConfig(id: string): Promise<EmailConfig | undefined>;
   createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig>;
   updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined>;
   deleteEmailConfig(id: string): Promise<void>;
 
-  getPageSections(): Promise<PageSection[]>;
+  getPageSections(companyId?: string | null): Promise<PageSection[]>;
   getPageSection(id: string): Promise<PageSection | undefined>;
   createPageSection(section: InsertPageSection): Promise<PageSection>;
   updatePageSection(id: string, section: Partial<InsertPageSection>): Promise<PageSection | undefined>;
   deletePageSection(id: string): Promise<void>;
 
-  getCustomPages(): Promise<CustomPage[]>;
+  getCustomPages(companyId?: string | null): Promise<CustomPage[]>;
   getCustomPage(id: string): Promise<CustomPage | undefined>;
-  getPublishedCustomPages(): Promise<CustomPage[]>;
+  getPublishedCustomPages(companyId?: string | null): Promise<CustomPage[]>;
   createCustomPage(page: InsertCustomPage): Promise<CustomPage>;
   updateCustomPage(id: string, page: Partial<InsertCustomPage>): Promise<CustomPage | undefined>;
   deleteCustomPage(id: string): Promise<void>;
@@ -203,7 +203,7 @@ export interface IStorage {
   updateAiWorkflow(id: string, wf: Partial<InsertAiOrchestratorWorkflow>): Promise<AiOrchestratorWorkflow | undefined>;
   deleteAiWorkflow(id: string): Promise<void>;
 
-  getAiExecutionLogs(): Promise<AiExecutionLog[]>;
+  getAiExecutionLogs(companyId?: string | null): Promise<AiExecutionLog[]>;
   getAiExecutionLog(id: string): Promise<AiExecutionLog | undefined>;
   getChildExecutionLogs(parentLogId: string): Promise<AiExecutionLog[]>;
   createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog>;
@@ -292,20 +292,20 @@ export interface IStorage {
   upsertPricingConfig(data: InsertPricingConfig): Promise<PricingConfig>;
 
   // Integration Folders
-  getFolders(): Promise<IntegrationFolder[]>;
+  getFolders(companyId?: string | null): Promise<IntegrationFolder[]>;
   createFolder(data: InsertIntegrationFolder): Promise<IntegrationFolder>;
   updateFolder(id: string, data: Partial<InsertIntegrationFolder>): Promise<IntegrationFolder | undefined>;
   deleteFolder(id: string): Promise<void>;
 
   // Integrations
-  getIntegrations(): Promise<Integration[]>;
+  getIntegrations(companyId?: string | null): Promise<Integration[]>;
   getIntegration(id: string): Promise<Integration | undefined>;
   createIntegration(integration: InsertIntegration): Promise<Integration>;
   updateIntegration(id: string, data: Partial<InsertIntegration>): Promise<Integration | undefined>;
   deleteIntegration(id: string): Promise<void>;
 
   // Integration Logs
-  getIntegrationLogs(integrationId?: string): Promise<IntegrationLog[]>;
+  getIntegrationLogs(integrationId?: string, companyId?: string | null): Promise<IntegrationLog[]>;
   createIntegrationLog(log: InsertIntegrationLog): Promise<IntegrationLog>;
 }
 
@@ -353,7 +353,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(companies).where(eq(companies.id, id));
   }
 
-  async getRoles(): Promise<Role[]> {
+  async getRoles(companyId?: string | null): Promise<Role[]> {
+    if (companyId) return db.select().from(roles).where(eq(roles.companyId, companyId));
     return db.select().from(roles);
   }
 
@@ -376,7 +377,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(roles).where(eq(roles.id, id));
   }
 
-  async getPlatformUsers(): Promise<PlatformUser[]> {
+  async getPlatformUsers(companyId?: string | null): Promise<PlatformUser[]> {
+    if (companyId) return db.select().from(platformUsers).where(eq(platformUsers.companyId, companyId));
     return db.select().from(platformUsers);
   }
 
@@ -591,7 +593,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(countryPayrollConfigs).where(eq(countryPayrollConfigs.id, id));
   }
 
-  async getInvoiceTemplates(): Promise<InvoiceTemplate[]> {
+  async getInvoiceTemplates(companyId?: string | null): Promise<InvoiceTemplate[]> {
+    if (companyId) return db.select().from(invoiceTemplates).where(eq(invoiceTemplates.companyId, companyId));
     return db.select().from(invoiceTemplates);
   }
 
@@ -614,7 +617,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(invoiceTemplates).where(eq(invoiceTemplates.id, id));
   }
 
-  async getInvoices(): Promise<Invoice[]> {
+  async getInvoices(companyId?: string | null): Promise<Invoice[]> {
+    if (companyId) return db.select().from(invoices).where(eq(invoices.companyId, companyId)).orderBy(desc(invoices.createdAt));
     return db.select().from(invoices).orderBy(desc(invoices.createdAt));
   }
 
@@ -637,7 +641,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(invoices).where(eq(invoices.id, id));
   }
 
-  async getPaymentMethods(): Promise<PaymentMethod[]> {
+  async getPaymentMethods(companyId?: string | null): Promise<PaymentMethod[]> {
+    if (companyId) return db.select().from(paymentMethods).where(eq(paymentMethods.companyId, companyId));
     return db.select().from(paymentMethods);
   }
 
@@ -718,7 +723,8 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
-  async getEmailConfigs(): Promise<EmailConfig[]> {
+  async getEmailConfigs(companyId?: string | null): Promise<EmailConfig[]> {
+    if (companyId) return db.select().from(emailConfigs).where(eq(emailConfigs.companyId, companyId)).orderBy(desc(emailConfigs.createdAt));
     return db.select().from(emailConfigs).orderBy(desc(emailConfigs.createdAt));
   }
 
@@ -747,7 +753,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(emailConfigs).where(eq(emailConfigs.id, id));
   }
 
-  async getPageSections(): Promise<PageSection[]> {
+  async getPageSections(companyId?: string | null): Promise<PageSection[]> {
+    if (companyId) return db.select().from(pageSections).where(eq(pageSections.companyId, companyId)).orderBy(pageSections.sortOrder, pageSections.name);
     return db.select().from(pageSections).orderBy(pageSections.sortOrder, pageSections.name);
   }
 
@@ -770,7 +777,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(pageSections).where(eq(pageSections.id, id));
   }
 
-  async getCustomPages(): Promise<CustomPage[]> {
+  async getCustomPages(companyId?: string | null): Promise<CustomPage[]> {
+    if (companyId) return db.select().from(customPages).where(eq(customPages.companyId, companyId)).orderBy(customPages.menuSection, customPages.name);
     return db.select().from(customPages).orderBy(customPages.menuSection, customPages.name);
   }
 
@@ -779,7 +787,12 @@ export class DatabaseStorage implements IStorage {
     return page;
   }
 
-  async getPublishedCustomPages(): Promise<CustomPage[]> {
+  async getPublishedCustomPages(companyId?: string | null): Promise<CustomPage[]> {
+    if (companyId) {
+      return db.select().from(customPages).where(
+        and(eq(customPages.publishStatus, "published"), eq(customPages.companyId, companyId))
+      ).orderBy(customPages.menuSection, customPages.name);
+    }
     return db.select().from(customPages).where(eq(customPages.publishStatus, "published")).orderBy(customPages.menuSection, customPages.name);
   }
 
@@ -899,7 +912,8 @@ export class DatabaseStorage implements IStorage {
     await db.delete(aiOrchestratorWorkflows).where(eq(aiOrchestratorWorkflows.id, id));
   }
 
-  async getAiExecutionLogs(): Promise<AiExecutionLog[]> {
+  async getAiExecutionLogs(companyId?: string | null): Promise<AiExecutionLog[]> {
+    if (companyId) return db.select().from(aiExecutionLogs).where(eq(aiExecutionLogs.companyId, companyId)).orderBy(desc(aiExecutionLogs.startedAt));
     return db.select().from(aiExecutionLogs).orderBy(desc(aiExecutionLogs.startedAt));
   }
 
@@ -1291,7 +1305,8 @@ export class DatabaseStorage implements IStorage {
 
   // ── Integration Folders ───────────────────────────────────────────────────────
 
-  async getFolders(): Promise<IntegrationFolder[]> {
+  async getFolders(companyId?: string | null): Promise<IntegrationFolder[]> {
+    if (companyId) return db.select().from(integrationFolders).where(eq(integrationFolders.companyId, companyId)).orderBy(integrationFolders.name);
     return db.select().from(integrationFolders).orderBy(integrationFolders.name);
   }
 
@@ -1313,7 +1328,8 @@ export class DatabaseStorage implements IStorage {
 
   // ── Integrations ─────────────────────────────────────────────────────────────
 
-  async getIntegrations(): Promise<Integration[]> {
+  async getIntegrations(companyId?: string | null): Promise<Integration[]> {
+    if (companyId) return db.select().from(integrations).where(eq(integrations.companyId, companyId)).orderBy(desc(integrations.createdAt));
     return db.select().from(integrations).orderBy(desc(integrations.createdAt));
   }
 
@@ -1341,11 +1357,12 @@ export class DatabaseStorage implements IStorage {
 
   // ── Integration Logs ─────────────────────────────────────────────────────────
 
-  async getIntegrationLogs(integrationId?: string): Promise<IntegrationLog[]> {
-    if (integrationId) {
-      return db.select().from(integrationLogs)
-        .where(eq(integrationLogs.integrationId, integrationId))
-        .orderBy(desc(integrationLogs.createdAt));
+  async getIntegrationLogs(integrationId?: string, companyId?: string | null): Promise<IntegrationLog[]> {
+    const conditions = [];
+    if (integrationId) conditions.push(eq(integrationLogs.integrationId, integrationId));
+    if (companyId) conditions.push(eq(integrationLogs.companyId, companyId));
+    if (conditions.length > 0) {
+      return db.select().from(integrationLogs).where(and(...conditions)).orderBy(desc(integrationLogs.createdAt));
     }
     return db.select().from(integrationLogs).orderBy(desc(integrationLogs.createdAt));
   }
