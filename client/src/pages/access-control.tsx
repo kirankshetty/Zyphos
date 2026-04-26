@@ -520,7 +520,10 @@ export default function AccessControlPage() {
     r.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  // Load role permissions + mappings when selected role changes
+  // Load role permissions + mappings when selected role changes.
+  // Guard: skip reset when the user has unsaved edits — background refetches
+  // of `roles` (e.g. TanStack Query window-focus refetch) must NOT wipe
+  // in-progress changes.
   useEffect(() => {
     if (!selectedRoleId) {
       setSelectedPerms([]);
@@ -529,6 +532,10 @@ export default function AccessControlPage() {
       setPermsDirty(false);
       return;
     }
+    // If the user has made changes, only reinitialise when the role selection
+    // itself changes (permsDirty will be false at that point).
+    if (permsDirty) return;
+
     const role = roles.find(r => r.id === selectedRoleId);
     setSelectedPerms(role?.permissions || []);
 
@@ -545,7 +552,7 @@ export default function AccessControlPage() {
     setSelectedPageIds(rolePageIds);
     setSelectedSectionIds(roleSectionIds);
     setPermsDirty(false);
-  }, [selectedRoleId, roles, mappings]);
+  }, [selectedRoleId, roles, mappings, permsDirty]);
 
   const updateRoleMutation = useMutation({
     mutationFn: async ({ id, permissions }: { id: string; permissions: string[] }) => {
