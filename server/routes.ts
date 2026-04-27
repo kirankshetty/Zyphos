@@ -19,6 +19,7 @@ import {
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles, creditNotes, documentTemplates, payItems, payTransactions,
   insertRegistrationRequestSchema, registrationRequests, companies,
+  users,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -924,6 +925,41 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     req.session.destroy(() => {
       res.json({ message: "Logged out" });
     });
+  });
+
+  // Self-service password change — works for every authenticated user type
+  app.post("/api/auth/change-password", async (req, res) => {
+    if (!req.session.userId) return res.status(401).json({ message: "Not authenticated" });
+    const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ message: "Current password and new password are required" });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: "New password must be at least 6 characters" });
+    }
+    try {
+      // Check regular users (super admin + company users)
+      const user = await storage.getUser(req.session.userId);
+      if (user) {
+        const valid = await bcrypt.compare(currentPassword, user.password);
+        if (!valid) return res.status(400).json({ message: "Current password is incorrect" });
+        const hashed = await bcrypt.hash(newPassword, 10);
+        await db.update(users).set({ password: hashed }).where(eq(users.id, user.id));
+        return res.json({ message: "Password changed successfully" });
+      }
+      // Check platform users (administrators)
+      const platformUser = await storage.getPlatformUser(req.session.userId);
+      if (platformUser) {
+        const valid = await bcrypt.compare(currentPassword, platformUser.password);
+        if (!valid) return res.status(400).json({ message: "Current password is incorrect" });
+        const hashed = await bcrypt.hash(newPassword, 10);
+        await storage.updatePlatformUser(platformUser.id, { password: hashed } as any);
+        return res.json({ message: "Password changed successfully" });
+      }
+      return res.status(404).json({ message: "User account not found" });
+    } catch {
+      return res.status(500).json({ message: "Failed to change password" });
+    }
   });
 
   app.get("/api/auth/me", async (req, res) => {

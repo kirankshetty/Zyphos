@@ -21,6 +21,16 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
@@ -28,10 +38,12 @@ import {
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import type { CustomPage, PageSection } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 const mainNav = [
   { title: "Dashboard", url: "/", icon: LayoutDashboard },
@@ -155,6 +167,45 @@ export function AppSidebar() {
   const isPlatformUser = !!(user as any)?._isPlatformUser;
   const isAdmin = !!(user as any)?._isAdmin;
   const userPermissions: string[] = (user as any)?.permissions || [];
+  const { toast } = useToast();
+
+  const [showChangePwd, setShowChangePwd] = useState(false);
+  const [pwdForm, setPwdForm] = useState({ current: "", next: "", confirm: "" });
+  const [pwdError, setPwdError] = useState("");
+
+  const changePwdMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/auth/change-password", {
+        currentPassword: pwdForm.current,
+        newPassword: pwdForm.next,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Password changed", description: "Your password has been updated successfully." });
+      setShowChangePwd(false);
+      setPwdForm({ current: "", next: "", confirm: "" });
+      setPwdError("");
+    },
+    onError: (err: any) => {
+      const raw: string = err?.message ?? "Failed to change password";
+      const match = raw.match(/^\d+: (.+)$/s);
+      if (match) {
+        try { setPwdError(JSON.parse(match[1]).message ?? raw); return; } catch {}
+        setPwdError(match[1]);
+      } else {
+        setPwdError(raw);
+      }
+    },
+  });
+
+  function handleChangePwd() {
+    setPwdError("");
+    if (!pwdForm.current) { setPwdError("Please enter your current password"); return; }
+    if (pwdForm.next.length < 6) { setPwdError("New password must be at least 6 characters"); return; }
+    if (pwdForm.next !== pwdForm.confirm) { setPwdError("New passwords do not match"); return; }
+    changePwdMutation.mutate();
+  }
 
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
     queryKey: ["/api/my-pages"],
@@ -597,6 +648,15 @@ export function AppSidebar() {
           <Button
             size="icon"
             variant="ghost"
+            title="Change password"
+            onClick={() => { setPwdForm({ current: "", next: "", confirm: "" }); setPwdError(""); setShowChangePwd(true); }}
+            data-testid="button-change-password"
+          >
+            <KeyRound className="w-4 h-4" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
             onClick={logout}
             data-testid="button-logout"
           >
@@ -604,6 +664,69 @@ export function AppSidebar() {
           </Button>
         </div>
       </SidebarFooter>
+
+      <Dialog open={showChangePwd} onOpenChange={setShowChangePwd}>
+        <DialogContent className="sm:max-w-md" data-testid="dialog-change-password">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-primary" />
+              Change Password
+            </DialogTitle>
+            <DialogDescription>
+              Enter your current password, then choose a new one.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="pwd-current">Current password</Label>
+              <Input
+                id="pwd-current"
+                type="password"
+                placeholder="••••••••"
+                value={pwdForm.current}
+                onChange={e => setPwdForm(f => ({ ...f, current: e.target.value }))}
+                data-testid="input-current-password"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pwd-new">New password</Label>
+              <Input
+                id="pwd-new"
+                type="password"
+                placeholder="••••••••"
+                value={pwdForm.next}
+                onChange={e => setPwdForm(f => ({ ...f, next: e.target.value }))}
+                data-testid="input-new-password"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pwd-confirm">Confirm new password</Label>
+              <Input
+                id="pwd-confirm"
+                type="password"
+                placeholder="••••••••"
+                value={pwdForm.confirm}
+                onChange={e => setPwdForm(f => ({ ...f, confirm: e.target.value }))}
+                onKeyDown={e => { if (e.key === "Enter") handleChangePwd(); }}
+                data-testid="input-confirm-password"
+              />
+            </div>
+            {pwdError && (
+              <p className="text-sm text-destructive" data-testid="text-password-error">{pwdError}</p>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setShowChangePwd(false)} data-testid="button-cancel-password">
+              Cancel
+            </Button>
+            <Button onClick={handleChangePwd} disabled={changePwdMutation.isPending} data-testid="button-submit-password">
+              {changePwdMutation.isPending ? "Saving…" : "Change Password"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Sidebar>
   );
 }
