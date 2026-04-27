@@ -982,9 +982,19 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Companies ---
-  app.get("/api/companies", requireAdmin, async (_req, res) => {
-    const list = await storage.getCompanies();
-    res.json(list);
+  app.get("/api/companies", requireAdmin, async (req, res) => {
+    const all = await storage.getCompanies();
+    // Super admins (users table, no companyId) see every company.
+    // Platform admins see only their own company and its direct sub-companies.
+    const pu = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
+    if (!pu || !pu.companyId) {
+      return res.json(all);
+    }
+    const ownerCompanyId = pu.companyId;
+    const scoped = all.filter(
+      c => c.id === ownerCompanyId || c.parentCompanyId === ownerCompanyId
+    );
+    res.json(scoped);
   });
 
   app.get("/api/companies/by-code/:shortCode", async (req, res) => {
