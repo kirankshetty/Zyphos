@@ -269,8 +269,17 @@ export default function CompanyLoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: async (data: { email: string; password: string; shortCode?: string }) => {
-      const res = await apiRequest("POST", "/api/auth/login", data);
-      return res.json();
+      // Use fetch directly (not apiRequest) so a 401 wrong-password response does NOT
+      // trigger the global handleSessionExpired() page reload.
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(data),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "Login failed");
+      return json;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
