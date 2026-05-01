@@ -968,17 +968,20 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
   };
 
-  function resolveVideoEmbed(url: string): { type: "youtube" | "vimeo" | "drive" | "file" | "unsupported"; src: string } {
+  function resolveVideoEmbed(url: string): { type: "youtube" | "vimeo" | "drive" | "drive-folder" | "file" | "unsupported"; src: string } {
     const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
     if (ytMatch) return { type: "youtube", src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&rel=0` };
     const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
     if (vimeoMatch) return { type: "vimeo", src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1` };
-    // Google Drive file (not folder)
+    // Google Drive video file
     const driveFileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
     if (driveFileMatch) return { type: "drive", src: `https://drive.google.com/file/d/${driveFileMatch[1]}/preview` };
+    // Google Drive folder — embed folder viewer
+    const driveFolderMatch = url.match(/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|open\?id=|folderview\?id=)([a-zA-Z0-9_-]+)/);
+    if (driveFolderMatch) return { type: "drive-folder", src: `https://drive.google.com/embeddedfolderview?id=${driveFolderMatch[1]}#list` };
     // Direct video file
     if (/\.(mp4|webm|ogg|mov)(\?|$)/i.test(url)) return { type: "file", src: url };
-    // Everything else (Drive folders, random links, etc.) — can't embed
+    // Everything else
     return { type: "unsupported", src: url };
   }
 
@@ -2086,51 +2089,68 @@ export default function PageRenderer({ slug }: { slug: string }) {
             {videoModal.title && videoModal.title !== videoModal.url ? videoModal.title : "Video"}
           </DialogTitle>
         </DialogHeader>
-        <div className="w-full aspect-video bg-black flex items-center justify-center">
-          {videoModal.open && (() => {
+        {videoModal.open && (() => {
             const { type, src } = resolveVideoEmbed(videoModal.url);
+            if (type === "drive-folder") {
+              return (
+                <div className="w-full" style={{ height: 480 }}>
+                  <iframe
+                    key={src}
+                    src={src}
+                    className="w-full h-full border-0"
+                    title="Google Drive folder"
+                    data-testid="iframe-drive-folder"
+                  />
+                </div>
+              );
+            }
             if (type === "unsupported") {
               return (
-                <div className="flex flex-col items-center gap-4 text-white p-8 text-center">
-                  <PlayCircle className="h-12 w-12 opacity-40" />
-                  <p className="text-sm opacity-70">This link can't be played directly here.</p>
-                  <a
-                    href={videoModal.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-4 py-2 bg-white text-black rounded-md text-sm font-medium hover:bg-gray-100 transition-colors"
-                    data-testid="link-open-video-external"
-                  >
-                    Open in new tab ↗
-                  </a>
+                <div className="w-full aspect-video bg-black flex items-center justify-center">
+                  <div className="flex flex-col items-center gap-4 text-white p-8 text-center">
+                    <PlayCircle className="h-12 w-12 opacity-40" />
+                    <p className="text-sm opacity-70">This link can't be played directly here.</p>
+                    <a
+                      href={videoModal.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 bg-white text-black rounded-md text-sm font-medium hover:bg-gray-100 transition-colors"
+                      data-testid="link-open-video-external"
+                    >
+                      Open in new tab ↗
+                    </a>
+                  </div>
                 </div>
               );
             }
             if (type === "file") {
               return (
-                <video
-                  key={src}
-                  src={src}
-                  controls
-                  autoPlay
-                  className="w-full h-full"
-                  data-testid="video-native-player"
-                />
+                <div className="w-full aspect-video bg-black">
+                  <video
+                    key={src}
+                    src={src}
+                    controls
+                    autoPlay
+                    className="w-full h-full"
+                    data-testid="video-native-player"
+                  />
+                </div>
               );
             }
             return (
-              <iframe
-                key={src}
-                src={src}
-                className="w-full h-full border-0"
-                allow="autoplay; encrypted-media; picture-in-picture"
-                allowFullScreen
-                title="video player"
-                data-testid="iframe-video-player"
-              />
+              <div className="w-full aspect-video bg-black">
+                <iframe
+                  key={src}
+                  src={src}
+                  className="w-full h-full border-0"
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  allowFullScreen
+                  title="video player"
+                  data-testid="iframe-video-player"
+                />
+              </div>
             );
           })()}
-        </div>
       </DialogContent>
     </Dialog>
     </>
