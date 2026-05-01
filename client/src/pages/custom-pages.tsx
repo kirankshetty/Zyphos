@@ -1750,13 +1750,32 @@ export default function CustomPagesPage() {
                   <SelectItem value="orchestrator">Orchestrator Workflow</SelectItem>
                   <SelectItem value="page">Page</SelectItem>
                   <SelectItem value="integration">API Integration</SelectItem>
+                  <SelectItem value="video">Play Video</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
               <Label>
-                {bindTargetType === "agent" ? "AI Agent" : bindTargetType === "page" ? "Page" : bindTargetType === "integration" ? "API Integration" : "Orchestrator Workflow"}
+                {bindTargetType === "agent" ? "AI Agent"
+                  : bindTargetType === "page" ? "Page"
+                  : bindTargetType === "integration" ? "API Integration"
+                  : bindTargetType === "video" ? "Video URL"
+                  : "Orchestrator Workflow"}
               </Label>
+              {bindTargetType === "video" ? (
+                <div className="space-y-1">
+                  <Input
+                    placeholder="https://youtube.com/watch?v=… or https://vimeo.com/… or direct .mp4 URL"
+                    value={bindTargetId}
+                    onChange={e => setBindTargetId(e.target.value)}
+                    className="text-sm"
+                    data-testid="input-bind-video-url"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Supports YouTube, Vimeo, and direct video file links (MP4 / WebM).
+                  </p>
+                </div>
+              ) : (
               <div className="relative">
                 <Input
                   placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : bindTargetType === "integration" ? "integrations" : "workflows"}...`}
@@ -1842,6 +1861,8 @@ export default function CustomPagesPage() {
                   </Select>
                 );
               })()}
+              </div>
+              )}
             </div>
             <Button className="w-full" onClick={addEventBinding} disabled={!bindElementId || !bindTargetId} data-testid="button-submit-binding">
               {editingBindingIdx !== null ? "Update Binding" : "Add Binding"}
