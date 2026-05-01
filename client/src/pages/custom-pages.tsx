@@ -1769,14 +1769,14 @@ export default function CustomPagesPage() {
               {bindTargetType === "video" ? (
                 <div className="space-y-1">
                   <Input
-                    placeholder="https://youtube.com/watch?v=… or https://vimeo.com/… or direct .mp4 URL"
+                    placeholder="YouTube, Vimeo, Google Drive (file), or direct .mp4/.webm URL"
                     value={bindTargetId}
                     onChange={e => setBindTargetId(e.target.value)}
                     className="text-sm"
                     data-testid="input-bind-video-url"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Supports YouTube, Vimeo, and direct video file links (MP4 / WebM).
+                    Supports YouTube, Vimeo, Google Drive video files, and direct MP4 / WebM links. Note: Google Drive <em>folder</em> links are not playable — use a shareable file link instead.
                   </p>
                 </div>
               ) : (
