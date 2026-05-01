@@ -701,12 +701,12 @@ YOUR RULES:
       const user = await storage.getUserByEmail(parsed.data.email);
       if (user) {
         const valid = await bcrypt.compare(parsed.data.password, user.password);
-        if (!valid) {
-          return res.status(401).json({ message: "Invalid email or password" });
+        if (valid) {
+          req.session.userId = user.id;
+          const { password, ...safeUser } = user;
+          return res.json(safeUser);
         }
-        req.session.userId = user.id;
-        const { password, ...safeUser } = user;
-        return res.json(safeUser);
+        // Password didn't match the platform-admin record — fall through to check company users
       }
 
       const platformUser = await storage.getPlatformUserByEmail(parsed.data.email);
