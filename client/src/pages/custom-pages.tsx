@@ -261,7 +261,7 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                         {binding && (
                           <Badge className="absolute -top-2 -right-2 text-[8px] px-1 h-4 bg-purple-600">
                             <Zap className="h-2 w-2 mr-0.5" />
-                            {binding.targetType === "agent" ? "AI" : binding.targetType === "page" ? "Pg" : binding.targetType === "integration" ? "API" : "Orch"}
+                            {binding.targetType === "agent" ? "AI" : binding.targetType === "page" ? "Pg" : binding.targetType === "integration" ? "API" : binding.targetType === "video" ? "Vid" : "Orch"}
                           </Badge>
                         )}
                       </div>
@@ -779,6 +779,8 @@ export default function CustomPagesPage() {
       targetName = pages.find(p => p.id === bindTargetId)?.name ?? bindTargetId;
     } else if (bindTargetType === "integration") {
       targetName = integrations.find(i => i.id === bindTargetId)?.name ?? bindTargetId;
+    } else if (bindTargetType === "video") {
+      targetName = bindTargetId; // URL is its own label
     }
     return {
       elementId: bindElementId,
@@ -786,7 +788,9 @@ export default function CustomPagesPage() {
       targetType: bindTargetType,
       targetId: bindTargetId,
       targetName,
-      description: `${bindEventType} → ${bindTargetType}: ${targetName}`,
+      description: bindTargetType === "video"
+        ? `${bindEventType} → Play Video`
+        : `${bindEventType} → ${bindTargetType}: ${targetName}`,
     };
   }
 
@@ -1259,7 +1263,7 @@ export default function CustomPagesPage() {
                             <Badge variant="outline" className="text-[10px]">{binding.eventType}</Badge>
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            → {binding.targetType === "agent" ? "AI Agent" : binding.targetType === "page" ? "Page" : binding.targetType === "integration" ? "API Integration" : "Orchestrator"}: {binding.targetName}
+                            → {binding.targetType === "agent" ? "AI Agent" : binding.targetType === "page" ? "Page" : binding.targetType === "integration" ? "API Integration" : binding.targetType === "video" ? "Play Video" : "Orchestrator"}{binding.targetType !== "video" && `: ${binding.targetName}`}
                           </p>
                         </div>
 
@@ -1776,92 +1780,93 @@ export default function CustomPagesPage() {
                   </p>
                 </div>
               ) : (
-              <div className="relative">
-                <Input
-                  placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : bindTargetType === "integration" ? "integrations" : "workflows"}...`}
-                  value={bindTargetSearch}
-                  onChange={e => setBindTargetSearch(e.target.value)}
-                  className="text-sm mb-1.5 pr-8"
-                  data-testid="input-bind-target-search"
-                />
-                {bindTargetSearch && (
-                  <button
-                    className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
-                    onClick={() => setBindTargetSearch("")}
-                    tabIndex={-1}
-                    type="button"
-                  >
-                    <XCircle className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-              {(() => {
-                const q = bindTargetSearch.toLowerCase();
-                const filteredAgents = agents.filter(a =>
-                  a.name.toLowerCase().includes(q) || (a.module || "").toLowerCase().includes(q)
-                );
-                const filteredWorkflows = workflows.filter(w =>
-                  w.name.toLowerCase().includes(q)
-                );
-                const filteredPages = pages.filter(p =>
-                  p.name.toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q)
-                );
-                const filteredIntegrations = integrations.filter(i =>
-                  i.name.toLowerCase().includes(q) || (i.baseUrl || "").toLowerCase().includes(q)
-                );
-                const items = bindTargetType === "agent" ? filteredAgents
-                  : bindTargetType === "page" ? filteredPages
-                  : bindTargetType === "integration" ? filteredIntegrations
-                  : filteredWorkflows;
-                const emptyLabel = bindTargetType === "agent" ? "agents"
-                  : bindTargetType === "page" ? "pages"
-                  : bindTargetType === "integration" ? "integrations"
-                  : "workflows";
+                <>
+                  <div className="relative">
+                    <Input
+                      placeholder={`Search ${bindTargetType === "agent" ? "agents" : bindTargetType === "page" ? "pages" : bindTargetType === "integration" ? "integrations" : "workflows"}...`}
+                      value={bindTargetSearch}
+                      onChange={e => setBindTargetSearch(e.target.value)}
+                      className="text-sm mb-1.5 pr-8"
+                      data-testid="input-bind-target-search"
+                    />
+                    {bindTargetSearch && (
+                      <button
+                        className="absolute right-2 top-2 text-muted-foreground hover:text-foreground"
+                        onClick={() => setBindTargetSearch("")}
+                        tabIndex={-1}
+                        type="button"
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  {(() => {
+                    const q = bindTargetSearch.toLowerCase();
+                    const filteredAgents = agents.filter(a =>
+                      a.name.toLowerCase().includes(q) || (a.module || "").toLowerCase().includes(q)
+                    );
+                    const filteredWorkflows = workflows.filter(w =>
+                      w.name.toLowerCase().includes(q)
+                    );
+                    const filteredPages = pages.filter(p =>
+                      p.name.toLowerCase().includes(q) || (p.slug || "").toLowerCase().includes(q)
+                    );
+                    const filteredIntegrations = integrations.filter(i =>
+                      i.name.toLowerCase().includes(q) || (i.baseUrl || "").toLowerCase().includes(q)
+                    );
+                    const items = bindTargetType === "agent" ? filteredAgents
+                      : bindTargetType === "page" ? filteredPages
+                      : bindTargetType === "integration" ? filteredIntegrations
+                      : filteredWorkflows;
+                    const emptyLabel = bindTargetType === "agent" ? "agents"
+                      : bindTargetType === "page" ? "pages"
+                      : bindTargetType === "integration" ? "integrations"
+                      : "workflows";
 
-                if (items.length === 0) {
-                  return (
-                    <p className="text-xs text-muted-foreground text-center py-3 border rounded-md">
-                      No {emptyLabel} match "{bindTargetSearch}"
-                    </p>
-                  );
-                }
+                    if (items.length === 0) {
+                      return (
+                        <p className="text-xs text-muted-foreground text-center py-3 border rounded-md">
+                          No {emptyLabel} match "{bindTargetSearch}"
+                        </p>
+                      );
+                    }
 
-                return (
-                  <Select value={bindTargetId} onValueChange={setBindTargetId}>
-                    <SelectTrigger data-testid="select-bind-target">
-                      <SelectValue placeholder="Select target" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {bindTargetType === "agent"
-                        ? filteredAgents.map(a => (
-                            <SelectItem key={a.id} value={a.id}>
-                              <span className="font-medium">{a.name}</span>
-                              {a.module && <span className="text-muted-foreground ml-1 text-xs">({a.module})</span>}
-                            </SelectItem>
-                          ))
-                        : bindTargetType === "page"
-                        ? filteredPages.map(p => (
-                            <SelectItem key={p.id} value={p.id}>
-                              <span className="font-medium">{p.name}</span>
-                              {p.slug && <span className="text-muted-foreground ml-1 text-xs">/{p.slug}</span>}
-                            </SelectItem>
-                          ))
-                        : bindTargetType === "integration"
-                        ? filteredIntegrations.map(i => (
-                            <SelectItem key={i.id} value={i.id}>
-                              <span className="font-medium">{i.name}</span>
-                              <span className="text-muted-foreground ml-1 text-xs">{i.method} {i.baseUrl}</span>
-                            </SelectItem>
-                          ))
-                        : filteredWorkflows.map(w => (
-                            <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
-                          ))
-                      }
-                    </SelectContent>
-                  </Select>
-                );
-              })()}
-              </div>
+                    return (
+                      <Select value={bindTargetId} onValueChange={setBindTargetId}>
+                        <SelectTrigger data-testid="select-bind-target">
+                          <SelectValue placeholder="Select target" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {bindTargetType === "agent"
+                            ? filteredAgents.map(a => (
+                                <SelectItem key={a.id} value={a.id}>
+                                  <span className="font-medium">{a.name}</span>
+                                  {a.module && <span className="text-muted-foreground ml-1 text-xs">({a.module})</span>}
+                                </SelectItem>
+                              ))
+                            : bindTargetType === "page"
+                            ? filteredPages.map(p => (
+                                <SelectItem key={p.id} value={p.id}>
+                                  <span className="font-medium">{p.name}</span>
+                                  {p.slug && <span className="text-muted-foreground ml-1 text-xs">/{p.slug}</span>}
+                                </SelectItem>
+                              ))
+                            : bindTargetType === "integration"
+                            ? filteredIntegrations.map(i => (
+                                <SelectItem key={i.id} value={i.id}>
+                                  <span className="font-medium">{i.name}</span>
+                                  <span className="text-muted-foreground ml-1 text-xs">{i.method} {i.baseUrl}</span>
+                                </SelectItem>
+                              ))
+                            : filteredWorkflows.map(w => (
+                                <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+                              ))
+                          }
+                        </SelectContent>
+                      </Select>
+                    );
+                  })()}
+                </>
               )}
             </div>
             <Button className="w-full" onClick={addEventBinding} disabled={!bindElementId || !bindTargetId} data-testid="button-submit-binding">

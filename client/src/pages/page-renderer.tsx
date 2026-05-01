@@ -32,7 +32,7 @@ import {
   Loader2, PieChart, AlertCircle, Layout, FormInput, Table,
   Type, MousePointerClick, CheckCircle2, XCircle, Upload, FileSpreadsheet, Bot, Sparkles, Save, Trash2,
   Brain, TrendingUp, Users, MapPin, Briefcase, ChevronLeft, ChevronRight, CalendarDays,
-  UserCheck, UserX, Timer, Clock, Cable,
+  UserCheck, UserX, Timer, Clock, Cable, PlayCircle,
 } from "lucide-react";
 import { EditableSectionTable } from "@/components/editable-section-table";
 
@@ -579,6 +579,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [integrationResult, setIntegrationResult] = useState<any>(null);
   const [integrationResultName, setIntegrationResultName] = useState("");
 
+  // Video player state
+  const [videoModal, setVideoModal] = useState<{ open: boolean; url: string; title: string }>({ open: false, url: "", title: "" });
+
   // Agent file-upload modal
   const [agentModal, setAgentModal] = useState<AgentModal>({ open: false, agentId: "", agentName: "", binding: null });
   const [agentFile, setAgentFile] = useState<File | null>(null);
@@ -965,6 +968,14 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
   };
 
+  function resolveVideoEmbed(url: string): { type: "youtube" | "vimeo" | "file"; src: string } {
+    const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+    if (ytMatch) return { type: "youtube", src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&rel=0` };
+    const vimeoMatch = url.match(/vimeo\.com\/(\d+)/);
+    if (vimeoMatch) return { type: "vimeo", src: `https://player.vimeo.com/video/${vimeoMatch[1]}?autoplay=1` };
+    return { type: "file", src: url };
+  }
+
   const handleAction = async (actionId: string) => {
     const content = (page?.content as any);
     const eventBindings = ((page?.eventBindings as any[]) || []);
@@ -1114,6 +1125,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
         } finally {
           setIntegrationRunning(false);
         }
+      } else if (binding.targetType === "video") {
+        setVideoModal({ open: true, url: binding.targetId, title: binding.targetName || "Video" });
       } else {
         agentMutation.mutate({ binding });
         toast({ title: "Workflow triggered" });
@@ -2054,6 +2067,46 @@ export default function PageRenderer({ slug }: { slug: string }) {
           <Button variant="outline" className="w-full" onClick={() => setIntegrationResultOpen(false)}>
             Close
           </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    {/* Video player dialog */}
+    <Dialog open={videoModal.open} onOpenChange={open => setVideoModal(v => ({ ...v, open }))}>
+      <DialogContent className="max-w-3xl p-0 overflow-hidden" data-testid="dialog-video-player">
+        <DialogHeader className="px-4 pt-4 pb-2">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <PlayCircle className="h-4 w-4 text-primary" />
+            {videoModal.title && videoModal.title !== videoModal.url ? videoModal.title : "Video"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="w-full aspect-video bg-black">
+          {videoModal.open && (() => {
+            const { type, src } = resolveVideoEmbed(videoModal.url);
+            if (type === "file") {
+              return (
+                <video
+                  key={src}
+                  src={src}
+                  controls
+                  autoPlay
+                  className="w-full h-full"
+                  data-testid="video-native-player"
+                />
+              );
+            }
+            return (
+              <iframe
+                key={src}
+                src={src}
+                className="w-full h-full border-0"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+                title="video player"
+                data-testid="iframe-video-player"
+              />
+            );
+          })()}
         </div>
       </DialogContent>
     </Dialog>
