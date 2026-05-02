@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -23,7 +23,7 @@ import {
   LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
   XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
   Folder, FolderOpen, FolderPlus, FolderInput, MoreHorizontal,
-  PauseCircle, PlayCircle, Sparkles, Loader2,
+  PauseCircle, PlayCircle, Sparkles, Loader2, Search, LayoutGrid, List, ArrowUpDown,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -222,6 +222,9 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
 
   const { data: integrations = [], isLoading } = useQuery<Integration[]>({ queryKey: ["/api/integrations"] });
   const { data: folders = [] } = useQuery<IntegrationFolder[]>({ queryKey: ["/api/integration-folders"] });
@@ -238,6 +241,27 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
   const selectedFolderName = selectedFolderId === null ? "All Integrations"
     : selectedFolderId === "__unfiled__" ? "Unfiled"
     : folders.find(f => f.id === selectedFolderId)?.name || "Folder";
+
+  const filteredIntegrations = useMemo(() => {
+    let result = [...visibleIntegrations];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(i =>
+        i.name.toLowerCase().includes(q) ||
+        (i.description || "").toLowerCase().includes(q) ||
+        (i.baseUrl || "").toLowerCase().includes(q) ||
+        i.method.toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "method") return a.method.localeCompare(b.method);
+      if (sortBy === "status") return a.status.localeCompare(b.status);
+      return 0;
+    });
+    return result;
+  }, [visibleIntegrations, searchQuery, sortBy]);
 
   // ── Mutations ──
   const deleteMutation = useMutation({
@@ -400,28 +424,61 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
 
       {/* ── Main Content Pane ── */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="p-5 pb-4 flex items-center justify-between border-b shrink-0">
-          <div>
-            <h1 className="text-xl font-semibold flex items-center gap-2" data-testid="text-page-title">
-              {selectedFolderId && selectedFolderId !== "__unfiled__"
-                ? <FolderOpen className="w-5 h-5 text-primary" />
-                : <Globe className="w-5 h-5 text-primary" />}
-              {selectedFolderName}
-              <Badge variant="secondary" className="text-xs ml-1">{visibleIntegrations.length}</Badge>
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {selectedFolderId === null ? "All API integrations across all folders" :
-               selectedFolderId === "__unfiled__" ? "Integrations not yet assigned to a folder" :
-               "Integrations in this folder"}
-            </p>
+        <div className="p-5 pb-4 border-b shrink-0">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h1 className="text-xl font-semibold flex items-center gap-2" data-testid="text-page-title">
+                {selectedFolderId && selectedFolderId !== "__unfiled__"
+                  ? <FolderOpen className="w-5 h-5 text-primary" />
+                  : <Globe className="w-5 h-5 text-primary" />}
+                {selectedFolderName}
+                <Badge variant="secondary" className="text-xs ml-1">{filteredIntegrations.length}</Badge>
+              </h1>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {selectedFolderId === null ? "All API integrations across all folders" :
+                 selectedFolderId === "__unfiled__" ? "Integrations not yet assigned to a folder" :
+                 "Integrations in this folder"}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" data-testid="button-generate-ai" onClick={() => setAiDialogOpen(true)}>
+                <Sparkles className="w-4 h-4 mr-2 text-violet-500" /> Generate with AI
+              </Button>
+              <Button data-testid="button-create-integration" onClick={onCreateNew}>
+                <Plus className="w-4 h-4 mr-2" /> New Integration
+              </Button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" data-testid="button-generate-ai" onClick={() => setAiDialogOpen(true)}>
-              <Sparkles className="w-4 h-4 mr-2 text-violet-500" /> Generate with AI
-            </Button>
-            <Button data-testid="button-create-integration" onClick={onCreateNew}>
-              <Plus className="w-4 h-4 mr-2" /> New Integration
-            </Button>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative flex-1 min-w-[160px] max-w-xs">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <input
+                placeholder="Search integrations…"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-3 py-1.5 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+                data-testid="input-search-integrations"
+              />
+            </div>
+            <select
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value)}
+              className="text-sm border rounded-md px-2.5 py-1.5 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+              data-testid="select-sort-integrations"
+            >
+              <option value="name">Name (A–Z)</option>
+              <option value="name-desc">Name (Z–A)</option>
+              <option value="method">Method</option>
+              <option value="status">Status</option>
+            </select>
+            <div className="flex items-center border rounded-md overflow-hidden">
+              <Button variant={viewMode === "list" ? "default" : "ghost"} size="icon" className="h-8 w-8 rounded-none" onClick={() => setViewMode("list")} data-testid="button-view-list-integrations">
+                <List className="h-4 w-4" />
+              </Button>
+              <Button variant={viewMode === "grid" ? "default" : "ghost"} size="icon" className="h-8 w-8 rounded-none" onClick={() => setViewMode("grid")} data-testid="button-view-grid-integrations">
+                <LayoutGrid className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -435,6 +492,39 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
               <Button className="mt-4" variant="outline" onClick={onCreateNew}>
                 <Plus className="w-4 h-4 mr-2" /> Create Integration
               </Button>
+            </div>
+          ) : filteredIntegrations.length === 0 ? (
+            <div className="text-center py-10 text-muted-foreground text-sm" data-testid="text-no-results-integrations">
+              No integrations match your search.
+            </div>
+          ) : viewMode === "grid" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredIntegrations.map((intg) => (
+                <div key={intg.id} className="border rounded-lg p-4 bg-card hover:bg-muted/30 transition-colors" data-testid={`row-integration-${intg.id}`}>
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-medium text-sm truncate" data-testid={`text-name-${intg.id}`}>{intg.name}</p>
+                      {intg.description && <p className="text-xs text-muted-foreground truncate">{intg.description}</p>}
+                    </div>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono shrink-0 ${METHOD_COLORS[intg.method] || "bg-muted"}`}>{intg.method}</span>
+                  </div>
+                  <p className="text-xs font-mono text-muted-foreground truncate mb-2">{intg.baseUrl}{intg.endpoint}</p>
+                  <div className="flex items-center gap-1.5 mb-3">
+                    {intg.status === "active"
+                      ? <Badge className="bg-emerald-600 text-white text-xs">Active</Badge>
+                      : <Badge variant="secondary" className="text-xs">Inactive</Badge>}
+                    <Badge variant="outline" className="capitalize text-xs">{intg.authType}</Badge>
+                  </div>
+                  <div className="flex items-center gap-0.5 justify-end">
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" data-testid={`button-execute-${intg.id}`} onClick={() => onTest(intg)} title="Execute" disabled={intg.status !== "active"}><Play className="w-3.5 h-3.5" /></Button>
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" data-testid={`button-edit-${intg.id}`} onClick={() => onEdit(intg)} title="Edit"><Pencil className="w-3.5 h-3.5" /></Button>
+                    <Button size="sm" variant="ghost" className={`h-7 w-7 p-0 ${intg.status === "active" ? "text-amber-500" : "text-emerald-600"}`} data-testid={`button-pause-${intg.id}`} disabled={statusMutation.isPending} onClick={() => statusMutation.mutate({ id: intg.id, status: intg.status === "active" ? "inactive" : "active" })}>
+                      {intg.status === "active" ? <PauseCircle className="w-3.5 h-3.5" /> : <PlayCircle className="w-3.5 h-3.5" />}
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive" data-testid={`button-delete-${intg.id}`} onClick={() => setDeletingId(intg.id)} title="Delete"><Trash2 className="w-3.5 h-3.5" /></Button>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             <div className="rounded-md border overflow-x-auto">
@@ -451,7 +541,7 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {visibleIntegrations.map((intg) => (
+                  {filteredIntegrations.map((intg) => (
                     <TableRow key={intg.id} data-testid={`row-integration-${intg.id}`}>
                       <TableCell>
                         <div>

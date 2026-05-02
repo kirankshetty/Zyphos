@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection, Integration } from "@shared/schema";
@@ -94,6 +94,9 @@ import {
   Wand2,
   ArrowUpDown,
   Cable,
+  Search,
+  LayoutGrid,
+  List,
 } from "lucide-react";
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
@@ -288,6 +291,9 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
 }
 
 export default function CustomPagesPage() {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [selectedPage, setSelectedPage] = useState<CustomPage | null>(null);
   const [pendingDeletePageId, setPendingDeletePageId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -357,6 +363,26 @@ export default function CustomPagesPage() {
   });
   // Templates is a native system page managed separately — exclude it from Pages admin
   const pages = allPages.filter((p: any) => p.slug !== "native-templates");
+
+  const filteredPages = useMemo(() => {
+    let result = [...pages];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(p =>
+        p.name.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        (p.description || "").toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "type") return (a.pageType || "").localeCompare(b.pageType || "");
+      if (sortBy === "section") return (a.menuSection || "").localeCompare(b.menuSection || "");
+      return 0;
+    });
+    return result;
+  }, [pages, searchQuery, sortBy]);
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
@@ -936,6 +962,38 @@ export default function CustomPagesPage() {
         </div>
       </div>
 
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <input
+            placeholder="Search pages…"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+            data-testid="input-search-pages"
+          />
+        </div>
+        <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value)}
+          className="text-sm border rounded-md px-2.5 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+          data-testid="select-sort-pages"
+        >
+          <option value="name">Name (A–Z)</option>
+          <option value="name-desc">Name (Z–A)</option>
+          <option value="type">Type</option>
+          <option value="section">Section</option>
+        </select>
+        <div className="flex items-center border rounded-md overflow-hidden">
+          <Button variant={viewMode === "grid" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("grid")} data-testid="button-view-grid-pages">
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+          <Button variant={viewMode === "list" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("list")} data-testid="button-view-list-pages">
+            <List className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
       {pages.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
@@ -943,9 +1001,51 @@ export default function CustomPagesPage() {
             <p className="text-muted-foreground" data-testid="text-empty-state">No pages yet. Generate one using AI to get started.</p>
           </CardContent>
         </Card>
+      ) : filteredPages.length === 0 ? (
+        <div className="text-center py-10 text-muted-foreground text-sm" data-testid="text-no-results-pages">
+          No pages match your search.
+        </div>
+      ) : viewMode === "list" ? (
+        <div className="space-y-2" data-testid="pages-list-view">
+          {filteredPages.map(page => {
+            const isNative = (page as any).sourceType === "native";
+            return (
+              <div key={page.id} className="flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-muted/30 transition-colors" data-testid={`card-page-${page.id}`}>
+                <div className="h-8 w-8 rounded-md flex items-center justify-center flex-shrink-0 bg-primary/10">
+                  {page.pageType === "report" ? <BarChart3 className="h-4 w-4 text-primary" /> : <Layout className="h-4 w-4 text-primary" />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm truncate" data-testid={`text-page-name-${page.id}`}>{page.name}</p>
+                  <p className="text-xs text-muted-foreground truncate">{page.description || `/${page.slug}`}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Badge variant="outline" className="text-[10px] hidden sm:inline-flex">{page.menuSection}</Badge>
+                  {page.publishStatus === "published"
+                    ? <Badge className="bg-emerald-600 text-[10px]">Published</Badge>
+                    : <Badge variant="secondary" className="text-[10px]">Draft</Badge>
+                  }
+                </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 flex-shrink-0" data-testid={`button-page-menu-${page.id}`}>
+                      <MoreVertical className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}><Pencil className="h-4 w-4 mr-2" /> Edit</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })} data-testid={`menu-publish-${page.id}`}>
+                      {page.publishStatus === "published" ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</> : <><Globe className="h-4 w-4 mr-2" /> Publish</>}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setPendingDeletePageId(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}><Trash2 className="h-4 w-4 mr-2" /> Delete</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {pages.map(page => {
+          {filteredPages.map(page => {
             const isNative = (page as any).sourceType === "native";
             const nativeUrl = (page.content as any)?.nativeUrl || null;
             return (

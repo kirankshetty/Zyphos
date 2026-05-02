@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { PageSection } from "@shared/schema";
@@ -42,6 +42,8 @@ import {
   LayoutGrid,
   FileText,
   Search,
+  List,
+  ArrowUpDown,
 } from "lucide-react";
 
 const ICON_OPTIONS = [
@@ -52,6 +54,9 @@ const ICON_OPTIONS = [
 
 export default function PageSectionsPage() {
   const { toast } = useToast();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingSection, setEditingSection] = useState<PageSection | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -72,6 +77,26 @@ export default function PageSectionsPage() {
   const { data: pages = [] } = useQuery<any[]>({
     queryKey: ["/api/custom-pages"],
   });
+
+  const filteredSections = useMemo(() => {
+    let result = [...sections];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(s =>
+        s.name.toLowerCase().includes(q) ||
+        s.slug.toLowerCase().includes(q) ||
+        (s.description || "").toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "order") return (a.sortOrder || 0) - (b.sortOrder || 0);
+      if (sortBy === "status") return a.status.localeCompare(b.status);
+      return 0;
+    });
+    return result;
+  }, [sections, searchQuery, sortBy]);
 
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -235,6 +260,38 @@ export default function PageSectionsPage() {
         </Button>
       </div>
 
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <input
+            placeholder="Search sections…"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+            data-testid="input-search-sections"
+          />
+        </div>
+        <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value)}
+          className="text-sm border rounded-md px-2.5 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+          data-testid="select-sort-sections"
+        >
+          <option value="name">Name (A–Z)</option>
+          <option value="name-desc">Name (Z–A)</option>
+          <option value="order">Sort order</option>
+          <option value="status">Status</option>
+        </select>
+        <div className="flex items-center border rounded-md overflow-hidden">
+          <Button variant={viewMode === "grid" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("grid")} data-testid="button-view-grid-sections">
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+          <Button variant={viewMode === "list" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("list")} data-testid="button-view-list-sections">
+            <List className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map(i => (
@@ -255,9 +312,47 @@ export default function PageSectionsPage() {
             </Button>
           </CardContent>
         </Card>
+      ) : filteredSections.length === 0 ? (
+        <div className="text-center py-10 text-muted-foreground text-sm" data-testid="text-no-results-sections">
+          No sections match your search.
+        </div>
+      ) : viewMode === "list" ? (
+        <div className="space-y-2" data-testid="sections-list-view">
+          {filteredSections.map((section) => {
+            const pageCount = getPageCount(section.id);
+            return (
+              <div key={section.id} className="flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-muted/30 transition-colors" data-testid={`card-section-${section.id}`}>
+                <div className="w-9 h-9 rounded-md bg-primary/10 flex items-center justify-center shrink-0">
+                  <Folder className="w-4 h-4 text-primary" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm truncate" data-testid={`text-section-name-${section.id}`}>{section.name}</p>
+                  <p className="text-xs text-muted-foreground">/{section.slug}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Badge variant={section.status === "active" ? "default" : "secondary"}>{section.status}</Badge>
+                  <Badge variant="outline" className="gap-1 hidden sm:inline-flex">
+                    <FileText className="w-3 h-3" />{pageCount}
+                  </Badge>
+                </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" data-testid={`button-section-menu-${section.id}`}>
+                      <MoreVertical className="w-4 h-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => openEdit(section)} data-testid={`button-edit-section-${section.id}`}><Pencil className="w-4 h-4 mr-2" /> Edit</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setDeleteConfirmId(section.id)} className="text-destructive" data-testid={`button-delete-section-${section.id}`}><Trash2 className="w-4 h-4 mr-2" /> Delete</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {sections.map((section) => {
+          {filteredSections.map((section) => {
             const pageCount = getPageCount(section.id);
             return (
               <Card key={section.id} data-testid={`card-section-${section.id}`}>

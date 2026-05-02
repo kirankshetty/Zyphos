@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -13,7 +13,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { FileSpreadsheet, FileText, FilePdf, Upload, RefreshCw, Pencil, Trash2, Download, CloudUpload, File } from "lucide-react";
+import { FileSpreadsheet, FileText, FilePdf, Upload, RefreshCw, Pencil, Trash2, Download, CloudUpload, File, Search, LayoutGrid, List, ArrowUpDown } from "lucide-react";
 
 interface DocumentTemplate {
   id: string;
@@ -54,6 +54,9 @@ export default function TemplatesPage() {
   const replaceRef = useRef<HTMLInputElement>(null);
 
   const [dragOver, setDragOver] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [uploadName, setUploadName] = useState("");
   const [uploadDesc, setUploadDesc] = useState("");
   const [uploadCategory, setUploadCategory] = useState("");
@@ -71,6 +74,27 @@ export default function TemplatesPage() {
   const { data: templates = [], isLoading } = useQuery<DocumentTemplate[]>({
     queryKey: ["/api/templates"],
   });
+
+  const filteredTemplates = useMemo(() => {
+    let result = [...templates];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(t =>
+        t.name.toLowerCase().includes(q) ||
+        (t.description || "").toLowerCase().includes(q) ||
+        (t.category || "").toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "newest") return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      if (sortBy === "oldest") return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      if (sortBy === "size") return (b.fileSize || 0) - (a.fileSize || 0);
+      return 0;
+    });
+    return result;
+  }, [templates, searchQuery, sortBy]);
 
   const uploadMutation = useMutation({
     mutationFn: async (formData: FormData) => {
@@ -209,9 +233,51 @@ export default function TemplatesPage() {
 
       {/* Template List */}
       <div>
-        <h2 className="text-sm font-semibold text-gray-700 mb-4">
-          Imported Templates <span className="text-gray-400 font-normal ml-1">({templates.length})</span>
-        </h2>
+        <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+          <h2 className="text-sm font-semibold text-gray-700">
+            Imported Templates <span className="text-gray-400 font-normal ml-1">({filteredTemplates.length}/{templates.length})</span>
+          </h2>
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-400" />
+              <input
+                placeholder="Search templates…"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className="pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-blue-400 w-52"
+                data-testid="input-search-templates"
+              />
+            </div>
+            <select
+              value={sortBy}
+              onChange={e => setSortBy(e.target.value)}
+              className="text-sm border border-gray-200 rounded-lg px-2.5 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
+              data-testid="select-sort-templates"
+            >
+              <option value="name">Name (A–Z)</option>
+              <option value="name-desc">Name (Z–A)</option>
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="size">Largest</option>
+            </select>
+            <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
+              <button
+                className={`h-9 w-9 flex items-center justify-center transition-colors ${viewMode === "grid" ? "bg-blue-600 text-white" : "bg-white text-gray-500 hover:bg-gray-50"}`}
+                onClick={() => setViewMode("grid")}
+                data-testid="button-view-grid-templates"
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                className={`h-9 w-9 flex items-center justify-center transition-colors ${viewMode === "list" ? "bg-blue-600 text-white" : "bg-white text-gray-500 hover:bg-gray-50"}`}
+                onClick={() => setViewMode("list")}
+                data-testid="button-view-list-templates"
+              >
+                <List className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
         {isLoading ? (
           <div className="space-y-3">
             {[1, 2, 3].map(i => (
@@ -224,9 +290,37 @@ export default function TemplatesPage() {
             <p className="text-sm text-gray-500">No templates imported yet</p>
             <p className="text-xs text-gray-400 mt-1">Upload your first Excel or Word template above</p>
           </div>
+        ) : filteredTemplates.length === 0 ? (
+          <div className="text-center py-10 text-gray-400 text-sm" data-testid="text-no-results-templates">
+            No templates match your search.
+          </div>
+        ) : viewMode === "grid" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredTemplates.map(t => (
+              <div key={t.id} className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow" data-testid={`card-template-${t.id}`}>
+                <div className="flex items-start gap-3 mb-3">
+                  <div className="shrink-0 mt-0.5"><FileIcon type={t.fileType} /></div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-gray-900 text-sm truncate" data-testid={`text-template-name-${t.id}`}>{t.name}</p>
+                    {t.category && <Badge variant="outline" className="text-[10px] text-gray-500 mt-1">{t.category}</Badge>}
+                  </div>
+                </div>
+                {t.description && <p className="text-xs text-gray-500 mb-3 line-clamp-2">{t.description}</p>}
+                <p className="text-[11px] text-gray-400 mb-3">{t.fileName} · {formatBytes(t.fileSize)}</p>
+                <div className="flex items-center gap-1 justify-end">
+                  <a href={t.fileUrl} download={t.fileName}>
+                    <button className="h-8 w-8 flex items-center justify-center text-gray-500 hover:text-gray-900 rounded hover:bg-gray-100" data-testid={`button-download-${t.id}`}><Download className="h-4 w-4" /></button>
+                  </a>
+                  <button className="h-8 w-8 flex items-center justify-center text-gray-500 hover:text-blue-600 rounded hover:bg-gray-100" onClick={() => { setReplaceId(t.id); replaceRef.current?.click(); }} data-testid={`button-replace-${t.id}`}><RefreshCw className="h-4 w-4" /></button>
+                  <button className="h-8 w-8 flex items-center justify-center text-gray-500 hover:text-yellow-600 rounded hover:bg-gray-100" onClick={() => openEdit(t)} data-testid={`button-edit-${t.id}`}><Pencil className="h-4 w-4" /></button>
+                  <button className="h-8 w-8 flex items-center justify-center text-gray-500 hover:text-red-600 rounded hover:bg-gray-100" onClick={() => setDeleteId(t.id)} data-testid={`button-delete-${t.id}`}><Trash2 className="h-4 w-4" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="space-y-3">
-            {templates.map(t => (
+            {filteredTemplates.map(t => (
               <div key={t.id} className="bg-white border border-gray-200 rounded-xl p-4 flex items-start gap-4 shadow-sm hover:shadow-md transition-shadow" data-testid={`card-template-${t.id}`}>
                 <div className="shrink-0 mt-0.5">
                   <FileIcon type={t.fileType} />

@@ -30,7 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X, Cable } from "lucide-react";
+import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X, Cable, Search, LayoutGrid, List, ArrowUpDown } from "lucide-react";
 
 const DEFAULT_FORM = {
   name: "",
@@ -62,6 +62,9 @@ export default function AIAgentsPage() {
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set());
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{ type: "module" | "category"; id: string; name: string } | null>(null);
   const { toast } = useToast();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
   const { data: modules = [] } = useQuery<AiAgentModule[]>({
     queryKey: ["/api/ai-agent-modules"],
@@ -94,6 +97,24 @@ export default function AIAgentsPage() {
     },
     enabled: !!effectiveModule,
   });
+
+  const filteredAgents = useMemo(() => {
+    let result = [...agents];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(a =>
+        a.name.toLowerCase().includes(q) || (a.description || "").toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "active") return (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0);
+      if (sortBy === "model") return a.model.localeCompare(b.model);
+      return 0;
+    });
+    return result;
+  }, [agents, searchQuery, sortBy]);
 
   const createModuleMutation = useMutation({
     mutationFn: async (data: { name: string; value: string; category: string; sortOrder: number }) => {
@@ -380,7 +401,7 @@ export default function AIAgentsPage() {
       </div>
 
       <div className="flex-1 p-6 overflow-y-auto">
-        <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
+        <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
           <div className="flex items-center gap-2">
             <Bot className="w-6 h-6 text-primary" />
             <h1 className="text-xl font-semibold" data-testid="text-module-title">
@@ -399,6 +420,50 @@ export default function AIAgentsPage() {
             <Button onClick={openCreateDialog} data-testid="button-create-agent">
               <Plus className="w-4 h-4 mr-1" />
               Create Agent
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 mb-5 flex-wrap">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <input
+              placeholder="Search agents…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="w-full pl-9 pr-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+              data-testid="input-search-agents"
+            />
+          </div>
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value)}
+            className="text-sm border rounded-md px-2.5 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+            data-testid="select-sort-agents"
+          >
+            <option value="name">Name (A–Z)</option>
+            <option value="name-desc">Name (Z–A)</option>
+            <option value="active">Active first</option>
+            <option value="model">Model</option>
+          </select>
+          <div className="flex items-center border rounded-md overflow-hidden">
+            <Button
+              variant={viewMode === "grid" ? "default" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none"
+              onClick={() => setViewMode("grid")}
+              data-testid="button-view-grid-agents"
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={viewMode === "list" ? "default" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none"
+              onClick={() => setViewMode("list")}
+              data-testid="button-view-list-agents"
+            >
+              <List className="h-4 w-4" />
             </Button>
           </div>
         </div>
@@ -423,9 +488,51 @@ export default function AIAgentsPage() {
               <p className="text-sm mt-1">Create one to get started.</p>
             </CardContent>
           </Card>
+        ) : filteredAgents.length === 0 ? (
+          <div className="text-center py-10 text-muted-foreground text-sm" data-testid="text-no-results-agents">
+            No agents match your search.
+          </div>
+        ) : viewMode === "list" ? (
+          <div className="space-y-2" data-testid="agents-list-view">
+            {filteredAgents.map((agent) => (
+              <div key={agent.id} className="flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-muted/30 transition-colors" data-testid={`card-agent-${agent.id}`}>
+                <Bot className="w-5 h-5 text-primary shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm truncate" data-testid={`text-agent-name-${agent.id}`}>{agent.name}</p>
+                  {agent.description && <p className="text-xs text-muted-foreground truncate">{agent.description}</p>}
+                </div>
+                <Badge variant={agent.isActive ? "default" : "secondary"} className="shrink-0" data-testid={`badge-agent-status-${agent.id}`}>
+                  {agent.isActive ? "Active" : "Inactive"}
+                </Badge>
+                <Badge variant="outline" className="shrink-0 hidden sm:inline-flex" data-testid={`badge-agent-model-${agent.id}`}>{agent.model}</Badge>
+                <div className="flex items-center gap-1 shrink-0">
+                  {agent.isActive && (
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openExecuteDialog(agent)} data-testid={`button-execute-agent-${agent.id}`}>
+                      <Play className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon" variant="ghost" className="h-7 w-7" data-testid={`button-agent-menu-${agent.id}`}>
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditDialog(agent)} data-testid={`button-edit-agent-${agent.id}`}>
+                        <Pencil className="h-4 w-4 mr-2" /> Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setDeletingAgentId(agent.id)} className="text-destructive" data-testid={`button-delete-agent-${agent.id}`}>
+                        <Trash2 className="h-4 w-4 mr-2" /> Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {agents.map((agent) => (
+            {filteredAgents.map((agent) => (
               <Card key={agent.id} data-testid={`card-agent-${agent.id}`}>
                 <CardContent className="p-4">
                   <div className="flex items-start justify-between gap-2 mb-2">

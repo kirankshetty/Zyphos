@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -69,6 +69,9 @@ import {
   AlertTriangle,
   History,
   Cable,
+  Search,
+  LayoutGrid,
+  List,
 } from "lucide-react";
 import {
   Tabs,
@@ -552,11 +555,33 @@ export default function OrchestratorPage() {
     errorEscalation: "stop",
   });
 
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("name");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+
   const { toast } = useToast();
 
   const { data: workflows = [], isLoading } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: [isPlatformUser ? "/api/ai-workflows/published" : "/api/ai-workflows"],
   });
+
+  const filteredWorkflows = useMemo(() => {
+    let result = [...workflows];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(w =>
+        w.name.toLowerCase().includes(q) || (w.description || "").toLowerCase().includes(q)
+      );
+    }
+    result.sort((a, b) => {
+      if (sortBy === "name") return a.name.localeCompare(b.name);
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name);
+      if (sortBy === "active") return (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0);
+      if (sortBy === "steps") return ((b.steps as any[])?.length || 0) - ((a.steps as any[])?.length || 0);
+      return 0;
+    });
+    return result;
+  }, [workflows, searchQuery, sortBy]);
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
@@ -906,6 +931,38 @@ export default function OrchestratorPage() {
         </div>
       </div>
 
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <input
+            placeholder="Search workflows…"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+            data-testid="input-search-workflows"
+          />
+        </div>
+        <select
+          value={sortBy}
+          onChange={e => setSortBy(e.target.value)}
+          className="text-sm border rounded-md px-2.5 py-2 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+          data-testid="select-sort-workflows"
+        >
+          <option value="name">Name (A–Z)</option>
+          <option value="name-desc">Name (Z–A)</option>
+          <option value="active">Active first</option>
+          <option value="steps">Most steps</option>
+        </select>
+        <div className="flex items-center border rounded-md overflow-hidden">
+          <Button variant={viewMode === "grid" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("grid")} data-testid="button-view-grid-workflows">
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+          <Button variant={viewMode === "list" ? "default" : "ghost"} size="icon" className="h-9 w-9 rounded-none" onClick={() => setViewMode("list")} data-testid="button-view-list-workflows">
+            <List className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
       {workflows.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
@@ -917,9 +974,56 @@ export default function OrchestratorPage() {
             </p>
           </CardContent>
         </Card>
+      ) : filteredWorkflows.length === 0 ? (
+        <div className="text-center py-10 text-muted-foreground text-sm" data-testid="text-no-results-workflows">
+          No workflows match your search.
+        </div>
+      ) : viewMode === "list" ? (
+        <div className="space-y-2" data-testid="workflows-list-view">
+          {filteredWorkflows.map((workflow) => {
+            const steps = (workflow.steps as any[]) || [];
+            const subscribed = isPlatformUser && isSubscribed(workflow.id);
+            const orchType = (workflow as any).orchestrationType || "sequential";
+            return (
+              <div key={workflow.id} className="flex items-center gap-3 p-3 border rounded-lg bg-card hover:bg-muted/30 transition-colors" data-testid={`card-workflow-${workflow.id}`}>
+                <GitBranch className="w-5 h-5 text-primary shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm truncate" data-testid={`text-workflow-name-${workflow.id}`}>{workflow.name.replace(" (Local Copy)", "")}</p>
+                  {workflow.description && <p className="text-xs text-muted-foreground truncate">{workflow.description}</p>}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <Badge variant={workflow.isActive ? "default" : "secondary"} data-testid={`badge-workflow-status-${workflow.id}`}>{workflow.isActive ? "Active" : "Inactive"}</Badge>
+                  <Badge variant="outline" className="hidden sm:inline-flex" data-testid={`badge-workflow-steps-${workflow.id}`}>{steps.length} step{steps.length !== 1 ? "s" : ""}</Badge>
+                  {getPublishBadge(workflow.publishStatus)}
+                </div>
+                {!isPlatformUser && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0" data-testid={`button-workflow-menu-${workflow.id}`}>
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditDialog(workflow)} data-testid={`button-edit-workflow-${workflow.id}`}><Pencil className="h-4 w-4 mr-2" /> Edit</DropdownMenuItem>
+                      {workflow.publishStatus !== "published" && <DropdownMenuItem onClick={() => publishMutation.mutate(workflow.id)} data-testid={`button-publish-workflow-${workflow.id}`}><Globe className="h-4 w-4 mr-2" /> Publish</DropdownMenuItem>}
+                      {workflow.publishStatus === "published" && <DropdownMenuItem onClick={() => pauseMutation.mutate(workflow.id)} data-testid={`button-pause-workflow-${workflow.id}`}><Pause className="h-4 w-4 mr-2" /> Pause</DropdownMenuItem>}
+                      <DropdownMenuItem onClick={() => setPendingDeleteWorkflowId(workflow.id)} className="text-destructive" data-testid={`button-delete-workflow-${workflow.id}`}><Trash2 className="h-4 w-4 mr-2" /> Delete</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {isPlatformUser && (
+                  <Button size="sm" variant={subscribed ? "secondary" : "default"} className="shrink-0 h-7 text-xs"
+                    onClick={() => subscribed ? unsubscribeMutation.mutate(workflow.id) : subscribeMutation.mutate(workflow.id)}>
+                    {subscribed ? "Unsubscribe" : "Subscribe"}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {workflows.map((workflow) => {
+          {filteredWorkflows.map((workflow) => {
             const steps = (workflow.steps as any[]) || [];
             const subscribed = isPlatformUser && isSubscribed(workflow.id);
             const orchType = (workflow as any).orchestrationType || "sequential";
