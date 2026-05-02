@@ -19,7 +19,7 @@ import {
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles, creditNotes, documentTemplates, payItems, payTransactions,
   insertRegistrationRequestSchema, registrationRequests, companies,
-  users,
+  users, resourceAccessMappings,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -4832,19 +4832,22 @@ Provide a consolidated summary with key findings, recommendations, and any items
   // --- Resource Access Mappings ---
   app.get("/api/resource-access-mappings", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    if (!companyId) return res.status(400).json({ message: "No company context" });
     const resourceType = req.query.resourceType as string | undefined;
-    if (resourceType) {
-      const mappings = await storage.getResourceAccessMappingsByType(companyId, resourceType);
+    if (companyId) {
+      if (resourceType) {
+        const mappings = await storage.getResourceAccessMappingsByType(companyId, resourceType);
+        return res.json(mappings);
+      }
+      const mappings = await storage.getResourceAccessMappings(companyId);
       return res.json(mappings);
     }
-    const mappings = await storage.getResourceAccessMappings(companyId);
-    res.json(mappings);
+    // Super-admin: return all mappings (no company filter)
+    const allMappings = await db.select().from(resourceAccessMappings);
+    res.json(allMappings);
   });
 
   app.post("/api/resource-access-mappings", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
-    if (!companyId) return res.status(400).json({ message: "No company context" });
+    let companyId = await getSessionCompanyId(req);
     const { resourceType, resourceId, targetType, targetId } = req.body;
     if (!resourceType || !resourceId || !targetType || !targetId) {
       return res.status(400).json({ message: "resourceType, resourceId, targetType and targetId are required" });
@@ -4857,6 +4860,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
     if (!validTargetTypes.includes(targetType)) {
       return res.status(400).json({ message: "Invalid target type" });
     }
+    // Super-admin: infer company from the target role
+    if (!companyId && targetType === "role" && targetId) {
+      const role = await storage.getRole(targetId);
+      companyId = role?.companyId || null;
+    }
+    if (!companyId) return res.status(400).json({ message: "No company context" });
     if (targetType === "user") {
       const targetUser = await storage.getPlatformUser(targetId);
       if (!targetUser || targetUser.companyId !== companyId) {
@@ -4870,12 +4879,20 @@ Provide a consolidated summary with key findings, recommendations, and any items
   });
 
   app.post("/api/resource-access-mappings/bulk", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
-    if (!companyId) return res.status(400).json({ message: "No company context" });
+    let companyId = await getSessionCompanyId(req);
     const { resourceType, resourceId, targets } = req.body;
     if (!resourceType || !resourceId || !Array.isArray(targets)) {
       return res.status(400).json({ message: "resourceType, resourceId and targets[] are required" });
     }
+    // Super-admin: infer company from the first role target
+    if (!companyId) {
+      const roleTarget = targets.find((t: any) => t.targetType === "role" && t.targetId);
+      if (roleTarget) {
+        const role = await storage.getRole(roleTarget.targetId);
+        companyId = role?.companyId || null;
+      }
+    }
+    if (!companyId) return res.status(400).json({ message: "No company context" });
     for (const t of targets) {
       if (t.targetType === "user" && t.targetId) {
         const targetUser = await storage.getPlatformUser(t.targetId);
@@ -4899,8 +4916,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
   app.delete("/api/resource-access-mappings/:id", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    if (!companyId) return res.status(400).json({ message: "No company context" });
-    await storage.deleteResourceAccessMappingScoped(req.params.id, companyId);
+    if (companyId) {
+      await storage.deleteResourceAccessMappingScoped(req.params.id, companyId);
+    } else {
+      // Super-admin: delete by ID only, no company scope restriction
+      await db.delete(resourceAccessMappings).where(eq(resourceAccessMappings.id, req.params.id));
+    }
     res.json({ message: "Deleted" });
   });
 
