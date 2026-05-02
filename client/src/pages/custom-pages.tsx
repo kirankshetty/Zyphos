@@ -170,7 +170,7 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
         {(content.sections || []).map((section: any, idx: number) => (
           <Card key={section.id || idx} className={
             (content.layout === "two-column" || content.layout === "dashboard-grid") &&
-            (section.type === "table" || section.type === "listing" || section.spanFull === true)
+            (section.spanFull === true || (section.type === "table" && section.spanFull !== false) || section.type === "listing")
               ? "col-span-full"
               : ""
           }>
@@ -225,6 +225,41 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                       {section.fields.map((col: any) => (
                         <div key={col.id} className="flex-1 px-3 py-2">
                           <Skeleton className="h-3 w-3/4" />
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {section.type === "list" && section.items && (
+                <div className="space-y-2">
+                  {section.filters && section.filters.length > 0 && (
+                    <div className="flex gap-3 mb-3 pb-3 border-b">
+                      {section.filters.map((f: any) => (
+                        <div key={f.id} className="space-y-1">
+                          <p className="text-[10px] text-muted-foreground">{f.label}</p>
+                          <div className="flex items-center gap-1 border rounded px-2 py-1 bg-background min-w-[120px]">
+                            <span className="text-xs flex-1">{f.defaultValue || "All"}</span>
+                            <svg className="h-3 w-3 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(section.items || []).map((item: any, i: number) => (
+                    <div key={item.id || i} className="flex items-center gap-3 px-3 py-2.5 rounded-lg border bg-card hover:bg-muted/30 transition-colors">
+                      <div className="h-9 w-9 rounded-full bg-muted flex items-center justify-center text-xs font-semibold shrink-0 text-muted-foreground">
+                        {item.initials || (item.name ? item.name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() : "?")}
+                      </div>
+                      <div className="w-36 min-w-0 shrink-0">
+                        <p className="text-sm font-medium leading-tight truncate">{item.name}</p>
+                        {item.subtitle && <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>}
+                      </div>
+                      {(item.meta || []).map((m: any, mi: number) => (
+                        <div key={mi} className="flex-1 min-w-0">
+                          <p className="text-[10px] text-muted-foreground leading-none mb-0.5">{m.label}</p>
+                          <p className="text-xs font-medium truncate">{m.value}</p>
                         </div>
                       ))}
                     </div>

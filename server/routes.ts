@@ -3121,13 +3121,14 @@ ${effectiveImage ? `
 === IMAGE ANALYSIS PHASE (do this mentally before generating JSON) ===
 Before generating any JSON, carefully analyse EVERY visual element in the provided screenshot:
 
-1. OVERALL LAYOUT: How many distinct areas/panels? Are there top KPI rows, left charts, right panels? Which sections span full width vs. share a row?
-2. KPI / STAT CARDS: For each card note the EXACT number shown, the exact label text, the background pastel color (blue/orange/amber/pink/red/purple/teal/green), and any icon visible.
-3. CHARTS: For each chart note: chart type (bar/line/pie/area/grouped-bar), EXACT axis labels (x and y), EXACT legend items with their colors, and approximate data values for EACH series at EACH point.
-4. SECONDARY STATS: Any gender ratio, celebration, count or metric widgets — note every number and label.
-5. FILTERS / DROPDOWNS: Any filter controls at the top of chart sections (e.g. "Color ▾", "Leave ▾").
-6. COLOR PALETTE: Map each KPI card background to its color name: light blue→blue, peach/tan→amber, light pink/salmon→pink, light purple/lavender→purple, light green→green, light teal→cyan.
-7. SECTION HEADINGS: Note all section titles and subtitles exactly as shown.
+1. OVERALL LAYOUT: How many distinct areas/panels? Is there a main content area on the left and a sidebar/panel on the right? Which sections span full width vs. share a row?
+2. RECORD LISTS: If you see rows of records (employees, requests, orders) where each row has an avatar/initials circle, a name, a role/subtitle, and 2-4 labeled columns (e.g. "Requested Week", "Total Working Hours", "Submitted on") — this is a LIST section. Note EVERY row visible (name, initials, subtitle, and all labeled column values).
+3. FILTER BARS: Any dropdown filters above a list (e.g. "Show by Employees: Direct Reportees", "Direct Reportees: All") — capture as list "filters" array.
+4. KPI / STAT CARDS: For each card note the EXACT number shown, the exact label text, the background pastel color, and any icon visible.
+5. CHARTS: For each chart note: chart type (bar/line/pie/area/grouped-bar), EXACT axis labels, EXACT legend items with colors, and approximate data values.
+6. RIGHT PANEL / SIDEBAR: Any stats, charts, or widgets in a narrower right-side column — these become spanFull:false sections paired with the main list/content.
+7. COLOR PALETTE: Map each KPI card background to its color name: light blue→blue, peach/tan→amber, light pink/salmon→pink, light purple/lavender→purple, light green→green, light teal→cyan.
+8. SECTION HEADINGS & ACTIONS: Note all titles, subtitles, and buttons exactly as shown.
 
 === JSON GENERATION PHASE ===
 Now generate the JSON that captures 100% of the above analysis.
@@ -3153,11 +3154,14 @@ CONTENT OBJECT ("content"):
 
 SECTION OBJECT FIELDS:
 - "id": unique kebab-case ID
-- "type": "form" | "table" | "cards" | "stats" | "chart" | "text" | "actions"
+- "type": "form" | "table" | "list" | "cards" | "stats" | "chart" | "text" | "actions"
+  * USE "list" for any scrollable list of records (employees, requests, orders, etc.) where each row has: avatar/initials, name, role/subtitle, and 2-4 labeled metadata columns
+  * USE "table" only for plain data grids with many columns and no avatars
+  * USE "cards" / "stats" for KPI tiles, metric boxes, or monitoring panels
 - "title": section heading
 - "spanFull": boolean - CRITICAL for dashboard-grid layout:
-  * true = section spans the FULL WIDTH (use for KPI stat rows, full-width tables)
-  * false = section shares the row with adjacent sections (use for charts and side panels)
+  * true = section spans the FULL WIDTH (use for KPI stat rows, full-width filter bars)
+  * false = section shares the row with adjacent sections (use for list + sidebar pattern, or chart + side panel pairs)
 - "columns": number (1-4) for cards/stats inner grid columns
   * Match EXACTLY the number of columns visible in the screenshot
   * Use 4 for a row of 4 equal KPI cards, 3 for 3, 2 for side-by-side, etc.
@@ -3180,6 +3184,17 @@ CHART SECTIONS (type "chart") — CRITICAL NEW FIELDS:
     - "label": string — EXACT legend label text from screenshot
     - "color": hex color string matching the bar/line color in the chart (e.g. "#93c5fd" for light blue, "#fca5a5" for light pink, "#86efac" for light green, "#c4b5fd" for light purple, "#fdba74" for light orange)
     - "data": array of numbers — approximate values for each label point, read from the chart bars/lines
+
+LIST SECTION (type "list") — for record rows with avatars:
+- "filters": optional array of dropdown filters shown above the list: { "id", "label", "defaultValue" }
+- "items": array of record rows. Each item:
+  - "id": string
+  - "name": string — person/entity name (EXACT text from screenshot)
+  - "initials": string — 2-letter avatar initials (e.g. "AS", "AK")
+  - "subtitle": string — role, type, or secondary label (e.g. "Jr. Frontend Developer")
+  - "meta": array of { "label": string, "value": string } — EXACT labeled columns visible in each row
+    * Example for timesheet: [{"label":"Requested Week","value":"29 Jul - 03 Aug 2024"},{"label":"Total Working Hours","value":"42hrs 35min"},{"label":"Submitted on","value":"03 Aug 2024"}]
+    * Include ALL labeled columns visible in the row — do not omit any
 
 FORM FIELDS (for type "form" or "table"):
 - "fields": array of { "id", "label", "type": "text"|"email"|"number"|"select"|"date"|"textarea"|"checkbox"|"file", "placeholder", "required", "options": [{value,label}], "conditionalOn": {fieldId,value} }
