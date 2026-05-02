@@ -3096,110 +3096,86 @@ Available Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w
 
 Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
-      let response;
-
+      const userContent: any[] = [];
       if (imageBase64) {
-        // Two-pass approach for images: analyse first, then generate JSON
-        const analysisMessages: any[] = [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `Analyse this UI screenshot in extreme detail. Describe:
-1. Overall layout (rows/columns, which sections span full width vs. share a row)
-2. Every KPI/stat card: exact number, exact label, background color, icon type
-3. Every chart: type, all x-axis labels, all legend items with colors, approximate data values per series per point
-4. Every secondary widget (gender ratio, celebrations, etc.): all numbers and labels
-5. Filter controls visible above charts
-6. All section headings and subtitles exactly as written
-Be specific and exhaustive — this description will be used to reproduce the UI perfectly.`,
-              },
-              {
-                type: "image_url",
-                image_url: { url: imageBase64, detail: "high" },
-              },
-            ],
-          },
-        ];
-
-        const analysisResponse = await openai.chat.completions.create({
-          model: "gpt-4o",
-          messages: analysisMessages,
-          max_tokens: 2048,
-          temperature: 0.1,
+        userContent.push({
+          type: "text",
+          text: prompt
+            ? `${prompt}\n\nAnalyse the screenshot carefully and generate the page definition JSON.`
+            : "Analyse the screenshot carefully and generate the page definition JSON.",
         });
-
-        const imageAnalysis = analysisResponse.choices[0]?.message?.content || "";
-
-        // Second pass: generate JSON from analysis + original image
-        const generationMessages: any[] = [
-          { role: "system", content: systemContent },
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `Here is a detailed analysis of the UI screenshot:\n\n${imageAnalysis}\n\n${prompt ? `Additional instructions: ${prompt}\n\n` : ""}Now generate the complete page definition JSON reproducing this UI with full fidelity.`,
-              },
-              {
-                type: "image_url",
-                image_url: { url: imageBase64, detail: "high" },
-              },
-            ],
-          },
-        ];
-
-        response = await openai.chat.completions.create({
-          model: "gpt-4o",
-          messages: generationMessages,
-          max_tokens: 8192,
-          temperature: 0.1,
+        userContent.push({
+          type: "image_url",
+          image_url: { url: imageBase64, detail: "high" },
         });
       } else {
-        const userContent: any[] = [];
-        if (prompt) userContent.push({ type: "text", text: prompt });
-
-        response = await openai.chat.completions.create({
-          model: "gpt-4o",
-          messages: [
-            { role: "system", content: systemContent },
-            { role: "user", content: prompt || "" },
-          ] as any,
-          max_tokens: 8192,
-          temperature: 0.3,
-        });
+        userContent.push({ type: "text", text: prompt || "Generate a page definition." });
       }
 
-      const raw = response.choices[0]?.message?.content || "{}";
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemContent },
+          { role: "user", content: userContent },
+        ] as any,
+        max_tokens: 16000,
+        temperature: imageBase64 ? 0.1 : 0.3,
+      });
+
+      const choice = response.choices[0];
+      const raw = choice?.message?.content || "{}";
+      const finishReason = choice?.finish_reason;
+
+      // Log diagnostics for debugging truncation issues
+      console.log(`[page-gen] finish_reason=${finishReason}, raw_length=${raw.length}, raw_tail=${JSON.stringify(raw.slice(-80))}`);
+
+      if (finishReason === "length") {
+        // Response was cut off — attempt to recover by closing the JSON
+        console.warn("[page-gen] Response was truncated. Attempting JSON recovery...");
+      }
+
       let pageDef: any;
+
+      function extractJson(text: string): any {
+        // 1. Strip markdown code fences
+        let s = text.trim()
+          .replace(/^```(?:json)?\s*/im, "")
+          .replace(/\s*```\s*$/im, "")
+          .trim();
+
+        // 2. Find the outermost { ... } boundary
+        const start = s.indexOf("{");
+        if (start === -1) throw new Error("No JSON object found");
+        s = s.slice(start);
+
+        // 3. Try to parse as-is
+        try { return JSON.parse(s); } catch (_) {}
+
+        // 4. If truncated, try progressively closing open structures until valid
+        const closers: string[] = [];
+        let inStr = false, escape = false;
+        for (const ch of s) {
+          if (escape) { escape = false; continue; }
+          if (ch === "\\" && inStr) { escape = true; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (ch === "{") closers.push("}");
+          else if (ch === "[") closers.push("]");
+          else if (ch === "}" || ch === "]") closers.pop();
+        }
+        // Build a repaired candidate by appending all needed closers
+        let repaired = s.trimEnd();
+        // Remove trailing incomplete string or comma
+        repaired = repaired.replace(/,\s*$/, "").replace(/"[^"]*$/, '"');
+        repaired += closers.reverse().join("");
+        return JSON.parse(repaired);
+      }
+
       try {
-        // Strip any markdown code fences (handles ```json, ```, and inline prose)
-        let cleaned = raw.trim();
-        // Remove leading/trailing fences
-        cleaned = cleaned.replace(/^```(?:json)?\s*/im, "").replace(/\s*```\s*$/im, "").trim();
-        // If still not parseable, extract the outermost JSON object
-        if (!cleaned.startsWith("{")) {
-          const start = cleaned.indexOf("{");
-          const end = cleaned.lastIndexOf("}");
-          if (start !== -1 && end !== -1 && end > start) {
-            cleaned = cleaned.slice(start, end + 1);
-          }
-        }
-        pageDef = JSON.parse(cleaned);
-      } catch {
-        // Last resort: try to find any JSON object anywhere in the raw output
-        try {
-          const start = raw.indexOf("{");
-          const end = raw.lastIndexOf("}");
-          if (start !== -1 && end !== -1 && end > start) {
-            pageDef = JSON.parse(raw.slice(start, end + 1));
-          } else {
-            return res.status(500).json({ message: "AI did not return a recognisable page definition. Please try again." });
-          }
-        } catch {
-          return res.status(500).json({ message: "AI response could not be parsed. Please try again or simplify your prompt." });
-        }
+        pageDef = extractJson(raw);
+      } catch (err) {
+        console.error("[page-gen] JSON extraction failed. raw_start:", raw.slice(0, 300));
+        return res.status(500).json({ message: "The AI response was too large and got cut off. Try uploading a simpler screenshot or breaking it into separate pages." });
       }
 
       if (!pageDef.name || !pageDef.content) {
