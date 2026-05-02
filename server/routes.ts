@@ -3137,24 +3137,22 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
       let pageDef: any;
 
       function extractJson(text: string): any {
-        // 1. Strip markdown code fences
-        let s = text.trim()
-          .replace(/^```(?:json)?\s*/im, "")
-          .replace(/\s*```\s*$/im, "")
-          .trim();
+        // 1. Find the outermost { ... } boundaries directly in raw text
+        //    (works even when GPT wraps JSON in prose + code fences + trailing notes)
+        const first = text.indexOf("{");
+        const last = text.lastIndexOf("}");
+        if (first === -1 || last === -1 || last <= first) {
+          throw new Error("NO_JSON");
+        }
+        const candidate = text.slice(first, last + 1);
 
-        // 2. Find the outermost { ... } boundary
-        const start = s.indexOf("{");
-        if (start === -1) throw new Error("No JSON object found");
-        s = s.slice(start);
+        // 2. Try to parse the extracted slice as-is
+        try { return JSON.parse(candidate); } catch (_) {}
 
-        // 3. Try to parse as-is
-        try { return JSON.parse(s); } catch (_) {}
-
-        // 4. If truncated, try progressively closing open structures until valid
+        // 3. If truncated, progressively close open structures
         const closers: string[] = [];
         let inStr = false, escape = false;
-        for (const ch of s) {
+        for (const ch of candidate) {
           if (escape) { escape = false; continue; }
           if (ch === "\\" && inStr) { escape = true; continue; }
           if (ch === '"') { inStr = !inStr; continue; }
@@ -3163,19 +3161,53 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
           else if (ch === "[") closers.push("]");
           else if (ch === "}" || ch === "]") closers.pop();
         }
-        // Build a repaired candidate by appending all needed closers
-        let repaired = s.trimEnd();
-        // Remove trailing incomplete string or comma
+        let repaired = candidate.trimEnd();
         repaired = repaired.replace(/,\s*$/, "").replace(/"[^"]*$/, '"');
         repaired += closers.reverse().join("");
         return JSON.parse(repaired);
       }
 
+      let parseError: string | null = null;
       try {
         pageDef = extractJson(raw);
-      } catch (err) {
-        console.error("[page-gen] JSON extraction failed. raw_start:", raw.slice(0, 300));
-        return res.status(500).json({ message: "The AI response was too large and got cut off. Try uploading a simpler screenshot or breaking it into separate pages." });
+      } catch (err: any) {
+        parseError = err.message || "parse_failed";
+        console.error("[page-gen] extractJson failed:", parseError, "| finish_reason:", finishReason, "| raw_start:", raw.slice(0, 300));
+      }
+
+      if (!pageDef) {
+        if (parseError === "NO_JSON") {
+          // Model refused / couldn't process (image refusal, Figma URL, etc.)
+          // Strip any URL from the prompt and retry with a pure text description
+          console.warn("[page-gen] No JSON in response. Retrying with sanitised text-only prompt...");
+          const sanitisedPrompt = (prompt || "")
+            .replace(/https?:\/\/[^\s]+/g, "")  // strip URLs
+            .trim();
+          const fallbackPrompt = sanitisedPrompt.length > 10
+            ? `Generate a business page matching this description: ${sanitisedPrompt}`
+            : "Generate a professional business dashboard page with KPI stat cards and a bar chart section.";
+
+          const fallbackResponse = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: systemContent },
+              { role: "user", content: fallbackPrompt },
+            ] as any,
+            max_tokens: 16000,
+            temperature: 0.3,
+          });
+          const fallbackRaw = fallbackResponse.choices[0]?.message?.content || "{}";
+          console.log(`[page-gen] fallback finish_reason=${fallbackResponse.choices[0]?.finish_reason}, raw_length=${fallbackRaw.length}`);
+          try {
+            pageDef = extractJson(fallbackRaw);
+          } catch {
+            return res.status(500).json({ message: "Failed to generate a page. Please type a description of what you want and try again." });
+          }
+        } else if (finishReason === "length") {
+          return res.status(500).json({ message: "The page definition was too large to complete. Try a simpler screenshot or add a short text description to focus the output." });
+        } else {
+          return res.status(500).json({ message: "Failed to parse the AI response. Please try again." });
+        }
       }
 
       if (!pageDef.name || !pageDef.content) {
