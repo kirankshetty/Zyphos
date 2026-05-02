@@ -101,7 +101,42 @@ import {
   Search,
   LayoutGrid,
   List,
+  Users,
+  UserPlus,
+  UserMinus,
+  Briefcase,
+  Calendar,
+  DollarSign,
+  TrendingUp,
+  Heart,
+  Star,
+  Award,
+  Activity,
+  Clock,
+  CheckCircle,
+  AlertTriangle,
+  Target,
+  Package,
+  Database,
+  Settings,
+  ShieldCheck,
+  Wallet,
+  ClipboardList,
+  Building2,
+  Phone,
+  Mail,
 } from "lucide-react";
+
+const LUCIDE_ICON_MAP: Record<string, React.ElementType> = {
+  Users, UserPlus, UserMinus, Briefcase, Calendar, DollarSign, TrendingUp,
+  Heart, Star, Award, Activity, Clock, CheckCircle, AlertTriangle, Target,
+  Package, Database, Settings, ShieldCheck, Wallet, ClipboardList, Building2,
+  Phone, Mail, BarChart3, FileText, Globe, Layers, Zap, Eye, Bot, Layout,
+  Search, ListChecks, Stethoscope, Wrench, GitBranch, PieChart, MessageSquare,
+  CheckCircle2, XCircle, RefreshCcw, Sparkles, Cable, Wand2,
+};
+
+const COLOR_CYCLE = ["blue","amber","cyan","purple","green","orange","pink","indigo","emerald","teal"] as const;
 
 const MENU_SECTIONS = ["Main", "Administration", "Finance", "Support", "Operations", "Configuration"];
 const ICON_OPTIONS = [
@@ -199,19 +234,19 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
 
               {(section.type === "cards" || section.type === "stats") && section.items && (
                 <div className={`grid gap-3 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
-                  {section.items.map((item: any) => {
+                  {section.items.map((item: any, itemIdx: number) => {
                     const colorMap: Record<string, { bg: string; border: string; iconBg: string; iconText: string }> = {
-                      blue:    { bg: "bg-blue-50 dark:bg-blue-950/30",    border: "border-blue-200 dark:border-blue-800",    iconBg: "bg-blue-200 dark:bg-blue-800",    iconText: "text-blue-700 dark:text-blue-200" },
-                      green:   { bg: "bg-green-50 dark:bg-green-950/30",  border: "border-green-200 dark:border-green-800",  iconBg: "bg-green-200 dark:bg-green-800",  iconText: "text-green-700 dark:text-green-200" },
-                      amber:   { bg: "bg-amber-50 dark:bg-amber-950/30",  border: "border-amber-200 dark:border-amber-800",  iconBg: "bg-amber-200 dark:bg-amber-800",  iconText: "text-amber-700 dark:text-amber-200" },
-                      red:     { bg: "bg-red-50 dark:bg-red-950/30",      border: "border-red-200 dark:border-red-800",      iconBg: "bg-red-200 dark:bg-red-800",      iconText: "text-red-700 dark:text-red-200" },
-                      purple:  { bg: "bg-purple-50 dark:bg-purple-950/30",border: "border-purple-200 dark:border-purple-800",iconBg: "bg-purple-200 dark:bg-purple-800",iconText: "text-purple-700 dark:text-purple-200" },
-                      indigo:  { bg: "bg-indigo-50 dark:bg-indigo-950/30",border: "border-indigo-200 dark:border-indigo-800",iconBg: "bg-indigo-200 dark:bg-indigo-800",iconText: "text-indigo-700 dark:text-indigo-200" },
+                      blue:    { bg: "bg-blue-50 dark:bg-blue-950/30",      border: "border-blue-200 dark:border-blue-800",    iconBg: "bg-blue-200 dark:bg-blue-800",    iconText: "text-blue-700 dark:text-blue-200" },
+                      green:   { bg: "bg-green-50 dark:bg-green-950/30",    border: "border-green-200 dark:border-green-800",  iconBg: "bg-green-200 dark:bg-green-800",  iconText: "text-green-700 dark:text-green-200" },
+                      amber:   { bg: "bg-amber-50 dark:bg-amber-950/30",    border: "border-amber-200 dark:border-amber-800",  iconBg: "bg-amber-200 dark:bg-amber-800",  iconText: "text-amber-700 dark:text-amber-200" },
+                      red:     { bg: "bg-red-50 dark:bg-red-950/30",        border: "border-red-200 dark:border-red-800",      iconBg: "bg-red-200 dark:bg-red-800",      iconText: "text-red-700 dark:text-red-200" },
+                      purple:  { bg: "bg-purple-50 dark:bg-purple-950/30",  border: "border-purple-200 dark:border-purple-800",iconBg: "bg-purple-200 dark:bg-purple-800",iconText: "text-purple-700 dark:text-purple-200" },
+                      indigo:  { bg: "bg-indigo-50 dark:bg-indigo-950/30",  border: "border-indigo-200 dark:border-indigo-800",iconBg: "bg-indigo-200 dark:bg-indigo-800",iconText: "text-indigo-700 dark:text-indigo-200" },
                       emerald: { bg: "bg-emerald-50 dark:bg-emerald-950/30",border: "border-emerald-200 dark:border-emerald-800",iconBg: "bg-emerald-200 dark:bg-emerald-800",iconText: "text-emerald-700 dark:text-emerald-200" },
-                      orange:  { bg: "bg-orange-50 dark:bg-orange-950/30",border: "border-orange-200 dark:border-orange-800",iconBg: "bg-orange-200 dark:bg-orange-800",iconText: "text-orange-700 dark:text-orange-200" },
-                      cyan:    { bg: "bg-cyan-50 dark:bg-cyan-950/30",    border: "border-cyan-200 dark:border-cyan-800",    iconBg: "bg-cyan-200 dark:bg-cyan-800",    iconText: "text-cyan-700 dark:text-cyan-200" },
-                      pink:    { bg: "bg-pink-50 dark:bg-pink-950/30",    border: "border-pink-200 dark:border-pink-800",    iconBg: "bg-pink-200 dark:bg-pink-800",    iconText: "text-pink-700 dark:text-pink-200" },
-                      teal:    { bg: "bg-teal-50 dark:bg-teal-950/30",    border: "border-teal-200 dark:border-teal-800",    iconBg: "bg-teal-200 dark:bg-teal-800",    iconText: "text-teal-700 dark:text-teal-200" },
+                      orange:  { bg: "bg-orange-50 dark:bg-orange-950/30",  border: "border-orange-200 dark:border-orange-800",iconBg: "bg-orange-200 dark:bg-orange-800",iconText: "text-orange-700 dark:text-orange-200" },
+                      cyan:    { bg: "bg-cyan-50 dark:bg-cyan-950/30",      border: "border-cyan-200 dark:border-cyan-800",    iconBg: "bg-cyan-200 dark:bg-cyan-800",    iconText: "text-cyan-700 dark:text-cyan-200" },
+                      pink:    { bg: "bg-pink-50 dark:bg-pink-950/30",      border: "border-pink-200 dark:border-pink-800",    iconBg: "bg-pink-200 dark:bg-pink-800",    iconText: "text-pink-700 dark:text-pink-200" },
+                      teal:    { bg: "bg-teal-50 dark:bg-teal-950/30",      border: "border-teal-200 dark:border-teal-800",    iconBg: "bg-teal-200 dark:bg-teal-800",    iconText: "text-teal-700 dark:text-teal-200" },
                     };
                     const statusBadgeMap: Record<string, string> = {
                       "success":     "bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300",
@@ -219,9 +254,11 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                       "warning":     "bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300",
                       "error":       "bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300",
                     };
-                    const c = colorMap[item.color] || colorMap.blue;
+                    const resolvedColor = item.color || COLOR_CYCLE[itemIdx % COLOR_CYCLE.length];
+                    const c = colorMap[resolvedColor] || colorMap.blue;
                     const badgeStyle = item.status ? (statusBadgeMap[item.status] || statusBadgeMap["in-progress"]) : null;
                     const isRichCard = item.status || item.badge || item.description || item.agent || item.subtitle;
+                    const IconComp = (item.icon && LUCIDE_ICON_MAP[item.icon]) ? LUCIDE_ICON_MAP[item.icon] : BarChart3;
                     if (isRichCard) {
                       return (
                         <div key={item.id} className={`p-4 rounded-xl border-2 ${c.bg} ${c.border} flex flex-col gap-2 min-h-[120px]`}>
@@ -249,11 +286,9 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                     }
                     return (
                       <div key={item.id} className={`relative p-4 rounded-xl border ${c.bg} ${c.border} min-h-[90px] overflow-hidden`}>
-                        {item.icon && (
-                          <div className={`absolute top-3 right-3 h-9 w-9 rounded-full flex items-center justify-center ${c.iconBg}`}>
-                            <BarChart3 className={`h-4 w-4 ${c.iconText}`} />
-                          </div>
-                        )}
+                        <div className={`absolute top-3 right-3 h-9 w-9 rounded-full flex items-center justify-center ${c.iconBg}`}>
+                          <IconComp className={`h-4 w-4 ${c.iconText}`} />
+                        </div>
                         <p className="text-2xl font-bold pr-10 mt-1 leading-tight">{item.value || "—"}</p>
                         <p className="text-xs text-muted-foreground mt-1 leading-snug pr-10">{item.title}</p>
                       </div>
