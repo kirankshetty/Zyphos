@@ -2993,9 +2993,52 @@ Ticket Details:
     res.json(page);
   });
 
+  // Helper: parse a Figma URL into { fileKey, nodeId? }
+  function parseFigmaUrl(url: string): { fileKey: string; nodeId?: string } | null {
+    try {
+      const u = new URL(url);
+      // Matches /design/<key>/... or /file/<key>/...
+      const m = u.pathname.match(/\/(?:design|file)\/([a-zA-Z0-9_-]+)/);
+      if (!m) return null;
+      const fileKey = m[1];
+      const nodeId = u.searchParams.get("node-id") || undefined;
+      return { fileKey, nodeId: nodeId ? nodeId.replace(/-/g, ":") : undefined };
+    } catch {
+      return null;
+    }
+  }
+
+  // Helper: condense a Figma node tree into a compact text summary for the LLM
+  function summariseFigmaNode(node: any, depth = 0): string {
+    if (!node) return "";
+    const indent = "  ".repeat(depth);
+    const type = node.type || "NODE";
+    const name = node.name || "";
+    let line = `${indent}[${type}] ${name}`;
+
+    if (node.characters) line += ` — "${node.characters}"`;
+    if (node.style?.fontSize) line += ` (font:${node.style.fontSize}px)`;
+    if (node.fills?.length) {
+      const fill = node.fills[0];
+      if (fill?.type === "SOLID" && fill.color) {
+        const { r, g, b } = fill.color;
+        line += ` fill:#${Math.round(r*255).toString(16).padStart(2,"0")}${Math.round(g*255).toString(16).padStart(2,"0")}${Math.round(b*255).toString(16).padStart(2,"0")}`;
+      }
+    }
+    const lines = [line];
+    const children: any[] = node.children || [];
+    // Limit depth and breadth to keep token count manageable
+    if (depth < 5) {
+      for (const child of children.slice(0, 30)) {
+        lines.push(summariseFigmaNode(child, depth + 1));
+      }
+    }
+    return lines.filter(Boolean).join("\n");
+  }
+
   app.post("/api/custom-pages/generate", requireAdmin, async (req, res) => {
-    const { prompt, pageType, imageBase64 } = req.body;
-    if (!prompt && !imageBase64) return res.status(400).json({ message: "Prompt or image is required" });
+    const { prompt, pageType, imageBase64, figmaUrl } = req.body;
+    if (!prompt && !imageBase64 && !figmaUrl) return res.status(400).json({ message: "Prompt, image, or Figma URL is required" });
 
     try {
       const allAgents = await storage.getAiAgents();
@@ -3003,7 +3046,65 @@ Ticket Details:
 
       const openai = getOpenAIClient();
 
+      // ── Figma API fetch ──────────────────────────────────────────────────────
+      let figmaContext = "";
+      if (figmaUrl) {
+        const parsed = parseFigmaUrl(figmaUrl);
+        if (!parsed) {
+          return res.status(400).json({ message: "Invalid Figma URL. Please paste the full URL from figma.com (e.g. https://www.figma.com/design/...)." });
+        }
+        const figmaToken = process.env.FIGMA_ACCESS_TOKEN;
+        if (!figmaToken) {
+          return res.status(500).json({ message: "Figma integration is not configured. Please add your FIGMA_ACCESS_TOKEN secret." });
+        }
+        try {
+          // Fetch the relevant node(s) — if nodeId given fetch just that node, else fetch the full file
+          const figmaApiUrl = parsed.nodeId
+            ? `https://api.figma.com/v1/files/${parsed.fileKey}/nodes?ids=${encodeURIComponent(parsed.nodeId)}`
+            : `https://api.figma.com/v1/files/${parsed.fileKey}?depth=5`;
+
+          const figmaRes = await fetch(figmaApiUrl, {
+            headers: { "X-Figma-Token": figmaToken },
+          });
+          if (!figmaRes.ok) {
+            const errText = await figmaRes.text();
+            console.error("[page-gen] Figma API error:", figmaRes.status, errText.slice(0, 300));
+            if (figmaRes.status === 403) {
+              return res.status(400).json({ message: "Could not access this Figma file. Make sure the file is shared and your Figma token has read access." });
+            }
+            return res.status(400).json({ message: `Figma API returned ${figmaRes.status}. Check the URL and token.` });
+          }
+          const figmaData = await figmaRes.json();
+
+          // Extract the root node(s) to summarise
+          let rootNodes: any[] = [];
+          if (parsed.nodeId && figmaData.nodes) {
+            rootNodes = Object.values(figmaData.nodes).map((n: any) => n.document).filter(Boolean);
+          } else if (figmaData.document) {
+            rootNodes = figmaData.document.children || [];
+          }
+
+          const summaryLines = rootNodes.slice(0, 5).map((n: any) => summariseFigmaNode(n, 0));
+          figmaContext = summaryLines.join("\n\n");
+          console.log(`[page-gen] Figma fetch OK — ${figmaContext.length} chars of design context`);
+        } catch (fetchErr: any) {
+          console.error("[page-gen] Figma fetch exception:", fetchErr.message);
+          return res.status(500).json({ message: "Failed to fetch the Figma file. Please check the URL and try again." });
+        }
+      }
+      // ─────────────────────────────────────────────────────────────────────────
+
       const systemContent = `You are an expert UI/UX designer replicating business application interfaces with pixel-perfect fidelity, equivalent to UX Pilot quality.
+${figmaContext ? `
+=== FIGMA DESIGN TREE ===
+The following is the real component/layer tree extracted from the Figma file via the Figma API.
+Use it to understand the exact layout, text labels, colors, and section structure of the design.
+
+${figmaContext}
+
+=== JSON GENERATION PHASE ===
+Based on the Figma design tree above, generate the page definition JSON.
+` : ""}
 ${imageBase64 ? `
 === IMAGE ANALYSIS PHASE (do this mentally before generating JSON) ===
 Before generating any JSON, carefully analyse EVERY visual element in the provided screenshot:
@@ -3108,6 +3209,12 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
           type: "image_url",
           image_url: { url: imageBase64, detail: "high" },
         });
+      } else if (figmaContext) {
+        // Figma design tree is already in the system prompt — just add optional user hint
+        const userHint = prompt
+          ? `Generate the page definition JSON based on the Figma design tree above. Additional context: ${prompt}`
+          : "Generate the page definition JSON based on the Figma design tree above.";
+        userContent.push({ type: "text", text: userHint });
       } else {
         userContent.push({ type: "text", text: prompt || "Generate a page definition." });
       }

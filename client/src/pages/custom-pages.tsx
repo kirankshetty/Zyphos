@@ -387,6 +387,7 @@ export default function CustomPagesPage() {
   const [pendingDeletePageId, setPendingDeletePageId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
+  const [figmaUrl, setFigmaUrl] = useState("");
   const [pendingEditorOpen, setPendingEditorOpen] = useState<any>(null);
   const [generatePrompt, setGeneratePrompt] = useState("");
   const capturedGenerationPromptRef = useRef("");
@@ -2304,15 +2305,24 @@ export default function CustomPagesPage() {
               {sourceType === "figma" && (
                 <div className="space-y-3">
                   <div className="space-y-2">
-                    <Label>Figma Design Description</Label>
+                    <Label>Figma File URL</Label>
+                    <Input
+                      value={figmaUrl}
+                      onChange={(e) => setFigmaUrl(e.target.value)}
+                      placeholder="https://www.figma.com/design/..."
+                      data-testid="input-figma-url"
+                    />
+                    <p className="text-xs text-muted-foreground">Paste the Figma file or frame URL. The system will fetch the real design structure from the Figma API.</p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Optional: describe the page (helps focus the output)</Label>
                     <Textarea
                       value={generatePrompt}
                       onChange={(e) => setGeneratePrompt(e.target.value)}
-                      placeholder="Describe the Figma design you want to replicate. Include layout structure, components, color scheme, and interactions..."
-                      className="min-h-[120px]"
+                      placeholder="e.g. Employee dashboard with KPI cards and a payroll chart..."
+                      className="min-h-[80px]"
                       data-testid="input-figma-description"
                     />
-                    <p className="text-xs text-muted-foreground">Describe the layout and components from your Figma design. The AI will generate a matching page structure.</p>
                   </div>
                 </div>
               )}
@@ -2322,9 +2332,17 @@ export default function CustomPagesPage() {
                   const effectivePrompt = generatePrompt || pasteContent;
                   capturedGenerationPromptRef.current = effectivePrompt;
                   const imageData = sourceType === "paste" ? pastedImageBase64 : sourceType === "screenshot" ? screenshotImageBase64 : null;
-                  generateMutation.mutate({ prompt: effectivePrompt, pageType: generatePageType, imageBase64: imageData });
+                  generateMutation.mutate({
+                    prompt: effectivePrompt,
+                    pageType: generatePageType,
+                    imageBase64: imageData,
+                    figmaUrl: sourceType === "figma" ? figmaUrl.trim() : undefined,
+                  });
                 }}
-                disabled={(!generatePrompt.trim() && !pasteContent.trim() && !pastedImageBase64 && !screenshotImageBase64) || generateMutation.isPending}
+                disabled={
+                  generateMutation.isPending ||
+                  (sourceType === "figma" ? !figmaUrl.trim() : (!generatePrompt.trim() && !pasteContent.trim() && !pastedImageBase64 && !screenshotImageBase64))
+                }
                 className="w-full"
                 data-testid="button-run-generate-page"
               >
