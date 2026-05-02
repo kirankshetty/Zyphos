@@ -23,7 +23,7 @@ import {
   LayoutDashboard, Workflow, FlaskConical, Link2, Clock, CheckCircle2,
   XCircle, Code2, Copy, Settings, Globe, Shield, AlertCircle, Layers,
   Folder, FolderOpen, FolderPlus, FolderInput, MoreHorizontal,
-  PauseCircle, PlayCircle, Sparkles, Loader2, Search, LayoutGrid, List, ArrowUpDown,
+  PauseCircle, PlayCircle, Sparkles, Loader2, Search, LayoutGrid, List, ArrowUpDown, Check,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -460,17 +460,26 @@ function DashboardView({ onEdit, onTest, onCreateNew, onGenerateWithAI }: { onEd
                 data-testid="input-search-integrations"
               />
             </div>
-            <select
-              value={sortBy}
-              onChange={e => setSortBy(e.target.value)}
-              className="text-sm border rounded-md px-2.5 py-1.5 bg-background focus:outline-none focus:ring-1 focus:ring-ring"
-              data-testid="select-sort-integrations"
-            >
-              <option value="name">Name (A–Z)</option>
-              <option value="name-desc">Name (Z–A)</option>
-              <option value="method">Method</option>
-              <option value="status">Status</option>
-            </select>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="h-8 w-8 shrink-0" data-testid="select-sort-integrations" title="Sort">
+                  <ArrowUpDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {[
+                  { value: "name", label: "Name (A–Z)" },
+                  { value: "name-desc", label: "Name (Z–A)" },
+                  { value: "method", label: "Method" },
+                  { value: "status", label: "Status" },
+                ].map(opt => (
+                  <DropdownMenuItem key={opt.value} onClick={() => setSortBy(opt.value)} className="gap-2">
+                    <Check className={`h-3.5 w-3.5 ${sortBy === opt.value ? "opacity-100" : "opacity-0"}`} />
+                    {opt.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <div className="flex items-center border rounded-md overflow-hidden">
               <Button variant={viewMode === "list" ? "default" : "ghost"} size="icon" className="h-8 w-8 rounded-none" onClick={() => setViewMode("list")} data-testid="button-view-list-integrations">
                 <List className="h-4 w-4" />

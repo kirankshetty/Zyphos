@@ -13,7 +13,10 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { FileSpreadsheet, FileText, FilePdf, Upload, RefreshCw, Pencil, Trash2, Download, CloudUpload, File, Search, LayoutGrid, List, ArrowUpDown } from "lucide-react";
+import { FileSpreadsheet, FileText, FilePdf, Upload, RefreshCw, Pencil, Trash2, Download, CloudUpload, File, Search, LayoutGrid, List, ArrowUpDown, Check } from "lucide-react";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface DocumentTemplate {
   id: string;
@@ -248,18 +251,27 @@ export default function TemplatesPage() {
                 data-testid="input-search-templates"
               />
             </div>
-            <select
-              value={sortBy}
-              onChange={e => setSortBy(e.target.value)}
-              className="text-sm border border-gray-200 rounded-lg px-2.5 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
-              data-testid="select-sort-templates"
-            >
-              <option value="name">Name (A–Z)</option>
-              <option value="name-desc">Name (Z–A)</option>
-              <option value="newest">Newest</option>
-              <option value="oldest">Oldest</option>
-              <option value="size">Largest</option>
-            </select>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" data-testid="select-sort-templates" title="Sort">
+                  <ArrowUpDown className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {[
+                  { value: "name", label: "Name (A–Z)" },
+                  { value: "name-desc", label: "Name (Z–A)" },
+                  { value: "newest", label: "Newest" },
+                  { value: "oldest", label: "Oldest" },
+                  { value: "size", label: "Largest" },
+                ].map(opt => (
+                  <DropdownMenuItem key={opt.value} onClick={() => setSortBy(opt.value)} className="gap-2">
+                    <Check className={`h-3.5 w-3.5 ${sortBy === opt.value ? "opacity-100" : "opacity-0"}`} />
+                    {opt.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
               <button
                 className={`h-9 w-9 flex items-center justify-center transition-colors ${viewMode === "grid" ? "bg-blue-600 text-white" : "bg-white text-gray-500 hover:bg-gray-50"}`}
