@@ -3003,111 +3003,173 @@ Ticket Details:
 
       const openai = getOpenAIClient();
 
-      const systemContent = `You are an expert UI/UX designer and frontend developer for HR applications.
+      const systemContent = `You are an expert UI/UX designer replicating business application interfaces with pixel-perfect fidelity, equivalent to UX Pilot quality.
+${imageBase64 ? `
+=== IMAGE ANALYSIS PHASE (do this mentally before generating JSON) ===
+Before generating any JSON, carefully analyse EVERY visual element in the provided screenshot:
 
-Generate a page definition as a JSON object based on the user's description${imageBase64 ? " and/or the provided screenshot image" : ""}.
-${imageBase64 ? "\nWhen an image is provided, carefully analyze the visual layout, components, fields, buttons, colors, and structure shown in the screenshot. Recreate the UI as faithfully as possible using the page definition format below.\n" : ""}
-The page has these fields:
-- "name": string - Clear page title
-- "slug": string - URL-friendly slug (lowercase, hyphens)
-- "description": string - Brief description
-- "pageType": "${pageType || 'interface'}" - Either "interface" or "report"
-- "menuSection": string - One of: "Main", "Administration", "Finance", "Support", "Operations", "Configuration"
-- "menuIcon": string - A lucide-react icon name (e.g., "FileText", "Users", "BarChart3", "ClipboardList", "Settings", "Activity")
-- "content": object with:
-  - "layout": string - "single-column", "two-column", "dashboard-grid", or "table-report"
-  - "title": string - Page heading
-  - "subtitle": string - Page description shown below heading
-  - "sections": array of section objects, each with:
-    - "id": string - Unique section ID
-    - "type": "form" | "table" | "cards" | "stats" | "chart" | "text" | "actions"
-    - "title": string - Section heading (optional)
-    - "columns": number - Grid columns for cards/stats. IMPORTANT LAYOUT RULES:
-        * Use 1 column for wide monitoring/command-centre cards that need full text visibility
-        * Use 2 columns for medium-detail cards (most common for transaction cards)
-        * Use 3 columns only for compact stat cards with short labels
-        * NEVER use 4 columns for cards with descriptive text — text will be truncated
-        * When the user asks for "cleanly spaced, formatted and aligned" cards, use 2 or at most 3 columns
-    - "fields": array (for form/table types) of field objects:
-      - "id": string - Unique field ID (kebab-case with suffix, e.g. "employee-code-filter", "employee-name-filter", "status-filter")
-      - "label": string - Display label
-      - "type": "text" | "email" | "number" | "select" | "date" | "textarea" | "checkbox" | "file"
-      - "placeholder": string
-      - "required": boolean
-      - "options": array of {value, label} (for select type)
-      - "validation": string (optional validation rule description)
-      - "conditionalOn": object (optional) - REQUIRED when a field should only appear based on another field's value. Structure: { "fieldId": string, "value": string }. The field is shown only when the field with "fieldId" equals "value". Example: if Investment Proof dates must only show when Tax Investment Mode = Proof, set conditionalOn: { "fieldId": "taxInvestmentMode", "value": "proof" }. ALWAYS use this — never use "validation" text alone to describe visibility rules.
-    - "actions": array - buttons for THIS section. CRITICAL RULES:
-      * ANY section type (form, table, cards, stats, actions) can have an "actions" array
-      * When the user says "add a Search button in the Filter section", add it to the FILTER section's "actions" array — NOT in a separate actions section
-      * When the user asks for buttons inside a specific section, put them in THAT section's "actions" array
-      * Form sections use "actions" for submit/search/reset buttons that operate on the form's fields
-      * Example: a Filters form section with a Search button: { "id": "filter-section", "type": "form", "fields": [...], "actions": [{ "id": "search-button", "label": "Search", "variant": "default", "icon": "Search" }] }
-      * Standalone "actions" type sections are for global page-level buttons (e.g. Add, Export, Import) NOT associated with a specific form
-      Each action object has:
-      - "id": string - button ID used for event binding (e.g. "search-button", "import-employee-button")
-      - "label": string
-      - "variant": "default" | "outline" | "destructive" | "secondary"
-      - "icon": string (lucide icon name)
-    - "items": array (for cards/stats types) - each item represents one card. For monitoring/command-centre pages use rich card items:
-      - "id": string
-      - "title": string - The process/transaction name (e.g., "New Joinee Onboarding", "Salary Revisions")
-      - "subtitle": string (optional) - Secondary label (e.g., "Payroll Module", "HR Module")
-      - "value": string - Current status description or key metric (e.g., "14 records in queue", "Processing 234 employees")
-      - "description": string (optional) - Additional context or last-updated info (e.g., "Last run: Today 9:00 AM", "Triggered by batch upload")
-      - "status": string (optional) - One of: "success" | "in-progress" | "warning" | "error" - drives the status badge colour
-      - "badge": string (optional) - Short status label shown as a badge (e.g., "Completed", "In Progress", "Potential Failure", "Failure Occurred", "Processing")
-      - "agent": string (optional) - Name of the AI Agent handling this transaction (e.g., "Onboarding Agent", "Payroll Processing Agent")
-      - "icon": string - lucide icon name relevant to the process (e.g., "UserPlus", "DollarSign", "Clock", "AlertTriangle", "CheckCircle")
-      - "color": string - tailwind color: "blue" | "green" | "amber" | "red" | "purple" | "indigo" | "emerald" | "orange" | "cyan" | "pink"
-        * Use "green" / status "success" for completed processes
-        * Use "blue" / status "in-progress" for active/processing tasks
-        * Use "amber" / status "warning" for potential failures or warnings
-        * Use "red" / status "error" for actual failures or errors
+1. OVERALL LAYOUT: How many distinct areas/panels? Are there top KPI rows, left charts, right panels? Which sections span full width vs. share a row?
+2. KPI / STAT CARDS: For each card note the EXACT number shown, the exact label text, the background pastel color (blue/orange/amber/pink/red/purple/teal/green), and any icon visible.
+3. CHARTS: For each chart note: chart type (bar/line/pie/area/grouped-bar), EXACT axis labels (x and y), EXACT legend items with their colors, and approximate data values for EACH series at EACH point.
+4. SECONDARY STATS: Any gender ratio, celebration, count or metric widgets — note every number and label.
+5. FILTERS / DROPDOWNS: Any filter controls at the top of chart sections (e.g. "Color ▾", "Leave ▾").
+6. COLOR PALETTE: Map each KPI card background to its color name: light blue→blue, peach/tan→amber, light pink/salmon→pink, light purple/lavender→purple, light green→green, light teal→cyan.
+7. SECTION HEADINGS: Note all section titles and subtitles exactly as shown.
+
+=== JSON GENERATION PHASE ===
+Now generate the JSON that captures 100% of the above analysis.
+` : ""}
+Generate a page definition as a JSON object matching this schema EXACTLY:
+
+ROOT FIELDS:
+- "name": string - page title matching the screenshot or prompt
+- "slug": string - URL slug (lowercase-hyphens)
+- "description": string - brief description
+- "pageType": "${pageType || 'interface'}"
+- "menuSection": one of "Main"|"Administration"|"Finance"|"Support"|"Operations"|"Configuration"
+- "menuIcon": lucide-react icon name
+
+CONTENT OBJECT ("content"):
+- "layout": "single-column" | "two-column" | "dashboard-grid" | "table-report"
+  * Use "dashboard-grid" for any dashboard with KPI cards + charts + secondary stats
+  * Use "single-column" for command-centre/monitoring pages
+  * Use "two-column" for form-heavy pages
+- "title": page heading
+- "subtitle": page subheading
+- "sections": array of section objects
+
+SECTION OBJECT FIELDS:
+- "id": unique kebab-case ID
+- "type": "form" | "table" | "cards" | "stats" | "chart" | "text" | "actions"
+- "title": section heading
+- "spanFull": boolean - CRITICAL for dashboard-grid layout:
+  * true = section spans the FULL WIDTH (use for KPI stat rows, full-width tables)
+  * false = section shares the row with adjacent sections (use for charts and side panels)
+- "columns": number (1-4) for cards/stats inner grid columns
+  * Match EXACTLY the number of columns visible in the screenshot
+  * Use 4 for a row of 4 equal KPI cards, 3 for 3, 2 for side-by-side, etc.
+
+STATS/CARDS ITEMS ("items" array — for type "stats" or "cards"):
+Each item:
+- "id": string
+- "title": string - EXACT label text from screenshot
+- "value": string - EXACT number/text shown (e.g. "580", "28", "32")
+- "icon": lucide icon name matching the concept (Users, UserPlus, UserMinus, Briefcase, Calendar, DollarSign, TrendingUp, Heart, Star, Award, BarChart3, Activity, Clock, CheckCircle, AlertTriangle)
+- "color": tailwind color matching the card background: "blue"|"amber"|"pink"|"purple"|"green"|"cyan"|"orange"|"indigo"|"emerald"|"red"
+- For simple KPI cards: omit status/badge/description/agent fields
+- For rich monitoring cards: include "subtitle", "value" (status text), "description", "status" ("success"|"in-progress"|"warning"|"error"), "badge", "agent"
+
+CHART SECTIONS (type "chart") — CRITICAL NEW FIELDS:
+- "chartType": "bar" | "grouped-bar" | "line" | "area" | "pie"
+- "chartData": object with:
+  - "labels": array of strings — EXACT x-axis labels from the screenshot (time labels, categories, etc.)
+  - "datasets": array of dataset objects, one per series/legend item:
+    - "label": string — EXACT legend label text from screenshot
+    - "color": hex color string matching the bar/line color in the chart (e.g. "#93c5fd" for light blue, "#fca5a5" for light pink, "#86efac" for light green, "#c4b5fd" for light purple, "#fdba74" for light orange)
+    - "data": array of numbers — approximate values for each label point, read from the chart bars/lines
+
+FORM FIELDS (for type "form" or "table"):
+- "fields": array of { "id", "label", "type": "text"|"email"|"number"|"select"|"date"|"textarea"|"checkbox"|"file", "placeholder", "required", "options": [{value,label}], "conditionalOn": {fieldId,value} }
+
+ACTIONS (for any section type):
+- "actions": array of { "id", "label", "variant": "default"|"outline"|"destructive"|"secondary", "icon" }
+
+LAYOUT RULES FOR DASHBOARD-GRID:
+- Sections with "spanFull": true will span the full width — use for the KPI stats row
+- Sections with "spanFull": false sit side-by-side — use for chart + side panel pairs
+- Example structure for a dashboard like the screenshot:
+  1. { type: "stats", spanFull: true, columns: 4, items: [4 KPI cards] }
+  2. { type: "chart", spanFull: false, chartType: "grouped-bar", chartData: {...} }
+  3. { type: "stats", spanFull: false, columns: 1, title: "Gender Ratio", items: [{Male},{Female},{Others}] }
+  4. { type: "stats", spanFull: false, columns: 2, title: "Celebrations", items: [{Birthdays},{Anniversaries}] }
 
 DESIGN RULES:
-- For command-centre or monitoring pages: use "single-column" layout, group all transaction cards in ONE "cards" section with 2 columns, then add a "stats" section above with key summary numbers (total transactions, in-progress count, failure count) using 3-4 columns
-- For dashboard pages: use "dashboard-grid" layout
-- For form-heavy pages: use "two-column" layout
-- Always include meaningful sample values in card "value" and "description" fields to illustrate the data
-- When the user says "cards, cleanly spaced, formatted and aligned", ALWAYS use 2 columns and rich card items with status, badge, description, and agent fields
+- For command-centre pages: use "single-column", group cards in ONE "cards" section with 2 columns
+- For dashboards: use "dashboard-grid" with spanFull to control layout
+- Always extract EXACT numbers, labels, and colors from the image — no guessing or placeholder values
+- Chart datasets MUST reflect the actual number of series visible in the legend
 
-For "report" pageType, focus on table sections with columns, stats cards, and chart placeholders.
-For "interface" pageType, focus on forms, action buttons, and cards.
+Available AI Agents: ${JSON.stringify(allAgents.map(a => ({ id: a.id, name: a.name, module: a.module })))}
+Available Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w.name })))}
 
-Available AI Agents for event binding: ${JSON.stringify(allAgents.map(a => ({ id: a.id, name: a.name, module: a.module })))}
-Available Orchestrator Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w.name })))}
+"eventBindings": array of { "elementId", "eventType": "click"|"validate"|"submit"|"change", "targetType": "agent"|"orchestrator", "targetId", "targetName", "description" }
 
-Also suggest "eventBindings" - an array of suggested event bindings:
-- "elementId": string - The ID of the button or field this binds to
-- "eventType": "click" | "validate" | "submit" | "change"
-- "targetType": "agent" | "orchestrator"
-- "targetId": string - ID of the agent or workflow
-- "targetName": string - Name for display
-- "description": string - What this binding does
+Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
-Respond ONLY with valid JSON. No markdown, no explanation.`;
+      let response;
 
-      const userContent: any[] = [];
-      if (prompt) {
-        userContent.push({ type: "text", text: prompt });
-      }
       if (imageBase64) {
-        userContent.push({
-          type: "image_url",
-          image_url: { url: imageBase64, detail: "high" },
+        // Two-pass approach for images: analyse first, then generate JSON
+        const analysisMessages: any[] = [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Analyse this UI screenshot in extreme detail. Describe:
+1. Overall layout (rows/columns, which sections span full width vs. share a row)
+2. Every KPI/stat card: exact number, exact label, background color, icon type
+3. Every chart: type, all x-axis labels, all legend items with colors, approximate data values per series per point
+4. Every secondary widget (gender ratio, celebrations, etc.): all numbers and labels
+5. Filter controls visible above charts
+6. All section headings and subtitles exactly as written
+Be specific and exhaustive — this description will be used to reproduce the UI perfectly.`,
+              },
+              {
+                type: "image_url",
+                image_url: { url: imageBase64, detail: "high" },
+              },
+            ],
+          },
+        ];
+
+        const analysisResponse = await openai.chat.completions.create({
+          model: "gpt-4o",
+          messages: analysisMessages,
+          max_tokens: 2048,
+          temperature: 0.1,
+        });
+
+        const imageAnalysis = analysisResponse.choices[0]?.message?.content || "";
+
+        // Second pass: generate JSON from analysis + original image
+        const generationMessages: any[] = [
+          { role: "system", content: systemContent },
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `Here is a detailed analysis of the UI screenshot:\n\n${imageAnalysis}\n\n${prompt ? `Additional instructions: ${prompt}\n\n` : ""}Now generate the complete page definition JSON reproducing this UI with full fidelity.`,
+              },
+              {
+                type: "image_url",
+                image_url: { url: imageBase64, detail: "high" },
+              },
+            ],
+          },
+        ];
+
+        response = await openai.chat.completions.create({
+          model: "gpt-4o",
+          messages: generationMessages,
+          max_tokens: 8192,
+          temperature: 0.1,
+        });
+      } else {
+        const userContent: any[] = [];
+        if (prompt) userContent.push({ type: "text", text: prompt });
+
+        response = await openai.chat.completions.create({
+          model: "gpt-4o",
+          messages: [
+            { role: "system", content: systemContent },
+            { role: "user", content: prompt || "" },
+          ] as any,
+          max_tokens: 8192,
+          temperature: 0.3,
         });
       }
-
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: systemContent },
-          { role: "user", content: userContent.length === 1 && !imageBase64 ? (prompt || "") : userContent },
-        ] as any,
-        max_tokens: 8192,
-        temperature: 0.3,
-      });
 
       const raw = response.choices[0]?.message?.content || "{}";
       let pageDef: any;

@@ -1,4 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import {
+  BarChart, Bar, LineChart, Line,
+  XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer,
+} from "recharts";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection, Integration } from "@shared/schema";
@@ -127,9 +131,14 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
         <h2 className="text-lg font-semibold">{content.title || "Untitled Page"}</h2>
         {content.subtitle && <p className="text-sm text-muted-foreground">{content.subtitle}</p>}
       </div>
-      <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 lg:grid-cols-4 gap-4 space-y-0" : ""}`}>
+      <div className={`space-y-4 ${content.layout === "two-column" ? "grid grid-cols-2 gap-4 space-y-0" : content.layout === "dashboard-grid" ? "grid grid-cols-2 gap-4 space-y-0" : ""}`}>
         {(content.sections || []).map((section: any, idx: number) => (
-          <Card key={section.id || idx} className={(content.layout === "two-column" || content.layout === "dashboard-grid") && (section.type === "table" || section.type === "listing") ? "col-span-full" : ""}>
+          <Card key={section.id || idx} className={
+            (content.layout === "two-column" || content.layout === "dashboard-grid") &&
+            (section.type === "table" || section.type === "listing" || section.spanFull === true)
+              ? "col-span-full"
+              : ""
+          }>
             <CardContent className="p-4">
               {section.title && (
                 <div className="flex items-center gap-2 mb-3">
@@ -189,32 +198,33 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
               )}
 
               {(section.type === "cards" || section.type === "stats") && section.items && (
-                <div className={`grid gap-4 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                <div className={`grid gap-3 ${section.columns === 4 ? "grid-cols-4" : section.columns === 3 ? "grid-cols-3" : section.columns === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
                   {section.items.map((item: any) => {
-                    const colorMap: Record<string, string> = {
-                      blue: "bg-blue-50 border-blue-200 dark:bg-blue-950/30 dark:border-blue-800",
-                      green: "bg-green-50 border-green-200 dark:bg-green-950/30 dark:border-green-800",
-                      amber: "bg-amber-50 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800",
-                      red: "bg-red-50 border-red-200 dark:bg-red-950/30 dark:border-red-800",
-                      purple: "bg-purple-50 border-purple-200 dark:bg-purple-950/30 dark:border-purple-800",
-                      indigo: "bg-indigo-50 border-indigo-200 dark:bg-indigo-950/30 dark:border-indigo-800",
-                      emerald: "bg-emerald-50 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800",
-                      orange: "bg-orange-50 border-orange-200 dark:bg-orange-950/30 dark:border-orange-800",
-                      cyan: "bg-cyan-50 border-cyan-200 dark:bg-cyan-950/30 dark:border-cyan-800",
-                      pink: "bg-pink-50 border-pink-200 dark:bg-pink-950/30 dark:border-pink-800",
+                    const colorMap: Record<string, { bg: string; border: string; iconBg: string; iconText: string }> = {
+                      blue:    { bg: "bg-blue-50 dark:bg-blue-950/30",    border: "border-blue-200 dark:border-blue-800",    iconBg: "bg-blue-200 dark:bg-blue-800",    iconText: "text-blue-700 dark:text-blue-200" },
+                      green:   { bg: "bg-green-50 dark:bg-green-950/30",  border: "border-green-200 dark:border-green-800",  iconBg: "bg-green-200 dark:bg-green-800",  iconText: "text-green-700 dark:text-green-200" },
+                      amber:   { bg: "bg-amber-50 dark:bg-amber-950/30",  border: "border-amber-200 dark:border-amber-800",  iconBg: "bg-amber-200 dark:bg-amber-800",  iconText: "text-amber-700 dark:text-amber-200" },
+                      red:     { bg: "bg-red-50 dark:bg-red-950/30",      border: "border-red-200 dark:border-red-800",      iconBg: "bg-red-200 dark:bg-red-800",      iconText: "text-red-700 dark:text-red-200" },
+                      purple:  { bg: "bg-purple-50 dark:bg-purple-950/30",border: "border-purple-200 dark:border-purple-800",iconBg: "bg-purple-200 dark:bg-purple-800",iconText: "text-purple-700 dark:text-purple-200" },
+                      indigo:  { bg: "bg-indigo-50 dark:bg-indigo-950/30",border: "border-indigo-200 dark:border-indigo-800",iconBg: "bg-indigo-200 dark:bg-indigo-800",iconText: "text-indigo-700 dark:text-indigo-200" },
+                      emerald: { bg: "bg-emerald-50 dark:bg-emerald-950/30",border: "border-emerald-200 dark:border-emerald-800",iconBg: "bg-emerald-200 dark:bg-emerald-800",iconText: "text-emerald-700 dark:text-emerald-200" },
+                      orange:  { bg: "bg-orange-50 dark:bg-orange-950/30",border: "border-orange-200 dark:border-orange-800",iconBg: "bg-orange-200 dark:bg-orange-800",iconText: "text-orange-700 dark:text-orange-200" },
+                      cyan:    { bg: "bg-cyan-50 dark:bg-cyan-950/30",    border: "border-cyan-200 dark:border-cyan-800",    iconBg: "bg-cyan-200 dark:bg-cyan-800",    iconText: "text-cyan-700 dark:text-cyan-200" },
+                      pink:    { bg: "bg-pink-50 dark:bg-pink-950/30",    border: "border-pink-200 dark:border-pink-800",    iconBg: "bg-pink-200 dark:bg-pink-800",    iconText: "text-pink-700 dark:text-pink-200" },
+                      teal:    { bg: "bg-teal-50 dark:bg-teal-950/30",    border: "border-teal-200 dark:border-teal-800",    iconBg: "bg-teal-200 dark:bg-teal-800",    iconText: "text-teal-700 dark:text-teal-200" },
                     };
                     const statusBadgeMap: Record<string, string> = {
-                      "success": "bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300",
+                      "success":     "bg-green-100 text-green-700 border-green-300 dark:bg-green-900/40 dark:text-green-300",
                       "in-progress": "bg-blue-100 text-blue-700 border-blue-300 dark:bg-blue-900/40 dark:text-blue-300",
-                      "warning": "bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300",
-                      "error": "bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300",
+                      "warning":     "bg-amber-100 text-amber-700 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300",
+                      "error":       "bg-red-100 text-red-700 border-red-300 dark:bg-red-900/40 dark:text-red-300",
                     };
-                    const bg = colorMap[item.color] || colorMap.blue;
+                    const c = colorMap[item.color] || colorMap.blue;
                     const badgeStyle = item.status ? (statusBadgeMap[item.status] || statusBadgeMap["in-progress"]) : null;
                     const isRichCard = item.status || item.badge || item.description || item.agent || item.subtitle;
                     if (isRichCard) {
                       return (
-                        <div key={item.id} className={`p-4 rounded-xl border-2 ${bg} flex flex-col gap-2 min-h-[120px]`}>
+                        <div key={item.id} className={`p-4 rounded-xl border-2 ${c.bg} ${c.border} flex flex-col gap-2 min-h-[120px]`}>
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex-1 min-w-0">
                               <p className="text-sm font-semibold leading-tight">{item.title}</p>
@@ -238,9 +248,14 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                       );
                     }
                     return (
-                      <div key={item.id} className={`p-4 rounded-xl border ${bg} min-h-[80px]`}>
-                        <p className="text-xs text-muted-foreground">{item.title}</p>
-                        <p className="text-lg font-bold mt-1">{item.value || "—"}</p>
+                      <div key={item.id} className={`relative p-4 rounded-xl border ${c.bg} ${c.border} min-h-[90px] overflow-hidden`}>
+                        {item.icon && (
+                          <div className={`absolute top-3 right-3 h-9 w-9 rounded-full flex items-center justify-center ${c.iconBg}`}>
+                            <BarChart3 className={`h-4 w-4 ${c.iconText}`} />
+                          </div>
+                        )}
+                        <p className="text-2xl font-bold pr-10 mt-1 leading-tight">{item.value || "—"}</p>
+                        <p className="text-xs text-muted-foreground mt-1 leading-snug pr-10">{item.title}</p>
                       </div>
                     );
                   })}
@@ -273,11 +288,50 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
                 </div>
               )}
 
-              {section.type === "chart" && (
-                <div className="h-32 bg-muted/30 rounded-md flex items-center justify-center">
-                  <PieChart className="h-8 w-8 text-muted-foreground/30" />
-                </div>
-              )}
+              {section.type === "chart" && (() => {
+                const cd = section.chartData;
+                if (cd?.labels?.length && cd?.datasets?.length) {
+                  const chartDataForRecharts = cd.labels.map((label: string, i: number) => {
+                    const point: Record<string, any> = { name: label };
+                    cd.datasets.forEach((ds: any) => { point[ds.label] = ds.data?.[i] ?? 0; });
+                    return point;
+                  });
+                  const ct = section.chartType || "bar";
+                  return (
+                    <ResponsiveContainer width="100%" height={200}>
+                      {ct === "line" || ct === "area" ? (
+                        <LineChart data={chartDataForRecharts} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                          <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                          <YAxis tick={{ fontSize: 9 }} />
+                          <RechartsTooltip contentStyle={{ fontSize: 10 }} />
+                          <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
+                          {cd.datasets.map((ds: any) => (
+                            <Line key={ds.label} type="monotone" dataKey={ds.label} stroke={ds.color || "#93c5fd"} strokeWidth={2} dot={false} />
+                          ))}
+                        </LineChart>
+                      ) : (
+                        <BarChart data={chartDataForRecharts} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                          <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                          <YAxis tick={{ fontSize: 9 }} />
+                          <RechartsTooltip contentStyle={{ fontSize: 10 }} />
+                          <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
+                          {cd.datasets.map((ds: any) => (
+                            <Bar key={ds.label} dataKey={ds.label} fill={ds.color || "#93c5fd"} radius={[3, 3, 0, 0]} maxBarSize={18} />
+                          ))}
+                        </BarChart>
+                      )}
+                    </ResponsiveContainer>
+                  );
+                }
+                return (
+                  <div className="h-36 bg-muted/30 rounded-md flex flex-col items-center justify-center gap-2">
+                    <PieChart className="h-8 w-8 text-muted-foreground/30" />
+                    <p className="text-xs text-muted-foreground">Chart</p>
+                  </div>
+                );
+              })()}
 
               {section.type === "text" && (
                 <p className="text-sm text-muted-foreground">{section.title || "Text content"}</p>
