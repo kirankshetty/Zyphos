@@ -3174,14 +3174,36 @@ Be specific and exhaustive — this description will be used to reproduce the UI
       const raw = response.choices[0]?.message?.content || "{}";
       let pageDef: any;
       try {
-        const cleaned = raw.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "").trim();
+        // Strip any markdown code fences (handles ```json, ```, and inline prose)
+        let cleaned = raw.trim();
+        // Remove leading/trailing fences
+        cleaned = cleaned.replace(/^```(?:json)?\s*/im, "").replace(/\s*```\s*$/im, "").trim();
+        // If still not parseable, extract the outermost JSON object
+        if (!cleaned.startsWith("{")) {
+          const start = cleaned.indexOf("{");
+          const end = cleaned.lastIndexOf("}");
+          if (start !== -1 && end !== -1 && end > start) {
+            cleaned = cleaned.slice(start, end + 1);
+          }
+        }
         pageDef = JSON.parse(cleaned);
       } catch {
-        return res.status(500).json({ message: "Failed to parse AI response", raw });
+        // Last resort: try to find any JSON object anywhere in the raw output
+        try {
+          const start = raw.indexOf("{");
+          const end = raw.lastIndexOf("}");
+          if (start !== -1 && end !== -1 && end > start) {
+            pageDef = JSON.parse(raw.slice(start, end + 1));
+          } else {
+            return res.status(500).json({ message: "AI did not return a recognisable page definition. Please try again." });
+          }
+        } catch {
+          return res.status(500).json({ message: "AI response could not be parsed. Please try again or simplify your prompt." });
+        }
       }
 
       if (!pageDef.name || !pageDef.content) {
-        return res.status(500).json({ message: "AI did not return a valid page definition" });
+        return res.status(500).json({ message: "AI did not return a valid page definition — missing name or content. Please try again." });
       }
 
       const companyId = await getSessionCompanyId(req);

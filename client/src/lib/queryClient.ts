@@ -15,7 +15,13 @@ async function throwIfResNotOk(res: Response) {
       throw new Error("Session expired");
     }
     const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    try {
+      const json = JSON.parse(text);
+      throw new Error(json.message || text);
+    } catch (e) {
+      if (e instanceof SyntaxError) throw new Error(`${res.status}: ${text}`);
+      throw e;
+    }
   }
 }
 
