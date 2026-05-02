@@ -4848,7 +4848,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
   app.post("/api/resource-access-mappings", requireAdmin, async (req, res) => {
     let companyId = await getSessionCompanyId(req);
-    const { resourceType, resourceId, targetType, targetId } = req.body;
+    const { resourceType, resourceId, targetType, targetId, companyId: bodyCompanyId } = req.body;
     if (!resourceType || !resourceId || !targetType || !targetId) {
       return res.status(400).json({ message: "resourceType, resourceId, targetType and targetId are required" });
     }
@@ -4859,6 +4859,11 @@ Provide a consolidated summary with key findings, recommendations, and any items
     }
     if (!validTargetTypes.includes(targetType)) {
       return res.status(400).json({ message: "Invalid target type" });
+    }
+    // Super-admin: accept explicit companyId from request body
+    if (!companyId && bodyCompanyId) {
+      const superUser = await storage.getUser(req.session.userId);
+      if (superUser) companyId = bodyCompanyId;
     }
     // Super-admin: infer company from the target role
     if (!companyId && targetType === "role" && targetId) {
@@ -4880,9 +4885,14 @@ Provide a consolidated summary with key findings, recommendations, and any items
 
   app.post("/api/resource-access-mappings/bulk", requireAdmin, async (req, res) => {
     let companyId = await getSessionCompanyId(req);
-    const { resourceType, resourceId, targets } = req.body;
+    const { resourceType, resourceId, targets, companyId: bodyCompanyId } = req.body;
     if (!resourceType || !resourceId || !Array.isArray(targets)) {
       return res.status(400).json({ message: "resourceType, resourceId and targets[] are required" });
+    }
+    // Super-admin: accept explicit companyId from request body
+    if (!companyId && bodyCompanyId) {
+      const superUser = await storage.getUser(req.session.userId);
+      if (superUser) companyId = bodyCompanyId;
     }
     // Super-admin: infer company from the first role target
     if (!companyId) {

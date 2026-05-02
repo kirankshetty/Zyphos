@@ -2,6 +2,7 @@ import { useState, useEffect, Fragment } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -479,6 +480,15 @@ export default function AccessControlPage() {
   const [resourceTab, setResourceTab] = useState<ResourceType>("orchestrator");
   const [searchQuery, setSearchQuery] = useState("");
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isSuperAdmin = user && !(user as any)._isPlatformUser;
+
+  // Super-admin company selector
+  const [adminCompanyId, setAdminCompanyId] = useState<string>("");
+  const { data: companies = [] } = useQuery<{ id: string; orgName: string }[]>({
+    queryKey: ["/api/companies"],
+    enabled: !!isSuperAdmin,
+  });
 
   // Module permissions state
   const [selectedRoleId, setSelectedRoleId] = useState<string>("");
@@ -590,13 +600,18 @@ export default function AccessControlPage() {
       const sectionsToAdd = [...selectedSectionIds].filter(id => !existingSectionMappings.some(m => m.resourceId === id));
       const sectionsToRemove = existingSectionMappings.filter(m => !selectedSectionIds.has(m.resourceId));
 
+      // For super-admins, pass the selected company ID explicitly so the
+      // backend can scope the mapping correctly (super-admins have no
+      // implicit company context).
+      const extraPayload = isSuperAdmin && adminCompanyId ? { companyId: adminCompanyId } : {};
+
       await Promise.all([
         ...pagesToAdd.map(resourceId =>
-          createMappingMutation.mutateAsync({ resourceType: "page", resourceId, targetType: "role", targetId: selectedRoleId })
+          createMappingMutation.mutateAsync({ resourceType: "page", resourceId, targetType: "role", targetId: selectedRoleId, ...extraPayload })
         ),
         ...pagesToRemove.map(m => deleteMappingMutation.mutateAsync(m.id)),
         ...sectionsToAdd.map(resourceId =>
-          createMappingMutation.mutateAsync({ resourceType: "section", resourceId, targetType: "role", targetId: selectedRoleId })
+          createMappingMutation.mutateAsync({ resourceType: "section", resourceId, targetType: "role", targetId: selectedRoleId, ...extraPayload })
         ),
         ...sectionsToRemove.map(m => deleteMappingMutation.mutateAsync(m.id)),
       ]);
@@ -678,7 +693,21 @@ export default function AccessControlPage() {
                     Select a role and configure its read, write, view, and delete access per module.
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-3 shrink-0 flex-wrap">
+                  {isSuperAdmin && (
+                    <Select value={adminCompanyId} onValueChange={setAdminCompanyId}>
+                      <SelectTrigger className="w-44" data-testid="select-admin-company">
+                        <SelectValue placeholder="Select company…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {companies.map(c => (
+                          <SelectItem key={c.id} value={c.id} data-testid={`option-company-${c.id}`}>
+                            {c.orgName}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Select value={selectedRoleId} onValueChange={v => { setSelectedRoleId(v); setPermsDirty(false); }}>
                     <SelectTrigger className="w-52" data-testid="select-role">
                       <SelectValue placeholder="Select a role…" />
@@ -693,8 +722,9 @@ export default function AccessControlPage() {
                   </Select>
                   <Button
                     onClick={savePermissions}
-                    disabled={!selectedRoleId || isSavingPerms}
+                    disabled={!selectedRoleId || isSavingPerms || (isSuperAdmin && !adminCompanyId)}
                     data-testid="button-save-permissions"
+                    title={isSuperAdmin && !adminCompanyId ? "Select a company first" : undefined}
                   >
                     <Save className="w-4 h-4 mr-2" />
                     {isSavingPerms ? "Saving…" : "Save"}
