@@ -822,10 +822,13 @@ export default function CustomPagesPage() {
     setDialogOpen(true);
   }
 
-  function openCreateFromGenerated() {
+  async function openCreateFromGenerated() {
     if (!generatedDef) return;
-    const slug = generatedDef.slug || generatedDef.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    createMutation.mutate({
+    const baseSlug = (generatedDef.slug || generatedDef.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")).replace(/-+$/, "");
+    setGenerateDialogOpen(false);
+    setGeneratedDef(null);
+
+    const payload = (slug: string) => ({
       name: generatedDef.name,
       slug,
       description: generatedDef.description || "",
@@ -837,8 +840,25 @@ export default function CustomPagesPage() {
       sourceType,
       generationPrompt: capturedGenerationPromptRef.current || undefined,
     });
-    setGenerateDialogOpen(false);
-    setGeneratedDef(null);
+
+    for (let attempt = 0; attempt <= 9; attempt++) {
+      const slug = attempt === 0 ? baseSlug : `${baseSlug}-${attempt + 1}`;
+      try {
+        const res = await apiRequest("POST", "/api/custom-pages", payload(slug));
+        const created = await res.json();
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+        toast({ title: "Page created successfully" });
+        setPendingEditorOpen(created);
+        return;
+      } catch (err: any) {
+        if (err.message?.includes("slug already exists") && attempt < 9) {
+          continue;
+        }
+        toast({ title: err.message || "Failed to create page", variant: "destructive" });
+        return;
+      }
+    }
   }
 
   function saveEdits() {
