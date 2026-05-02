@@ -3203,18 +3203,23 @@ ACTIONS (for any section type):
 - "actions": array of { "id", "label", "variant": "default"|"outline"|"destructive"|"secondary", "icon" }
 
 LAYOUT RULES FOR DASHBOARD-GRID:
-- Sections with "spanFull": true will span the full width — use for the KPI stats row
-- Sections with "spanFull": false sit side-by-side — use for chart + side panel pairs
-- Example structure for a dashboard like the screenshot:
+- Sections with "spanFull": true will span the full width
+- Sections with "spanFull": false sit side-by-side in a 2-column grid
+- Example A — dashboard with KPIs + chart + sidebar stats:
   1. { type: "stats", spanFull: true, columns: 4, items: [4 KPI cards] }
   2. { type: "chart", spanFull: false, chartType: "grouped-bar", chartData: {...} }
-  3. { type: "stats", spanFull: false, columns: 1, title: "Gender Ratio", items: [{Male},{Female},{Others}] }
-  4. { type: "stats", spanFull: false, columns: 2, title: "Celebrations", items: [{Birthdays},{Anniversaries}] }
+  3. { type: "stats", spanFull: false, columns: 1, title: "Gender Ratio", items: [...] }
+- Example B — list page with filter bar + employee rows + right sidebar:
+  1. { type: "actions", spanFull: true, title: "Timesheet Requests", actions: [{label:"Request History"}] }
+  2. { type: "list", spanFull: false, title: "Employee List", filters: [...], items: [7 employee rows with name+initials+subtitle+meta] }
+  3. { type: "chart", spanFull: false, title: "Hours by Team", chartType: "pie", chartData: {...} }
 
 DESIGN RULES:
+- For list pages (rows of people/records + optional right sidebar): use "dashboard-grid" with the list section spanFull:false and sidebar section(s) spanFull:false
 - For command-centre pages: use "single-column", group cards in ONE "cards" section with 2 columns
 - For dashboards: use "dashboard-grid" with spanFull to control layout
-- Always extract EXACT numbers, labels, and colors from the image — no guessing or placeholder values
+- Always extract EXACT numbers, names, labels, and colors — no placeholder values
+- List items MUST include ALL visible rows (include every person/record shown in the screenshot)
 - Chart datasets MUST reflect the actual number of series visible in the legend
 
 Available AI Agents: ${JSON.stringify(allAgents.map(a => ({ id: a.id, name: a.name, module: a.module })))}
