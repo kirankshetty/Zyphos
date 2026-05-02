@@ -3046,8 +3046,9 @@ Ticket Details:
 
       const openai = getOpenAIClient();
 
-      // ── Figma API fetch ──────────────────────────────────────────────────────
+      // ── Figma → rendered PNG → base64 (feeds straight into the vision flow) ──
       let figmaContext = "";
+      let figmaImageBase64: string | null = null;
       if (figmaUrl) {
         const parsed = parseFigmaUrl(figmaUrl);
         if (!parsed) {
@@ -3058,54 +3059,65 @@ Ticket Details:
           return res.status(500).json({ message: "Figma integration is not configured. Please add your FIGMA_ACCESS_TOKEN secret." });
         }
         try {
-          // Fetch the relevant node(s) — if nodeId given fetch just that node, else fetch the full file
-          const figmaApiUrl = parsed.nodeId
-            ? `https://api.figma.com/v1/files/${parsed.fileKey}/nodes?ids=${encodeURIComponent(parsed.nodeId)}`
-            : `https://api.figma.com/v1/files/${parsed.fileKey}?depth=5`;
+          let nodeId = parsed.nodeId;
 
-          const figmaRes = await fetch(figmaApiUrl, {
-            headers: { "X-Figma-Token": figmaToken },
-          });
-          if (!figmaRes.ok) {
-            const errText = await figmaRes.text();
-            console.error("[page-gen] Figma API error:", figmaRes.status, errText.slice(0, 300));
-            if (figmaRes.status === 403) {
-              return res.status(400).json({ message: "Could not access this Figma file. Make sure the file is shared and your Figma token has read access." });
+          // If no specific node-id, discover the first FRAME on the first page
+          if (!nodeId) {
+            const fileRes = await fetch(`https://api.figma.com/v1/files/${parsed.fileKey}?depth=2`, {
+              headers: { "X-Figma-Token": figmaToken },
+            });
+            if (!fileRes.ok) {
+              const errText = await fileRes.text();
+              if (fileRes.status === 403) return res.status(400).json({ message: "Could not access this Figma file. Make sure the file is set to 'Anyone with the link can view' and your token has read access." });
+              return res.status(400).json({ message: `Figma API error ${fileRes.status}: ${errText.slice(0, 200)}` });
             }
-            return res.status(400).json({ message: `Figma API returned ${figmaRes.status}. Check the URL and token.` });
+            const fileData = await fileRes.json();
+            const firstPage = fileData.document?.children?.[0];
+            const firstFrame = firstPage?.children?.find((n: any) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "SECTION");
+            if (firstFrame) {
+              nodeId = firstFrame.id; // e.g. "1:2"
+              console.log(`[page-gen] Auto-selected node: ${firstFrame.name} (${nodeId})`);
+            } else {
+              // Fall back to the first page node itself
+              nodeId = firstPage?.id;
+            }
           }
-          const figmaData = await figmaRes.json();
 
-          // Extract the root node(s) to summarise
-          let rootNodes: any[] = [];
-          if (parsed.nodeId && figmaData.nodes) {
-            rootNodes = Object.values(figmaData.nodes).map((n: any) => n.document).filter(Boolean);
-          } else if (figmaData.document) {
-            rootNodes = figmaData.document.children || [];
+          if (!nodeId) {
+            return res.status(400).json({ message: "Could not find a frame in this Figma file. Please add ?node-id=... to the URL to specify a frame." });
           }
 
-          const summaryLines = rootNodes.slice(0, 5).map((n: any) => summariseFigmaNode(n, 0));
-          figmaContext = summaryLines.join("\n\n");
-          console.log(`[page-gen] Figma fetch OK — ${figmaContext.length} chars of design context`);
+          // Render the node as PNG via Figma Images API
+          const imgApiUrl = `https://api.figma.com/v1/images/${parsed.fileKey}?ids=${encodeURIComponent(nodeId)}&format=png&scale=2`;
+          const imgRes = await fetch(imgApiUrl, { headers: { "X-Figma-Token": figmaToken } });
+          if (!imgRes.ok) {
+            return res.status(400).json({ message: `Figma could not render this frame (${imgRes.status}). Try specifying a different node-id in the URL.` });
+          }
+          const imgData = await imgRes.json();
+          const pngUrl = imgData.images?.[nodeId] || Object.values(imgData.images || {})[0] as string;
+          if (!pngUrl) {
+            return res.status(400).json({ message: "Figma returned no rendered image for this frame. Please check the URL." });
+          }
+
+          // Download the PNG and convert to base64 for GPT-4o vision
+          const pngRes = await fetch(pngUrl);
+          if (!pngRes.ok) throw new Error(`PNG download failed: ${pngRes.status}`);
+          const pngBuffer = await pngRes.arrayBuffer();
+          figmaImageBase64 = `data:image/png;base64,${Buffer.from(pngBuffer).toString("base64")}`;
+          console.log(`[page-gen] Figma rendered PNG: ${(pngBuffer.byteLength / 1024).toFixed(0)} KB → feeding to GPT-4o vision`);
+
         } catch (fetchErr: any) {
           console.error("[page-gen] Figma fetch exception:", fetchErr.message);
-          return res.status(500).json({ message: "Failed to fetch the Figma file. Please check the URL and try again." });
+          return res.status(500).json({ message: `Failed to fetch the Figma design: ${fetchErr.message}` });
         }
       }
       // ─────────────────────────────────────────────────────────────────────────
 
+      // The effective image is the uploaded screenshot OR the Figma-rendered PNG
+      const effectiveImage = imageBase64 || figmaImageBase64;
+
       const systemContent = `You are an expert UI/UX designer replicating business application interfaces with pixel-perfect fidelity, equivalent to UX Pilot quality.
-${figmaContext ? `
-=== FIGMA DESIGN TREE ===
-The following is the real component/layer tree extracted from the Figma file via the Figma API.
-Use it to understand the exact layout, text labels, colors, and section structure of the design.
-
-${figmaContext}
-
-=== JSON GENERATION PHASE ===
-Based on the Figma design tree above, generate the page definition JSON.
-` : ""}
-${imageBase64 ? `
+${effectiveImage ? `
 === IMAGE ANALYSIS PHASE (do this mentally before generating JSON) ===
 Before generating any JSON, carefully analyse EVERY visual element in the provided screenshot:
 
@@ -3198,23 +3210,12 @@ Available Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w
 Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
       const userContent: any[] = [];
-      if (imageBase64) {
-        userContent.push({
-          type: "text",
-          text: prompt
-            ? `${prompt}\n\nAnalyse the screenshot carefully and generate the page definition JSON.`
-            : "Analyse the screenshot carefully and generate the page definition JSON.",
-        });
-        userContent.push({
-          type: "image_url",
-          image_url: { url: imageBase64, detail: "high" },
-        });
-      } else if (figmaContext) {
-        // Figma design tree is already in the system prompt — just add optional user hint
-        const userHint = prompt
-          ? `Generate the page definition JSON based on the Figma design tree above. Additional context: ${prompt}`
-          : "Generate the page definition JSON based on the Figma design tree above.";
-        userContent.push({ type: "text", text: userHint });
+      if (effectiveImage) {
+        const imagePrompt = figmaImageBase64
+          ? (prompt ? `${prompt}\n\nThis is a rendered screenshot of the Figma design. Analyse it carefully and generate the page definition JSON.` : "This is a rendered screenshot of the Figma design. Analyse it carefully and generate the page definition JSON.")
+          : (prompt ? `${prompt}\n\nAnalyse the screenshot carefully and generate the page definition JSON.` : "Analyse the screenshot carefully and generate the page definition JSON.");
+        userContent.push({ type: "text", text: imagePrompt });
+        userContent.push({ type: "image_url", image_url: { url: effectiveImage, detail: "high" } });
       } else {
         userContent.push({ type: "text", text: prompt || "Generate a page definition." });
       }
@@ -3226,7 +3227,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
           { role: "user", content: userContent },
         ] as any,
         max_tokens: 16000,
-        temperature: imageBase64 ? 0.1 : 0.3,
+        temperature: effectiveImage ? 0.1 : 0.3,
       });
 
       const choice = response.choices[0];
