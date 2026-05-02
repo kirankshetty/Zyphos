@@ -2838,9 +2838,40 @@ Ticket Details:
   });
 
   app.get("/api/custom-pages/published", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
-    const pages = await storage.getPublishedCustomPages(companyId);
-    res.json(pages);
+    // Super-admins / admin users: return all published pages scoped to their company (or all if null)
+    const superAdmin = req.session.userId ? await storage.getUser(req.session.userId) : null;
+    if (superAdmin) {
+      const companyId = await getSessionCompanyId(req);
+      const pages = await storage.getPublishedCustomPages(companyId);
+      return res.json(pages);
+    }
+
+    // Platform users: return company-owned pages + global pages they have access to via mappings
+    const platformUser = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
+    if (!platformUser || !platformUser.companyId) return res.json([]);
+
+    const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+    const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
+    const userRoleIds = userRoleRows.map((r: any) => r.roleId);
+    const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
+    const allGlobalPublished = await storage.getPublishedCustomPages();
+    const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
+    const subscribedGlobalPages = globalPages.filter((page: any) => {
+      const mappingsForPage = pageMappings.filter((m: any) => m.resourceId === page.id);
+      if (mappingsForPage.length === 0) return false;
+      return mappingsForPage.some((m: any) =>
+        (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+        (m.targetType === "user" && m.targetId === platformUser.id)
+      );
+    });
+
+    const seen = new Set<string>();
+    const result = [...companyOwnedPages, ...subscribedGlobalPages].filter((p: any) => {
+      if (seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+    res.json(result);
   });
 
   app.get("/api/my-pages", async (req, res) => {
