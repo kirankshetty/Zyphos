@@ -3176,14 +3176,30 @@ Each item:
 - For simple KPI cards: omit status/badge/description/agent fields
 - For rich monitoring cards: include "subtitle", "value" (status text), "description", "status" ("success"|"in-progress"|"warning"|"error"), "badge", "agent"
 
-CHART SECTIONS (type "chart") — CRITICAL NEW FIELDS:
-- "chartType": "bar" | "grouped-bar" | "line" | "area" | "pie"
-- "chartData": object with:
-  - "labels": array of strings — EXACT x-axis labels from the screenshot (time labels, categories, etc.)
-  - "datasets": array of dataset objects, one per series/legend item:
-    - "label": string — EXACT legend label text from screenshot
-    - "color": hex color string matching the bar/line color in the chart (e.g. "#93c5fd" for light blue, "#fca5a5" for light pink, "#86efac" for light green, "#c4b5fd" for light purple, "#fdba74" for light orange)
-    - "data": array of numbers — approximate values for each label point, read from the chart bars/lines
+CHART SECTIONS (type "chart") — CRITICAL FIELDS:
+- "chartType": "bar" | "grouped-bar" | "line" | "area" | "pie" | "bar-horizontal"
+  * Use "pie" for donut/pie charts (Hours by Team, category breakdowns)
+  * Use "bar-horizontal" for horizontal bar charts (Hours by Project, ranked lists)
+  * Use "bar" or "grouped-bar" for vertical bar charts
+  * Use "line" or "area" for time-series trends
+
+BAR / LINE / AREA charts — "chartData":
+  - "labels": array of strings — EXACT x-axis labels (time labels, categories)
+  - "datasets": array of series objects:
+    - "label": EXACT legend label text
+    - "color": hex color (e.g. "#93c5fd" blue, "#fca5a5" pink, "#86efac" green, "#c4b5fd" purple, "#fdba74" orange)
+    - "data": array of numbers, one per label
+
+PIE / DONUT charts — "chartData":
+  - "labels": array of slice name strings (e.g. ["Development Team","Production Team","Quality Control Team"])
+  - "datasets": array with ONE object: { "label": chart title, "data": [number per slice], "colors": [hex per slice] }
+  - Example: { "labels":["Dev","Prod","QC"], "datasets":[{"label":"Hours","data":[15,15,8],"colors":["#c4b5fd","#93c5fd","#fca5a5"]}] }
+  - "centerLabel": optional string shown in center of donut (e.g. "38 HOURS")
+
+HORIZONTAL BAR charts (chartType "bar-horizontal") — "chartData":
+  - "labels": array of strings — EXACT y-axis category names (project names, employee names, etc.)
+  - "datasets": array with ONE object: { "label": legend text, "data": [bar length per label], "color": hex }
+  - Example: { "labels":["EcoHive Server","Mind Made Design","KRK Website Revamp","ERP Website","Project Titan"], "datasets":[{"label":"Hours","data":[88,40,75,8,100],"color":"#1e3a5f"}] }
 
 LIST SECTION (type "list") — for record rows with avatars:
 - "filters": optional array of dropdown filters shown above the list: { "id", "label", "defaultValue" }

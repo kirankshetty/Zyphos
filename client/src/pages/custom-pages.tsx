@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   BarChart, Bar, LineChart, Line,
+  PieChart as RechartsPieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer,
 } from "recharts";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -360,41 +361,120 @@ function PagePreview({ content, eventBindings }: { content: any; eventBindings: 
 
               {section.type === "chart" && (() => {
                 const cd = section.chartData;
-                if (cd?.labels?.length && cd?.datasets?.length) {
-                  const chartDataForRecharts = cd.labels.map((label: string, i: number) => {
+                const ct = section.chartType || "bar";
+
+                // ── PIE / DONUT ──────────────────────────────────────────────
+                if (ct === "pie" && cd?.labels?.length && cd?.datasets?.length) {
+                  const ds0 = cd.datasets[0];
+                  const DEFAULT_COLORS = ["#c4b5fd","#93c5fd","#fca5a5","#86efac","#fdba74","#f9a8d4","#6ee7b7"];
+                  const pieData = cd.labels.map((label: string, i: number) => ({
+                    name: label,
+                    value: ds0.data?.[i] ?? 10,
+                    color: (ds0.colors?.[i]) || DEFAULT_COLORS[i % DEFAULT_COLORS.length],
+                  }));
+                  const total = section.centerLabel || pieData.reduce((s: number, d: any) => s + d.value, 0);
+                  return (
+                    <div>
+                      <div className="relative">
+                        <ResponsiveContainer width="100%" height={170}>
+                          <RechartsPieChart>
+                            <Pie data={pieData} cx="50%" cy="50%" innerRadius={48} outerRadius={72}
+                              paddingAngle={2} dataKey="value" startAngle={90} endAngle={-270}>
+                              {pieData.map((entry: any, i: number) => (
+                                <Cell key={i} fill={entry.color} />
+                              ))}
+                            </Pie>
+                            <RechartsTooltip contentStyle={{ fontSize: 10 }} formatter={(v: any, n: any) => [v, n]} />
+                          </RechartsPieChart>
+                        </ResponsiveContainer>
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <div className="text-center">
+                            <p className="text-base font-bold leading-none">{typeof total === "number" ? total : String(total).replace(/\s*HOURS\s*/i, "")}</p>
+                            <p className="text-[9px] text-muted-foreground mt-0.5">HOURS</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 px-1">
+                        {pieData.map((d: any, i: number) => (
+                          <div key={i} className="flex items-center gap-1">
+                            <div className="h-2 w-2 rounded-sm shrink-0" style={{ backgroundColor: d.color }} />
+                            <span className="text-[9px] text-muted-foreground">{d.name}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                }
+
+                // ── HORIZONTAL BAR ────────────────────────────────────────────
+                if (ct === "bar-horizontal" && cd?.labels?.length && cd?.datasets?.length) {
+                  const hData = cd.labels.map((label: string, i: number) => {
                     const point: Record<string, any> = { name: label };
                     cd.datasets.forEach((ds: any) => { point[ds.label] = ds.data?.[i] ?? 0; });
                     return point;
                   });
-                  const ct = section.chartType || "bar";
+                  const hHeight = Math.max(120, cd.labels.length * 32 + 20);
                   return (
-                    <ResponsiveContainer width="100%" height={200}>
-                      {ct === "line" || ct === "area" ? (
-                        <LineChart data={chartDataForRecharts} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                          <XAxis dataKey="name" tick={{ fontSize: 9 }} />
-                          <YAxis tick={{ fontSize: 9 }} />
-                          <RechartsTooltip contentStyle={{ fontSize: 10 }} />
-                          <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
-                          {cd.datasets.map((ds: any) => (
-                            <Line key={ds.label} type="monotone" dataKey={ds.label} stroke={ds.color || "#93c5fd"} strokeWidth={2} dot={false} />
-                          ))}
-                        </LineChart>
-                      ) : (
-                        <BarChart data={chartDataForRecharts} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                          <XAxis dataKey="name" tick={{ fontSize: 9 }} />
-                          <YAxis tick={{ fontSize: 9 }} />
-                          <RechartsTooltip contentStyle={{ fontSize: 10 }} />
-                          <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
-                          {cd.datasets.map((ds: any) => (
-                            <Bar key={ds.label} dataKey={ds.label} fill={ds.color || "#93c5fd"} radius={[3, 3, 0, 0]} maxBarSize={18} />
-                          ))}
-                        </BarChart>
-                      )}
+                    <ResponsiveContainer width="100%" height={hHeight}>
+                      <BarChart data={hData} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" horizontal={false} />
+                        <XAxis type="number" tick={{ fontSize: 9 }} />
+                        <YAxis type="category" dataKey="name" tick={{ fontSize: 9 }} width={110} />
+                        <RechartsTooltip contentStyle={{ fontSize: 10 }} />
+                        {cd.datasets.map((ds: any) => (
+                          <Bar key={ds.label} dataKey={ds.label} fill={ds.color || "#1e3a5f"} radius={[0, 3, 3, 0]} maxBarSize={14} />
+                        ))}
+                      </BarChart>
                     </ResponsiveContainer>
                   );
                 }
+
+                // ── LINE / AREA ────────────────────────────────────────────────
+                if ((ct === "line" || ct === "area") && cd?.labels?.length && cd?.datasets?.length) {
+                  const lineData = cd.labels.map((label: string, i: number) => {
+                    const point: Record<string, any> = { name: label };
+                    cd.datasets.forEach((ds: any) => { point[ds.label] = ds.data?.[i] ?? 0; });
+                    return point;
+                  });
+                  return (
+                    <ResponsiveContainer width="100%" height={200}>
+                      <LineChart data={lineData} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <RechartsTooltip contentStyle={{ fontSize: 10 }} />
+                        <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
+                        {cd.datasets.map((ds: any) => (
+                          <Line key={ds.label} type="monotone" dataKey={ds.label} stroke={ds.color || "#93c5fd"} strokeWidth={2} dot={false} />
+                        ))}
+                      </LineChart>
+                    </ResponsiveContainer>
+                  );
+                }
+
+                // ── VERTICAL BAR (default) ────────────────────────────────────
+                if (cd?.labels?.length && cd?.datasets?.length) {
+                  const barData = cd.labels.map((label: string, i: number) => {
+                    const point: Record<string, any> = { name: label };
+                    cd.datasets.forEach((ds: any) => { point[ds.label] = ds.data?.[i] ?? 0; });
+                    return point;
+                  });
+                  return (
+                    <ResponsiveContainer width="100%" height={200}>
+                      <BarChart data={barData} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <RechartsTooltip contentStyle={{ fontSize: 10 }} />
+                        <Legend iconSize={8} wrapperStyle={{ fontSize: 9 }} />
+                        {cd.datasets.map((ds: any) => (
+                          <Bar key={ds.label} dataKey={ds.label} fill={ds.color || "#93c5fd"} radius={[3, 3, 0, 0]} maxBarSize={18} />
+                        ))}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  );
+                }
+
                 return (
                   <div className="h-36 bg-muted/30 rounded-md flex flex-col items-center justify-center gap-2">
                     <PieChart className="h-8 w-8 text-muted-foreground/30" />
