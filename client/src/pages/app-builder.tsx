@@ -16,7 +16,7 @@ import {
   AlertTriangle, AppWindow, Users, BarChart3, Briefcase,
   Package, Hammer, Eye, Share2, XCircle, Plus,
   CalendarDays, ShoppingCart, Truck, HeartPulse, BookOpen,
-  Clock, Settings, Globe, Zap, Pencil, Wand2,
+  Clock, Settings, Globe, Zap, Pencil, Wand2, Headphones,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -72,10 +72,10 @@ type AppPlan = {
 };
 
 const EXAMPLE_PROMPTS = [
-  "Leave management app with approval workflows, leave balance tracking, and team calendar",
-  "Inventory management system with stock tracking, supplier orders, and low-stock alerts",
-  "Customer support portal with ticket management, SLA tracking, and agent performance dashboard",
-  "Project management tool with task tracking, team workload view, and milestone reporting",
+  { label: "Leave management app with approval workflows, leave balance tracking, and team calendar", icon: CalendarDays, color: "text-blue-600 dark:text-blue-400" },
+  { label: "Inventory management system with stock tracking, supplier orders, and low-stock alerts", icon: Package, color: "text-amber-600 dark:text-amber-400" },
+  { label: "Customer support portal with ticket management, SLA tracking, and agent performance dashboard", icon: Headphones, color: "text-violet-600 dark:text-violet-400" },
+  { label: "Project management tool with task tracking, team workload view, and milestone reporting", icon: BarChart3, color: "text-emerald-600 dark:text-emerald-400" },
 ];
 
 export default function AppBuilderPage() {
@@ -275,381 +275,323 @@ export default function AppBuilderPage() {
     allPages.filter(p => (app.pageIds ?? []).includes(p.id));
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-8">
-      {/* Header */}
-      <div className="flex items-start gap-4">
-        <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-          <Hammer className="h-6 w-6 text-primary" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">App Builder</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">
-            Describe your app in plain language — Zyphos will create the AI Agents, Workflows, and Pages automatically.
-          </p>
-        </div>
-      </div>
+    <div className="min-h-screen bg-background flex flex-col" data-testid="page-app-builder">
 
       {/* ── PHASE: PROMPT ─────────────────────────────────────────────── */}
       {phase === "prompt" && (
-        <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-primary" />
-                Describe Your App
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
+        <div className="flex-1 flex flex-col items-center justify-start px-4 pt-12 pb-8">
+          <div className="w-full max-w-2xl space-y-8 animate-in fade-in duration-500">
+
+            {/* Hero */}
+            <div className="text-center space-y-1">
+              <div className="flex items-center justify-center mb-3">
+                <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center shadow-lg">
+                  <Hammer className="h-6 w-6 text-primary-foreground" />
+                </div>
+              </div>
+              <h1 className="text-3xl font-bold tracking-tight" data-testid="text-app-builder-title">
+                What app do you want to build?
+              </h1>
+              <p className="text-muted-foreground text-sm">
+                Describe your app in plain language — Zyphos creates the AI Agents, Workflows, and Pages automatically.
+              </p>
+            </div>
+
+            {/* Input container */}
+            <div className="rounded-2xl border-2 border-primary/30 focus-within:border-primary bg-card shadow-sm transition-colors">
               <Textarea
                 data-testid="input-app-prompt"
                 placeholder="e.g. A leave management app where employees apply for leave, managers approve, and HR tracks balances and team calendars..."
-                className="min-h-[140px] resize-none text-sm"
+                className="border-0 shadow-none rounded-2xl resize-none text-base min-h-[110px] focus-visible:ring-0 bg-transparent pt-4 px-4"
                 value={prompt}
                 onChange={e => setPrompt(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && prompt.trim() && !planMutation.isPending) planMutation.mutate(prompt); }}
               />
-              <Button
-                data-testid="button-plan-app"
-                className="w-full"
-                disabled={!prompt.trim() || planMutation.isPending}
-                onClick={() => planMutation.mutate(prompt)}
-              >
-                {planMutation.isPending ? (
-                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Planning your app…</>
-                ) : (
-                  <><Sparkles className="h-4 w-4 mr-2" /> Plan My App</>
-                )}
-              </Button>
-            </CardContent>
-          </Card>
+              <div className="flex items-center justify-between px-4 py-3 border-t border-border/50">
+                <span className="text-xs text-muted-foreground">Press Ctrl+Enter to plan</span>
+                <Button
+                  data-testid="button-plan-app"
+                  size="sm"
+                  className="rounded-xl"
+                  disabled={!prompt.trim() || planMutation.isPending}
+                  onClick={() => planMutation.mutate(prompt)}
+                >
+                  {planMutation.isPending ? (
+                    <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Planning…</>
+                  ) : (
+                    <><Sparkles className="h-3.5 w-3.5 mr-1.5" /> Plan My App</>
+                  )}
+                </Button>
+              </div>
+            </div>
 
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Examples</p>
-            {EXAMPLE_PROMPTS.map((ex, i) => (
-              <button
-                key={i}
-                data-testid={`button-example-prompt-${i}`}
-                onClick={() => setPrompt(ex)}
-                className="w-full text-left text-xs p-3 rounded-lg border bg-muted/30 hover:bg-muted/60 transition-colors text-muted-foreground hover:text-foreground"
-              >
-                {ex}
-              </button>
-            ))}
+            {/* Example prompts */}
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Try an example</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {EXAMPLE_PROMPTS.map((ex, i) => (
+                  <button
+                    key={i}
+                    data-testid={`button-example-prompt-${i}`}
+                    onClick={() => setPrompt(ex.label)}
+                    className="flex items-center gap-2.5 text-left p-3 rounded-xl border border-border hover:border-primary/40 hover:bg-muted/50 transition-all group"
+                  >
+                    <ex.icon className={`h-4 w-4 shrink-0 ${ex.color}`} />
+                    <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors line-clamp-2">{ex.label}</span>
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground ml-auto shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
+
+          {/* Existing apps section — shown below the hero */}
+          {builtApps.length > 0 && (
+            <div className="w-full max-w-2xl mt-12 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-sm flex items-center gap-2 text-muted-foreground uppercase tracking-wide">
+                  <Layers className="h-4 w-4" />
+                  Custom Apps ({builtApps.length})
+                </h2>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {builtApps.map(app => {
+                  const pages = appPages(app);
+                  return (
+                    <div key={app.id} className="group rounded-xl border border-border hover:border-primary/40 bg-card p-4 transition-all hover:shadow-sm" data-testid={`card-app-${app.id}`}>
+                      <div className="flex items-start gap-3 mb-3">
+                        <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                          <AppIcon icon={app.icon} className="h-4.5 w-4.5 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-semibold text-sm truncate">{app.name}</p>
+                          <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{app.description}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1 mb-3">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900">
+                          <Bot className="h-2.5 w-2.5" />{(app.agentIds ?? []).length} agents
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/30 text-violet-700 dark:text-violet-300 border border-violet-100 dark:border-violet-900">
+                          <GitBranch className="h-2.5 w-2.5" />{(app.workflowIds ?? []).length} workflows
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-900">
+                          <FileText className="h-2.5 w-2.5" />{(app.pageIds ?? []).length} pages
+                        </span>
+                      </div>
+
+                      {pages.length > 0 && (
+                        <div className="space-y-0.5 mb-3">
+                          {pages.slice(0, 2).map(pg => (
+                            <Link key={pg.id} href={`/pages/${pg.slug}`}>
+                              <div className="flex items-center gap-1.5 text-xs text-primary hover:underline py-0.5 cursor-pointer">
+                                <ChevronRight className="h-3 w-3" />
+                                {pg.name}
+                              </div>
+                            </Link>
+                          ))}
+                          {pages.length > 2 && (
+                            <p className="text-xs text-muted-foreground pl-4">+{pages.length - 2} more</p>
+                          )}
+                        </div>
+                      )}
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full h-7 text-xs border-primary/30 text-primary hover:bg-primary/5 mb-1.5"
+                        data-testid={`button-enhance-app-${app.id}`}
+                        onClick={() => { setEnhanceApp(app); setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceSteps([]); setEnhanceResult(null); }}
+                      >
+                        <Wand2 className="h-3 w-3 mr-1.5" />
+                        Enhance with AI
+                      </Button>
+
+                      <div className="flex gap-1.5">
+                        <Button size="sm" variant="outline" className="flex-1 h-7 text-xs" data-testid={`button-edit-app-${app.id}`}
+                          onClick={() => { setEditTarget(app); setEditForm({ name: app.name, description: app.description ?? "", icon: app.icon ?? "AppWindow", status: app.status ?? "active" }); }}>
+                          <Pencil className="h-3 w-3 mr-1" />Edit
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-xs" data-testid={`button-share-app-${app.id}`}
+                          onClick={() => { setShareDialogApp(app); setShareUsers((app.accessibleTo ?? []).join(", ")); }}>
+                          <Share2 className="h-3 w-3 mr-1" />Share
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-xs text-destructive hover:text-destructive" data-testid={`button-delete-app-${app.id}`}
+                          onClick={() => setDeleteTarget(app)}>
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ── PHASE: PLAN REVIEW ────────────────────────────────────────── */}
       {phase === "plan" && plan && (
-        <div className="space-y-5">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-lg">Review App Plan</h2>
-            <Button variant="outline" size="sm" onClick={reset} data-testid="button-plan-reset">
-              Start Over
-            </Button>
-          </div>
+        <div className="flex-1 flex flex-col items-center px-4 pt-10 pb-8">
+          <div className="w-full max-w-2xl space-y-5 animate-in fade-in duration-300">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-xl">Review Your App Plan</h2>
+              <Button variant="outline" size="sm" onClick={reset} data-testid="button-plan-reset">Start Over</Button>
+            </div>
 
-          {/* App info */}
-          <Card>
-            <CardContent className="pt-5 flex items-start gap-4">
-              <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-                <AppIcon icon={plan.icon} className="h-6 w-6 text-primary" />
+            {/* App identity */}
+            <div className="flex items-start gap-4 p-4 rounded-2xl border border-border bg-card">
+              <div className="h-12 w-12 rounded-xl bg-primary flex items-center justify-center shrink-0 shadow-sm">
+                <AppIcon icon={plan.icon} className="h-6 w-6 text-primary-foreground" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="font-semibold text-lg leading-tight">{plan.appName}</p>
-                <p className="text-sm text-muted-foreground mt-1">{plan.description}</p>
-                <Badge variant="secondary" className="mt-2 text-xs">{plan.slug}</Badge>
+                <p className="font-bold text-lg leading-tight">{plan.appName}</p>
+                <p className="text-sm text-muted-foreground mt-0.5">{plan.description}</p>
+                <Badge variant="secondary" className="mt-2 text-xs font-mono">{plan.slug}</Badge>
               </div>
-            </CardContent>
-          </Card>
+            </div>
 
-          <div className="grid gap-4 md:grid-cols-3">
-            {/* Agents */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Bot className="h-4 w-4 text-blue-500" />
-                  AI Agents
-                  <Badge className="ml-auto text-xs" variant="secondary">{plan.agents?.length ?? 0}</Badge>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+            {/* Artifacts grid */}
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="rounded-xl border border-blue-100 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/20 p-3">
+                <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-2 flex items-center gap-1.5">
+                  <Bot className="h-3.5 w-3.5" /> AI Agents
+                  <span className="ml-auto bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-full px-1.5 text-[10px] font-bold">{plan.agents?.length ?? 0}</span>
+                </p>
                 {(plan.agents ?? []).map((a, i) => (
-                  <div key={i} className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900">
-                    <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 truncate">{a.name}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{a.description}</p>
+                  <div key={i} className="py-1 border-t border-blue-100 dark:border-blue-900/50 first:border-0">
+                    <p className="text-xs font-medium text-blue-800 dark:text-blue-200 truncate">{a.name}</p>
+                    <p className="text-[11px] text-muted-foreground line-clamp-1">{a.description}</p>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-
-            {/* Workflows */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <GitBranch className="h-4 w-4 text-violet-500" />
-                  Workflows
-                  <Badge className="ml-auto text-xs" variant="secondary">{plan.workflows?.length ?? 0}</Badge>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+              </div>
+              <div className="rounded-xl border border-violet-100 dark:border-violet-900 bg-violet-50/60 dark:bg-violet-950/20 p-3">
+                <p className="text-xs font-semibold text-violet-700 dark:text-violet-300 mb-2 flex items-center gap-1.5">
+                  <GitBranch className="h-3.5 w-3.5" /> Workflows
+                  <span className="ml-auto bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300 rounded-full px-1.5 text-[10px] font-bold">{plan.workflows?.length ?? 0}</span>
+                </p>
                 {(plan.workflows ?? []).map((w, i) => (
-                  <div key={i} className="p-2.5 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900">
-                    <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">{w.name}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{w.description}</p>
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {(w.agentNames ?? []).map((n, j) => (
-                        <span key={j} className="text-[10px] px-1.5 py-0.5 bg-violet-100 dark:bg-violet-900/40 text-violet-600 dark:text-violet-300 rounded">
-                          {n.replace(/_Agent$/, "")}
-                        </span>
-                      ))}
-                    </div>
+                  <div key={i} className="py-1 border-t border-violet-100 dark:border-violet-900/50 first:border-0">
+                    <p className="text-xs font-medium text-violet-800 dark:text-violet-200 truncate">{w.name}</p>
+                    <p className="text-[11px] text-muted-foreground line-clamp-1">{w.description}</p>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-
-            {/* Pages */}
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-emerald-500" />
-                  Pages
-                  <Badge className="ml-auto text-xs" variant="secondary">{plan.pages?.length ?? 0}</Badge>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
+              </div>
+              <div className="rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-3">
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-2 flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5" /> Pages
+                  <span className="ml-auto bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 rounded-full px-1.5 text-[10px] font-bold">{plan.pages?.length ?? 0}</span>
+                </p>
                 {(plan.pages ?? []).map((pg, i) => (
-                  <div key={i} className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900">
-                    <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">{pg.name}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{pg.description}</p>
+                  <div key={i} className="py-1 border-t border-emerald-100 dark:border-emerald-900/50 first:border-0">
+                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200 truncate">{pg.name}</p>
+                    <p className="text-[11px] text-muted-foreground line-clamp-1">{pg.description}</p>
                   </div>
                 ))}
-              </CardContent>
-            </Card>
-          </div>
+              </div>
+            </div>
 
-          <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            This will create {plan.agents?.length ?? 0} AI agent(s), {plan.workflows?.length ?? 0} workflow(s), and {plan.pages?.length ?? 0} page(s). Credit charges apply.
-          </div>
+            <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              This will create {plan.agents?.length ?? 0} agent(s), {plan.workflows?.length ?? 0} workflow(s), and {plan.pages?.length ?? 0} page(s). Credit charges apply.
+            </div>
 
-          <div className="flex gap-3">
-            <Button
-              data-testid="button-build-app"
-              className="flex-1"
-              onClick={() => buildMutation.mutate(plan)}
-              disabled={buildMutation.isPending}
-            >
-              <Hammer className="h-4 w-4 mr-2" />
-              Build App Now
-            </Button>
-            <Button variant="outline" onClick={reset} data-testid="button-cancel-plan">
-              Cancel
-            </Button>
+            <div className="flex gap-3">
+              <Button data-testid="button-build-app" className="flex-1 rounded-xl" onClick={() => buildMutation.mutate(plan)} disabled={buildMutation.isPending}>
+                <Hammer className="h-4 w-4 mr-2" /> Build App Now
+              </Button>
+              <Button variant="outline" className="rounded-xl" onClick={reset} data-testid="button-cancel-plan">Cancel</Button>
+            </div>
           </div>
         </div>
       )}
 
       {/* ── PHASE: BUILDING ────────────────────────────────────────────── */}
       {phase === "building" && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Loader2 className="h-4 w-4 text-primary animate-spin" />
-              Building your app…
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {buildSteps.map((step, i) => (
-              <div key={i} className="flex items-center gap-3 py-1.5">
-                {step.status === "done" && <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />}
-                {step.status === "running" && <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />}
-                {step.status === "pending" && <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />}
-                {step.status === "error" && <XCircle className="h-4 w-4 text-destructive shrink-0" />}
-                <span className={`text-sm ${step.status === "pending" ? "text-muted-foreground" : step.status === "error" ? "text-destructive" : "text-foreground"}`}>
-                  {step.label}
-                </span>
+        <div className="flex-1 flex flex-col items-center px-4 pt-16 pb-8">
+          <div className="w-full max-w-2xl space-y-6 animate-in fade-in duration-300">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
+                <Loader2 className="h-7 w-7 text-primary animate-spin" />
               </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ── PHASE: DONE ────────────────────────────────────────────────── */}
-      {phase === "done" && buildResult && (
-        <div className="space-y-5">
-          <div className="text-center py-6">
-            <div className="h-16 w-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+              <p className="font-bold text-xl">Building your app…</p>
+              <p className="text-sm text-muted-foreground">Creating agents, workflows, and pages</p>
             </div>
-            <h2 className="text-xl font-bold">App Built Successfully!</h2>
-            <p className="text-muted-foreground text-sm mt-1">
-              <strong>{buildResult.app?.name}</strong> is ready. All agents, workflows, and pages have been created.
-            </p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900">
-              <Bot className="h-5 w-5 text-blue-500" />
-              <div>
-                <p className="text-xs text-muted-foreground">Agents created</p>
-                <p className="font-bold text-blue-700 dark:text-blue-300">{buildResult.agentIds?.length ?? 0}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900">
-              <GitBranch className="h-5 w-5 text-violet-500" />
-              <div>
-                <p className="text-xs text-muted-foreground">Workflows created</p>
-                <p className="font-bold text-violet-700 dark:text-violet-300">{buildResult.workflowIds?.length ?? 0}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900">
-              <FileText className="h-5 w-5 text-emerald-500" />
-              <div>
-                <p className="text-xs text-muted-foreground">Pages generated</p>
-                <p className="font-bold text-emerald-700 dark:text-emerald-300">{buildResult.pageIds?.length ?? 0}</p>
-              </div>
-            </div>
-          </div>
-
-          {(buildResult.buildLog ?? []).some((l: any) => l.status === "error") && (
-            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm">
-              <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Some steps had warnings:</p>
-              {buildResult.buildLog.filter((l: any) => l.status === "error").map((l: any, i: number) => (
-                <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
+            <div className="rounded-2xl border border-border bg-card p-4 space-y-1">
+              {buildSteps.map((step, i) => (
+                <div key={i} className="flex items-center gap-3 py-1.5 border-b border-border/40 last:border-0">
+                  {step.status === "done" && <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />}
+                  {step.status === "running" && <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />}
+                  {step.status === "pending" && <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />}
+                  {step.status === "error" && <XCircle className="h-4 w-4 text-destructive shrink-0" />}
+                  <span className={`text-sm ${step.status === "pending" ? "text-muted-foreground" : step.status === "error" ? "text-destructive" : "text-foreground"}`}>
+                    {step.label}
+                  </span>
+                </div>
               ))}
             </div>
-          )}
-
-          <div className="flex gap-3">
-            <Button onClick={reset} variant="outline" data-testid="button-build-another">
-              <Plus className="h-4 w-4 mr-2" />
-              Build Another App
-            </Button>
-            <Button asChild data-testid="button-view-pages">
-              <Link href="/ai-agents">
-                <Eye className="h-4 w-4 mr-2" />
-                View AI Agents
-              </Link>
-            </Button>
           </div>
         </div>
       )}
 
-      {/* ── EXISTING APPS ─────────────────────────────────────────────── */}
-      {builtApps.length > 0 && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-base flex items-center gap-2">
-              <Layers className="h-4 w-4 text-muted-foreground" />
-              Custom Apps ({builtApps.length})
-            </h2>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {builtApps.map(app => {
-              const pages = appPages(app);
-              return (
-                <Card key={app.id} className="group hover:shadow-md transition-shadow" data-testid={`card-app-${app.id}`}>
-                  <CardContent className="pt-4 pb-3">
-                    <div className="flex items-start gap-3 mb-3">
-                      <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                        <AppIcon icon={app.icon} className="h-5 w-5 text-primary" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm truncate">{app.name}</p>
-                        <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{app.description}</p>
-                      </div>
-                    </div>
+      {/* ── PHASE: DONE ────────────────────────────────────────────────── */}
+      {phase === "done" && buildResult && (
+        <div className="flex-1 flex flex-col items-center px-4 pt-16 pb-8">
+          <div className="w-full max-w-2xl space-y-6 animate-in fade-in duration-300">
+            <div className="text-center space-y-2">
+              <div className="h-16 w-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <h2 className="text-2xl font-bold">App Built Successfully!</h2>
+              <p className="text-muted-foreground text-sm">
+                <strong>{buildResult.app?.name}</strong> is ready — all agents, workflows, and pages are live.
+              </p>
+            </div>
 
-                    <div className="flex flex-wrap gap-1 mb-3">
-                      <Badge variant="secondary" className="text-[10px]">
-                        <Bot className="h-2.5 w-2.5 mr-1" />
-                        {(app.agentIds ?? []).length} agents
-                      </Badge>
-                      <Badge variant="secondary" className="text-[10px]">
-                        <GitBranch className="h-2.5 w-2.5 mr-1" />
-                        {(app.workflowIds ?? []).length} workflows
-                      </Badge>
-                      <Badge variant="secondary" className="text-[10px]">
-                        <FileText className="h-2.5 w-2.5 mr-1" />
-                        {(app.pageIds ?? []).length} pages
-                      </Badge>
-                    </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="flex items-center gap-3 p-4 rounded-xl border border-blue-100 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/20">
+                <Bot className="h-5 w-5 text-blue-500 shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground">Agents created</p>
+                  <p className="font-bold text-lg text-blue-700 dark:text-blue-300">{buildResult.agentIds?.length ?? 0}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-4 rounded-xl border border-violet-100 dark:border-violet-900 bg-violet-50/60 dark:bg-violet-950/20">
+                <GitBranch className="h-5 w-5 text-violet-500 shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground">Workflows created</p>
+                  <p className="font-bold text-lg text-violet-700 dark:text-violet-300">{buildResult.workflowIds?.length ?? 0}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-4 rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20">
+                <FileText className="h-5 w-5 text-emerald-500 shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground">Pages generated</p>
+                  <p className="font-bold text-lg text-emerald-700 dark:text-emerald-300">{buildResult.pageIds?.length ?? 0}</p>
+                </div>
+              </div>
+            </div>
 
-                    {pages.length > 0 && (
-                      <div className="space-y-1 mb-3">
-                        {pages.slice(0, 3).map(pg => (
-                          <Link key={pg.id} href={`/pages/${pg.slug}`}>
-                            <div className="flex items-center gap-1.5 text-xs text-primary hover:underline py-0.5 cursor-pointer">
-                              <ChevronRight className="h-3 w-3" />
-                              {pg.name}
-                            </div>
-                          </Link>
-                        ))}
-                        {pages.length > 3 && (
-                          <p className="text-xs text-muted-foreground pl-4">+{pages.length - 3} more</p>
-                        )}
-                      </div>
-                    )}
+            {(buildResult.buildLog ?? []).some((l: any) => l.status === "error") && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm">
+                <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Some steps had warnings:</p>
+                {buildResult.buildLog.filter((l: any) => l.status === "error").map((l: any, i: number) => (
+                  <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
+                ))}
+              </div>
+            )}
 
-                    {/* Enhance button — full width */}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full h-7 text-xs mt-2 border-primary/40 text-primary hover:bg-primary/5"
-                      data-testid={`button-enhance-app-${app.id}`}
-                      onClick={() => { setEnhanceApp(app); setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceSteps([]); setEnhanceResult(null); }}
-                    >
-                      <Wand2 className="h-3 w-3 mr-1.5" />
-                      Enhance with AI
-                    </Button>
-
-                    <div className="flex gap-1.5 mt-1.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="flex-1 h-7 text-xs"
-                        data-testid={`button-edit-app-${app.id}`}
-                        onClick={() => {
-                          setEditTarget(app);
-                          setEditForm({
-                            name: app.name,
-                            description: app.description ?? "",
-                            icon: app.icon ?? "AppWindow",
-                            status: app.status ?? "active",
-                          });
-                        }}
-                      >
-                        <Pencil className="h-3 w-3 mr-1" />
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs"
-                        data-testid={`button-share-app-${app.id}`}
-                        onClick={() => {
-                          setShareDialogApp(app);
-                          setShareUsers((app.accessibleTo ?? []).join(", "));
-                        }}
-                      >
-                        <Share2 className="h-3 w-3 mr-1" />
-                        Share
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs text-destructive hover:text-destructive"
-                        data-testid={`button-delete-app-${app.id}`}
-                        onClick={() => setDeleteTarget(app)}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
+            <div className="flex gap-3">
+              <Button onClick={reset} variant="outline" className="rounded-xl" data-testid="button-build-another">
+                <Plus className="h-4 w-4 mr-2" /> Build Another App
+              </Button>
+              <Button asChild className="rounded-xl" data-testid="button-view-pages">
+                <Link href="/ai-agents">
+                  <Eye className="h-4 w-4 mr-2" /> View AI Agents
+                </Link>
+              </Button>
+            </div>
           </div>
         </div>
       )}
