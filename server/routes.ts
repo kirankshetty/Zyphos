@@ -3243,6 +3243,8 @@ Available Workflows: ${JSON.stringify(allWorkflows.map(w => ({ id: w.id, name: w
 
 "eventBindings": array of { "elementId", "eventType": "click"|"validate"|"submit"|"change", "targetType": "agent"|"orchestrator", "targetId", "targetName", "description" }
 
+CRITICAL: Generate exactly ONE page definition per request. Even if the user mentions multiple pages, generate only the FIRST / most relevant one. Return a single flat JSON object with the root fields (name, slug, description, pageType, menuSection, menuIcon, content) — never wrap in {"pages":[...]} or {"page":{...}}.
+
 Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
       const userContent: any[] = [];
@@ -3354,8 +3356,31 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
         }
       }
 
-      if (!pageDef.name || !pageDef.content) {
-        return res.status(500).json({ message: "AI did not return a valid page definition — missing name or content. Please try again." });
+      // Normalise common wrapper patterns GPT uses when prompted for multiple pages:
+      // { "pages": [...] } → use first item
+      // { "page": {...} }  → unwrap
+      // { "page1": {...} } → unwrap first key that has name+content
+      if (pageDef && !pageDef.name && !pageDef.content) {
+        if (Array.isArray(pageDef.pages) && pageDef.pages.length > 0) {
+          console.warn("[page-gen] pageDef wrapped in {pages:[...]} — using first item");
+          pageDef = pageDef.pages[0];
+        } else if (pageDef.page && typeof pageDef.page === "object") {
+          console.warn("[page-gen] pageDef wrapped in {page:{...}} — unwrapping");
+          pageDef = pageDef.page;
+        } else {
+          // Try any single top-level key whose value looks like a page definition
+          const keys = Object.keys(pageDef);
+          const candidate = keys.find(k => pageDef[k] && typeof pageDef[k] === "object" && (pageDef[k].name || pageDef[k].content));
+          if (candidate) {
+            console.warn(`[page-gen] pageDef wrapped in {${candidate}:{...}} — unwrapping`);
+            pageDef = pageDef[candidate];
+          }
+        }
+      }
+
+      if (!pageDef?.name || !pageDef?.content) {
+        console.error("[page-gen] VALIDATION FAILED — pageDef keys:", Object.keys(pageDef || {}), "| raw start:", raw.slice(0, 400));
+        return res.status(500).json({ message: "AI did not return a valid page definition — missing name or content. Please try again with a single page description." });
       }
 
       const companyId = await getSessionCompanyId(req);
