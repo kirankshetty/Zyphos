@@ -877,6 +877,27 @@ export const insertIntegrationLogSchema = createInsertSchema(integrationLogs).om
 export type InsertIntegrationLog = z.infer<typeof insertIntegrationLogSchema>;
 export type IntegrationLog = typeof integrationLogs.$inferSelect;
 
+// ─── Custom Apps (App Builder output) ────────────────────────────────────────
+export const customApps = pgTable("custom_apps", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id"),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  description: text("description"),
+  icon: text("icon").default("AppWindow"),
+  prompt: text("prompt"),
+  agentIds: text("agent_ids").array().default([]),
+  workflowIds: text("workflow_ids").array().default([]),
+  pageIds: text("page_ids").array().default([]),
+  accessibleTo: text("accessible_to").array().default([]),
+  status: text("status").default("active"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertCustomAppSchema = createInsertSchema(customApps).omit({ id: true, createdAt: true });
+export type InsertCustomApp = z.infer<typeof insertCustomAppSchema>;
+export type CustomApp = typeof customApps.$inferSelect;
+
 export const registrationRequests = pgTable("registration_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

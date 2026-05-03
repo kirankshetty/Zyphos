@@ -3398,6 +3398,266 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     }
   });
 
+  // ── Custom Apps ───────────────────────────────────────────────────────────────
+
+  app.get("/api/custom-apps", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const apps = await storage.getCustomApps(companyId);
+    res.json(apps);
+  });
+
+  app.get("/api/custom-apps/:id", requireAdmin, async (req, res) => {
+    const app = await storage.getCustomApp(req.params.id);
+    if (!app) return res.status(404).json({ message: "App not found" });
+    res.json(app);
+  });
+
+  app.delete("/api/custom-apps/:id", requireAdmin, async (req, res) => {
+    await storage.deleteCustomApp(req.params.id);
+    res.json({ success: true });
+  });
+
+  app.patch("/api/custom-apps/:id/access", requireAdmin, async (req, res) => {
+    const { accessibleTo } = req.body;
+    const updated = await storage.updateCustomApp(req.params.id, { accessibleTo: accessibleTo ?? [] });
+    res.json(updated);
+  });
+
+  // ── App Builder — Plan ─────────────────────────────────────────────────────
+
+  app.post("/api/app-builder/plan", requireAdmin, async (req, res) => {
+    const { prompt } = req.body;
+    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+
+    try {
+      const openai = getOpenAIClient();
+      const systemPrompt = `You are an expert business-app architect working inside the Zyphos platform.
+Given a plain-English description of an app the user wants to build, produce a complete app blueprint.
+
+The platform has these building blocks:
+1. AI Agents — specialist AI workers with a focused system prompt (each does ONE thing well)
+2. Orchestrator Workflows — sequential chains of 2-4 agents that handle multi-step processes
+3. Pages — rich UI pages with stat cards, lists, charts, forms, or tables
+
+Return ONLY a single valid JSON object (no markdown, no prose) with this exact shape:
+{
+  "appName": "Human-friendly app name (3-5 words)",
+  "slug": "lowercase-kebab-slug",
+  "description": "What this app does in 1-2 sentences",
+  "icon": "One lucide-react icon name that fits the domain (e.g. CalendarDays, Users, BarChart3, Briefcase, ShoppingCart, Truck, HeartPulse, BookOpen)",
+  "agents": [
+    {
+      "name": "PascalCase_Agent (must end with _Agent)",
+      "description": "One sentence — what data or action this agent handles",
+      "systemPrompt": "You are a [role]. Your specific job is to [focused task]. Always [key rules].",
+      "model": "gpt-4o-mini"
+    }
+  ],
+  "workflows": [
+    {
+      "name": "Human-readable workflow name",
+      "description": "What multi-step process this orchestrates",
+      "agentNames": ["ExactAgentName_Agent", "AnotherAgent_Agent"]
+    }
+  ],
+  "pages": [
+    {
+      "name": "Page Name",
+      "description": "Detailed description: what data is shown, what stats/charts are included, what actions the user can take, what filters or search exist"
+    }
+  ]
+}
+
+Rules:
+- Create 2-5 focused agents, each with a clear single responsibility
+- Create 1-2 workflows that chain relevant agents for complex processes
+- Create 2-4 pages that give full visibility and control over the domain
+- agentNames in workflows must exactly match agent names defined above
+- Page descriptions must be detailed enough that a UI designer can build the page from them alone`;
+
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `Build an app for: ${prompt}` },
+        ] as any,
+        max_tokens: 4000,
+        temperature: 0.4,
+      });
+
+      const raw = response.choices[0]?.message?.content || "{}";
+      let plan: any;
+      try {
+        const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
+        plan = JSON.parse(raw.slice(first, last + 1));
+      } catch {
+        return res.status(500).json({ message: "Failed to generate app plan. Please refine your description and try again." });
+      }
+      plan.originalPrompt = prompt;
+      res.json(plan);
+    } catch (err: any) {
+      res.status(500).json({ message: "App planning failed: " + err.message });
+    }
+  });
+
+  // ── App Builder — Build ────────────────────────────────────────────────────
+
+  app.post("/api/app-builder/build", requireAdmin, async (req, res) => {
+    const { plan } = req.body;
+    if (!plan?.appName) return res.status(400).json({ message: "Valid plan is required" });
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const userId = (req as any).user?.id || (req as any).session?.userId;
+      const openai = getOpenAIClient();
+
+      const createdAgentIds: string[] = [];
+      const createdWorkflowIds: string[] = [];
+      const createdPageIds: string[] = [];
+      const agentNameToId: Record<string, string> = {};
+      const buildLog: Array<{ step: string; status: "done" | "error"; detail?: string }> = [];
+
+      // 1 — Create AI Agents
+      for (const a of plan.agents ?? []) {
+        try {
+          const agent = await storage.createAiAgent({
+            name: a.name,
+            module: plan.slug,
+            description: a.description || "",
+            systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
+            model: a.model || "gpt-4o-mini",
+            tools: [],
+            temperature: "0.70",
+            maxTokens: 2048,
+            isActive: true,
+          });
+          createdAgentIds.push(agent.id);
+          agentNameToId[a.name] = agent.id;
+          buildLog.push({ step: `Created agent: ${a.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Agent: ${a.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 2 — Create Orchestrator Workflows
+      for (const wf of plan.workflows ?? []) {
+        try {
+          const steps = (wf.agentNames ?? []).map((name: string, i: number) => ({
+            id: `step-${i + 1}`,
+            name: name.replace(/_Agent$/, "").replace(/_/g, " "),
+            agentId: agentNameToId[name] || "",
+            agentName: name,
+            roleLabel: "General",
+            prompt: "",
+            stepType: "agent",
+          }));
+          const created = await storage.createAiWorkflow({
+            name: wf.name,
+            description: wf.description || "",
+            triggerType: "manual",
+            steps,
+            isActive: true,
+            publishStatus: "draft",
+            companyId,
+            orchestrationType: "sequential",
+            supervisorConfig: {},
+            metadata: {},
+          });
+          createdWorkflowIds.push(created.id);
+          buildLog.push({ step: `Created workflow: ${wf.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 3 — Generate Pages (reuse page-generation system prompt condensed)
+      const pageSystemPrompt = `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
+
+ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
+
+CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
+CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/chartData/chartType/filters }
+Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
+Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
+Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
+
+CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
+
+      for (const pg of plan.pages ?? []) {
+        try {
+          const pageResp = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: pageSystemPrompt },
+              { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
+            ] as any,
+            max_tokens: 6000,
+            temperature: 0.3,
+          });
+          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          let pageDef: any = {};
+          try {
+            const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}");
+            pageDef = JSON.parse(pageRaw.slice(f, l + 1));
+          } catch { pageDef = {}; }
+
+          // Normalise wrapper patterns
+          if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
+          if (!pageDef.name && pageDef.pages?.[0]) pageDef = pageDef.pages[0];
+
+          const baseName = pg.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          const slug = `${plan.slug}-${pageDef.slug || baseName}`.slice(0, 80);
+
+          const created = await storage.createCustomPage({
+            name: pageDef.name || pg.name,
+            slug,
+            description: pageDef.description || pg.description,
+            pageType: "interface",
+            menuSection: "Custom Apps",
+            menuIcon: pageDef.menuIcon || plan.icon || "FileText",
+            content: pageDef.content || { layout: "dashboard-grid", sections: [] },
+            eventBindings: pageDef.eventBindings || [],
+            publishStatus: "published",
+            sourceType: "app-builder",
+            generationPrompt: pg.description,
+            companyId,
+          });
+          createdPageIds.push(created.id);
+          buildLog.push({ step: `Generated page: ${pg.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Page: ${pg.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 4 — Create Custom App record
+      const builtApp = await storage.createCustomApp({
+        companyId,
+        name: plan.appName,
+        slug: plan.slug,
+        description: plan.description || "",
+        icon: plan.icon || "AppWindow",
+        prompt: plan.originalPrompt || "",
+        agentIds: createdAgentIds,
+        workflowIds: createdWorkflowIds,
+        pageIds: createdPageIds,
+        accessibleTo: [],
+        status: "active",
+        createdBy: userId,
+      });
+
+      // Charge credits
+      if (companyId) {
+        const agentCost = createdAgentIds.length * 0.50;
+        const pageCost = createdPageIds.length * 1.50;
+        await deductCredits(companyId, agentCost + pageCost, `App Builder — "${plan.appName}"`, null as any);
+      }
+
+      res.json({ app: builtApp, buildLog, agentIds: createdAgentIds, workflowIds: createdWorkflowIds, pageIds: createdPageIds });
+    } catch (err: any) {
+      res.status(500).json({ message: "App build failed: " + err.message });
+    }
+  });
+
   // --- AI Agent Modules ---
   app.get("/api/ai-agent-modules", requireAdmin, async (_req, res) => {
     const modules = await storage.getAiAgentModules();

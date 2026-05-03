@@ -10,7 +10,9 @@ import {
   salaryAdvances, payrollAdjustments, commandCentreInstructions,
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
+  customApps,
   type PricingConfig, type InsertPricingConfig,
+  type CustomApp, type InsertCustomApp,
   integrationFolders, integrations, integrationLogs,
   type IntegrationFolder, type InsertIntegrationFolder,
   type Integration, type InsertIntegration,
@@ -307,6 +309,12 @@ export interface IStorage {
   // Integration Logs
   getIntegrationLogs(integrationId?: string, companyId?: string | null): Promise<IntegrationLog[]>;
   createIntegrationLog(log: InsertIntegrationLog): Promise<IntegrationLog>;
+
+  getCustomApps(companyId?: string | null): Promise<CustomApp[]>;
+  getCustomApp(id: string): Promise<CustomApp | undefined>;
+  createCustomApp(app: InsertCustomApp): Promise<CustomApp>;
+  updateCustomApp(id: string, data: Partial<InsertCustomApp>): Promise<CustomApp | undefined>;
+  deleteCustomApp(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1370,6 +1378,32 @@ export class DatabaseStorage implements IStorage {
   async createIntegrationLog(log: InsertIntegrationLog): Promise<IntegrationLog> {
     const [row] = await db.insert(integrationLogs).values(log).returning();
     return row;
+  }
+
+  // ── Custom Apps ───────────────────────────────────────────────────────────────
+
+  async getCustomApps(companyId?: string | null): Promise<CustomApp[]> {
+    if (companyId) return db.select().from(customApps).where(eq(customApps.companyId, companyId)).orderBy(desc(customApps.createdAt));
+    return db.select().from(customApps).orderBy(desc(customApps.createdAt));
+  }
+
+  async getCustomApp(id: string): Promise<CustomApp | undefined> {
+    const [row] = await db.select().from(customApps).where(eq(customApps.id, id));
+    return row;
+  }
+
+  async createCustomApp(app: InsertCustomApp): Promise<CustomApp> {
+    const [row] = await db.insert(customApps).values(app).returning();
+    return row;
+  }
+
+  async updateCustomApp(id: string, data: Partial<InsertCustomApp>): Promise<CustomApp | undefined> {
+    const [row] = await db.update(customApps).set(data).where(eq(customApps.id, id)).returning();
+    return row;
+  }
+
+  async deleteCustomApp(id: string): Promise<void> {
+    await db.delete(customApps).where(eq(customApps.id, id));
   }
 }
 

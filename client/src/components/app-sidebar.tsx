@@ -35,8 +35,10 @@ import {
   DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
-  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator
+  Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
+  Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers,
 } from "lucide-react";
+import type { CustomApp } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import type { CustomPage, PageSection } from "@shared/schema";
@@ -115,6 +117,7 @@ const configurationNav = [
   { title: "Sections", url: "/page-sections", icon: LayoutGrid },
   { title: "Integrators", url: "/integrators", icon: Plug },
   { title: "Execution Logs", url: "/execution-logs", icon: ScrollText },
+  { title: "App Builder", url: "/app-builder", icon: Hammer },
 ];
 
 const settingsNav = [
@@ -213,6 +216,11 @@ export function AppSidebar() {
 
   const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
     queryKey: ["/api/my-sections"],
+  });
+
+  const { data: customAppsData = [] } = useQuery<CustomApp[]>({
+    queryKey: ["/api/custom-apps"],
+    enabled: !isPlatformUser || isAdmin,
   });
 
   // Build set of native-page URLs the current user is allowed to access.
@@ -631,6 +639,61 @@ export function AppSidebar() {
               </SidebarGroup>
               )}
             </>
+          );
+        })()}
+        {/* ── Custom Apps section — visible to admins; platform users see apps shared with them ── */}
+        {(() => {
+          const visibleApps = isPlatformUser && !isAdmin
+            ? customAppsData.filter(a => (a.accessibleTo ?? []).includes((user as any)?.id || (user as any)?.email || ""))
+            : customAppsData;
+
+          if (visibleApps.length === 0) return null;
+
+          return (
+            <SidebarGroup>
+              <SidebarGroupLabel className="flex items-center gap-1.5">
+                <Layers className="h-3 w-3" />
+                Custom Apps
+              </SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {visibleApps.map(app => {
+                    const appPages = publishedPages.filter(p => (app.pageIds ?? []).includes(p.id));
+                    const isAppActive = appPages.some(p => location === `/pages/${p.slug}`);
+                    return (
+                      <SidebarMenuItem key={app.id}>
+                        <SidebarMenuButton
+                          isActive={isAppActive}
+                          data-testid={`nav-custom-app-${app.slug}`}
+                          className="cursor-default"
+                        >
+                          <AppWindow className="w-4 h-4" />
+                          <span className="font-medium">{app.name}</span>
+                        </SidebarMenuButton>
+                        {appPages.length > 0 && (
+                          <SidebarMenuSub>
+                            {appPages.map(pg => {
+                              const pageUrl = `/pages/${pg.slug}`;
+                              const isActive = location === pageUrl;
+                              return (
+                                <SidebarMenuSubItem key={pg.id}>
+                                  <SidebarMenuSubButton asChild isActive={isActive} data-testid={`nav-app-page-${pg.slug}`}>
+                                    <Link href={pageUrl}>
+                                      <FileText className="w-3.5 h-3.5" />
+                                      <span>{pg.name}</span>
+                                    </Link>
+                                  </SidebarMenuSubButton>
+                                </SidebarMenuSubItem>
+                              );
+                            })}
+                          </SidebarMenuSub>
+                        )}
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
           );
         })()}
       </SidebarContent>
