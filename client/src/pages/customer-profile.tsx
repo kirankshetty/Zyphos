@@ -25,6 +25,7 @@ export default function CustomerProfile() {
   const { toast } = useToast();
   const { user } = useAuth();
   const isAdmin = !!(user as any)?._isAdmin;
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
   const userPermissions: string[] = (user as any)?.permissions || [];
   const canManageLogo = isAdmin || userPermissions.some((p: string) => p.startsWith("customer-profile:"));
   const [isEditing, setIsEditing] = useState(false);
@@ -439,22 +440,27 @@ export default function CustomerProfile() {
                 id="creditsBased"
                 checked={!!formData.creditsBased}
                 onCheckedChange={(v) => handleChange("creditsBased", !!v)}
-                disabled={!isEditing}
+                disabled={!isEditing || isPlatformUser}
                 data-testid="checkbox-creditsBased"
               />
-              <Label htmlFor="creditsBased" data-testid="label-creditsBased">Credits Based</Label>
+              <Label htmlFor="creditsBased" data-testid="label-creditsBased">
+                Credits Based
+                {isPlatformUser && <span className="ml-1 text-xs text-muted-foreground">(read-only)</span>}
+              </Label>
             </div>
 
-            <div className="flex items-center gap-3">
-              <Checkbox
-                id="pauseBilling"
-                checked={!!formData.pauseBilling}
-                onCheckedChange={(v) => handleChange("pauseBilling", !!v)}
-                disabled={!isEditing}
-                data-testid="checkbox-pauseBilling"
-              />
-              <Label htmlFor="pauseBilling" data-testid="label-pauseBilling">Pause Customer Billing</Label>
-            </div>
+            {!isPlatformUser && (
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  id="pauseBilling"
+                  checked={!!formData.pauseBilling}
+                  onCheckedChange={(v) => handleChange("pauseBilling", !!v)}
+                  disabled={!isEditing}
+                  data-testid="checkbox-pauseBilling"
+                />
+                <Label htmlFor="pauseBilling" data-testid="label-pauseBilling">Pause Customer Billing</Label>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
