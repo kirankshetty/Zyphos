@@ -38,7 +38,7 @@ import {
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
   Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers,
 } from "lucide-react";
-import type { CustomApp } from "@shared/schema";
+import type { CustomApp, Company } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import type { CustomPage, PageSection } from "@shared/schema";
@@ -210,6 +210,11 @@ export function AppSidebar() {
     changePwdMutation.mutate();
   }
 
+  const { data: companyProfile } = useQuery<Company>({
+    queryKey: ["/api/customer-profile"],
+    enabled: isPlatformUser,
+  });
+
   const { data: publishedPages = [] } = useQuery<CustomPage[]>({
     queryKey: ["/api/my-pages"],
   });
@@ -277,12 +282,25 @@ export function AppSidebar() {
     <Sidebar>
       <SidebarHeader className="p-4">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center flex-shrink-0">
-            <Shield className="w-5 h-5 text-primary-foreground" />
-          </div>
+          {isPlatformUser && companyProfile?.companyLogoUrl ? (
+            <img
+              src={companyProfile.companyLogoUrl}
+              alt={companyProfile.orgName || "Company Logo"}
+              className="w-9 h-9 rounded-md object-contain border flex-shrink-0"
+              data-testid="img-sidebar-company-logo"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center flex-shrink-0">
+              <Shield className="w-5 h-5 text-primary-foreground" />
+            </div>
+          )}
           <div className="min-w-0">
-            <p className="font-bold text-sm tracking-tight truncate">Zyphos</p>
-            <p className="text-xs text-muted-foreground truncate">AI-Powered Business Apps</p>
+            <p className="font-bold text-sm tracking-tight truncate" data-testid="text-sidebar-brand">
+              {isPlatformUser && companyProfile?.orgName ? companyProfile.orgName : "Zyphos"}
+            </p>
+            <p className="text-xs text-muted-foreground truncate">
+              {isPlatformUser ? "Powered by Zyphos" : "AI-Powered Business Apps"}
+            </p>
           </div>
         </div>
       </SidebarHeader>
@@ -726,6 +744,11 @@ export function AppSidebar() {
             <LogOut className="w-4 h-4" />
           </Button>
         </div>
+        {isPlatformUser && (
+          <p className="text-center text-[10px] text-muted-foreground/60 pb-1" data-testid="text-powered-by-zyphos">
+            Powered by Zyphos
+          </p>
+        )}
       </SidebarFooter>
 
       <Dialog open={showChangePwd} onOpenChange={setShowChangePwd}>

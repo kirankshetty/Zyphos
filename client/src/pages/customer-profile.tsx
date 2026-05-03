@@ -2,8 +2,9 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
 import type { Company } from "@shared/schema";
-import { Building2, Pencil, Save, X, Upload } from "lucide-react";
+import { Building2, Pencil, Save, X, Upload, Camera } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,12 +23,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 export default function CustomerProfile() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isAdmin = !!(user as any)?._isAdmin;
+  const userPermissions: string[] = (user as any)?.permissions || [];
+  const canManageLogo = isAdmin || userPermissions.some((p: string) => p.startsWith("customer-profile:"));
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const quickUploadRef = useRef<HTMLInputElement>(null);
 
   const { data: profile, isLoading } = useQuery<Company>({
     queryKey: ["/api/customer-profile"],
@@ -71,6 +78,31 @@ export default function CustomerProfile() {
       const reader = new FileReader();
       reader.onloadend = () => setLogoPreview(reader.result as string);
       reader.readAsDataURL(file);
+    }
+  };
+
+  const handleQuickLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingLogo(true);
+    try {
+      const fd = new FormData();
+      fd.append("companyLogo", file);
+      const res = await fetch("/api/customer-profile", {
+        method: "PATCH",
+        body: fd,
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const updated = await res.json();
+      setLogoPreview(updated.companyLogoUrl || null);
+      await queryClient.invalidateQueries({ queryKey: ["/api/customer-profile"] });
+      toast({ title: "Logo updated successfully" });
+    } catch (error: any) {
+      toast({ title: "Error uploading logo", description: error.message, variant: "destructive" });
+    } finally {
+      setIsUploadingLogo(false);
+      if (quickUploadRef.current) quickUploadRef.current.value = "";
     }
   };
 
@@ -211,13 +243,57 @@ export default function CustomerProfile() {
       </div>
 
       <div className="flex items-center gap-4 flex-wrap">
-        {logoPreview && (
-          <img
-            src={logoPreview}
-            alt="Company Logo"
-            className="h-16 w-16 rounded-md object-contain border"
-            data-testid="img-company-logo"
-          />
+        <input
+          ref={quickUploadRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleQuickLogoUpload}
+          data-testid="input-quick-logo-file"
+        />
+        {canManageLogo && !isEditing ? (
+          <button
+            type="button"
+            className="relative group w-20 h-20 rounded-lg border-2 border-dashed border-muted-foreground/30 hover:border-primary/50 flex items-center justify-center overflow-hidden transition-all"
+            onClick={() => quickUploadRef.current?.click()}
+            disabled={isUploadingLogo}
+            data-testid="button-logo-upload-area"
+            title="Click to upload company logo"
+          >
+            {logoPreview ? (
+              <>
+                <img
+                  src={logoPreview}
+                  alt="Company Logo"
+                  className="w-full h-full object-contain"
+                  data-testid="img-company-logo"
+                />
+                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
+                  <Camera className="w-5 h-5 text-white" />
+                  <span className="text-white text-[10px] font-medium">Change</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col items-center gap-1 text-muted-foreground">
+                <Upload className="w-6 h-6" />
+                <span className="text-[10px] font-medium leading-tight text-center">Upload Logo</span>
+              </div>
+            )}
+            {isUploadingLogo && (
+              <div className="absolute inset-0 bg-white/70 flex items-center justify-center">
+                <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              </div>
+            )}
+          </button>
+        ) : (
+          logoPreview && (
+            <img
+              src={logoPreview}
+              alt="Company Logo"
+              className="h-16 w-16 rounded-md object-contain border"
+              data-testid="img-company-logo"
+            />
+          )
         )}
         {isEditing && (
           <div>
@@ -238,6 +314,9 @@ export default function CustomerProfile() {
               {logoPreview ? "Change Logo" : "Upload Logo"}
             </Button>
           </div>
+        )}
+        {canManageLogo && !isEditing && (
+          <p className="text-xs text-muted-foreground">Click the logo area to upload or change your company logo</p>
         )}
       </div>
 
