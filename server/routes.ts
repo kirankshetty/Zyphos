@@ -3435,6 +3435,259 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     res.json(updated);
   });
 
+  // ── App Builder — Enhance (subsequent prompts) ─────────────────────────────
+
+  app.post("/api/app-builder/enhance", requireAdmin, async (req, res) => {
+    const { appId, prompt } = req.body;
+    if (!appId || !prompt) return res.status(400).json({ message: "appId and prompt are required" });
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const openai = getOpenAIClient();
+
+      const existingApp = await storage.getCustomApp(appId);
+      if (!existingApp) return res.status(404).json({ message: "App not found" });
+
+      // Gather existing artifact names for context
+      const allAgents = await storage.getAiAgents();
+      const existingAgents = allAgents.filter(a => (existingApp.agentIds ?? []).includes(a.id));
+
+      const allPages = await storage.getCustomPages(companyId);
+      const existingPages = allPages.filter(p => (existingApp.pageIds ?? []).includes(p.id));
+
+      const agentContext = existingAgents.length
+        ? existingAgents.map(a => `  - ${a.name}: ${a.description || "no description"}`).join("\n")
+        : "  (none yet)";
+      const pageContext = existingPages.length
+        ? existingPages.map(p => `  - ${p.name}: ${p.description || "no description"}`).join("\n")
+        : "  (none yet)";
+
+      const systemPrompt = `You are enhancing an EXISTING business app on the Zyphos platform.
+
+APP CONTEXT:
+  Name: ${existingApp.name}
+  Description: ${existingApp.description || ""}
+  Original build prompt: ${existingApp.prompt || ""}
+
+EXISTING AGENTS (do NOT recreate these — you may reference them in new workflows):
+${agentContext}
+
+EXISTING PAGES (do NOT recreate these):
+${pageContext}
+
+The admin wants to enhance this app by: "${prompt}"
+
+Return ONLY a single valid JSON object (no markdown, no prose) describing the NEW artifacts to add:
+{
+  "summary": "One concise sentence describing what is being added",
+  "agents": [
+    {
+      "name": "NewAgent_Agent (must end with _Agent, must NOT match any existing agent name above)",
+      "description": "One sentence — what this new agent handles",
+      "systemPrompt": "You are a [role]. Your specific job is to [focused task].",
+      "model": "gpt-4o-mini"
+    }
+  ],
+  "workflows": [
+    {
+      "name": "New workflow name",
+      "description": "What this orchestrates",
+      "agentNames": ["ExistingOrNew_Agent", "AnotherAgent_Agent"]
+    }
+  ],
+  "pages": [
+    {
+      "name": "New Page Name",
+      "description": "Detailed description of the new page — data shown, stats, charts, actions, filters"
+    }
+  ]
+}
+
+Rules:
+- Only include categories that actually need new entries; use [] for unchanged categories
+- Agent names must be UNIQUE and must NOT duplicate existing agent names above
+- Workflows may reference existing agent names OR new agent names you define above
+- Pages must be distinct from existing pages above
+- agentNames in workflows must exactly match names defined in the agents array above or existing agent names`;
+
+      const planResp = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `Enhance the app: ${prompt}` },
+        ] as any,
+        max_tokens: 3000,
+        temperature: 0.4,
+      });
+
+      const raw = planResp.choices[0]?.message?.content || "{}";
+      let enhancePlan: any;
+      try {
+        const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
+        enhancePlan = JSON.parse(raw.slice(first, last + 1));
+      } catch {
+        return res.status(500).json({ message: "Failed to generate enhancement plan. Please refine your prompt and try again." });
+      }
+
+      enhancePlan.appId = appId;
+      enhancePlan.slug = existingApp.slug;
+      res.json(enhancePlan);
+    } catch (err: any) {
+      res.status(500).json({ message: "Enhancement planning failed: " + err.message });
+    }
+  });
+
+  app.post("/api/app-builder/enhance/build", requireAdmin, async (req, res) => {
+    const { appId, plan } = req.body;
+    if (!appId || !plan) return res.status(400).json({ message: "appId and plan are required" });
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const openai = getOpenAIClient();
+
+      const existingApp = await storage.getCustomApp(appId);
+      if (!existingApp) return res.status(404).json({ message: "App not found" });
+
+      const newAgentIds: string[] = [];
+      const newWorkflowIds: string[] = [];
+      const newPageIds: string[] = [];
+      const agentNameToId: Record<string, string> = {};
+      const buildLog: Array<{ step: string; status: "done" | "error"; detail?: string }> = [];
+
+      // Seed agentNameToId with existing agents so workflows can reference them
+      const allAgents = await storage.getAiAgents();
+      allAgents.filter(a => (existingApp.agentIds ?? []).includes(a.id)).forEach(a => {
+        agentNameToId[a.name] = a.id;
+      });
+
+      // 1 — Create new agents
+      for (const a of plan.agents ?? []) {
+        try {
+          const agent = await storage.createAiAgent({
+            name: a.name,
+            module: existingApp.slug,
+            description: a.description || "",
+            systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
+            model: a.model || "gpt-4o-mini",
+            tools: [],
+            temperature: "0.70",
+            maxTokens: 2048,
+            isActive: true,
+          });
+          newAgentIds.push(agent.id);
+          agentNameToId[a.name] = agent.id;
+          buildLog.push({ step: `Created agent: ${a.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Agent: ${a.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 2 — Create new workflows
+      for (const wf of plan.workflows ?? []) {
+        try {
+          const steps = (wf.agentNames ?? []).map((name: string, i: number) => ({
+            id: `step-${i + 1}`,
+            name: name.replace(/_Agent$/, "").replace(/_/g, " "),
+            agentId: agentNameToId[name] || "",
+            agentName: name,
+            roleLabel: "General",
+            prompt: "",
+            stepType: "agent",
+          }));
+          const created = await storage.createAiWorkflow({
+            name: wf.name,
+            description: wf.description || "",
+            triggerType: "manual",
+            steps,
+            isActive: true,
+            publishStatus: "draft",
+            companyId,
+            orchestrationType: "sequential",
+            supervisorConfig: {},
+            metadata: {},
+          });
+          newWorkflowIds.push(created.id);
+          buildLog.push({ step: `Created workflow: ${wf.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 3 — Generate new pages
+      const pageSystemPrompt = `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
+
+ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
+
+CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
+CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/chartData/chartType/filters }
+Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
+Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
+Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
+
+CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
+
+      for (const pg of plan.pages ?? []) {
+        try {
+          const pageResp = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: pageSystemPrompt },
+              { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
+            ] as any,
+            max_tokens: 6000,
+            temperature: 0.3,
+          });
+          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          let pageDef: any = {};
+          try {
+            const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}");
+            pageDef = JSON.parse(pageRaw.slice(f, l + 1));
+          } catch { pageDef = {}; }
+          if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
+
+          const baseName = pg.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          const slug = `${existingApp.slug}-${pageDef.slug || baseName}-enh`.slice(0, 80);
+
+          const created = await storage.createCustomPage({
+            name: pageDef.name || pg.name,
+            slug,
+            description: pageDef.description || pg.description,
+            pageType: "interface",
+            menuSection: "Custom Apps",
+            menuIcon: pageDef.menuIcon || existingApp.icon || "FileText",
+            content: pageDef.content || { layout: "dashboard-grid", sections: [] },
+            eventBindings: pageDef.eventBindings || [],
+            publishStatus: "published",
+            sourceType: "app-builder",
+            generationPrompt: pg.description,
+            companyId,
+          });
+          newPageIds.push(created.id);
+          buildLog.push({ step: `Generated page: ${pg.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Page: ${pg.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 4 — Append new IDs to existing app record
+      const updatedApp = await storage.updateCustomApp(appId, {
+        agentIds: [...(existingApp.agentIds ?? []), ...newAgentIds],
+        workflowIds: [...(existingApp.workflowIds ?? []), ...newWorkflowIds],
+        pageIds: [...(existingApp.pageIds ?? []), ...newPageIds],
+      });
+
+      // Charge credits
+      if (companyId) {
+        const cost = newAgentIds.length * 0.50 + newPageIds.length * 1.50;
+        if (cost > 0) await deductCredits(companyId, cost, `App Enhancement — "${existingApp.name}"`, null as any);
+      }
+
+      res.json({ app: updatedApp, buildLog, newAgentIds, newWorkflowIds, newPageIds });
+    } catch (err: any) {
+      res.status(500).json({ message: "Enhancement build failed: " + err.message });
+    }
+  });
+
   // ── App Builder — Plan ─────────────────────────────────────────────────────
 
   app.post("/api/app-builder/plan", requireAdmin, async (req, res) => {
