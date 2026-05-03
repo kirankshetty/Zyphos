@@ -16,8 +16,9 @@ import {
   AlertTriangle, AppWindow, Users, BarChart3, Briefcase,
   Package, Hammer, Eye, Share2, XCircle, Plus,
   CalendarDays, ShoppingCart, Truck, HeartPulse, BookOpen,
-  Clock, Settings, Globe, Zap,
+  Clock, Settings, Globe, Zap, Pencil,
 } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import type { CustomApp, CustomPage } from "@shared/schema";
 import { Link } from "wouter";
@@ -28,6 +29,28 @@ const ICON_MAP: Record<string, any> = {
   ShoppingCart, Truck, HeartPulse, BookOpen, Clock, Settings,
   Globe, Zap, Bot, FileText, Layers, GitBranch, Sparkles,
 };
+
+const ICON_OPTIONS = [
+  { value: "AppWindow", label: "App Window" },
+  { value: "Bot", label: "Bot / AI" },
+  { value: "BarChart3", label: "Bar Chart" },
+  { value: "Briefcase", label: "Briefcase" },
+  { value: "BookOpen", label: "Book" },
+  { value: "CalendarDays", label: "Calendar" },
+  { value: "Clock", label: "Clock" },
+  { value: "FileText", label: "Document" },
+  { value: "Globe", label: "Globe" },
+  { value: "GitBranch", label: "Workflow" },
+  { value: "HeartPulse", label: "Health" },
+  { value: "Layers", label: "Layers" },
+  { value: "Package", label: "Package" },
+  { value: "Settings", label: "Settings" },
+  { value: "ShoppingCart", label: "Shopping" },
+  { value: "Sparkles", label: "Sparkles" },
+  { value: "Truck", label: "Truck" },
+  { value: "Users", label: "Users" },
+  { value: "Zap", label: "Zap" },
+];
 
 function AppIcon({ icon, className = "h-5 w-5" }: { icon?: string | null; className?: string }) {
   const Comp = (icon && ICON_MAP[icon]) ? ICON_MAP[icon] : AppWindow;
@@ -64,6 +87,8 @@ export default function AppBuilderPage() {
   const [shareDialogApp, setShareDialogApp] = useState<CustomApp | null>(null);
   const [shareUsers, setShareUsers] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<CustomApp | null>(null);
+  const [editTarget, setEditTarget] = useState<CustomApp | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", description: "", icon: "AppWindow", status: "active" });
 
   const { data: builtApps = [], refetch: refetchApps } = useQuery<CustomApp[]>({
     queryKey: ["/api/custom-apps"],
@@ -136,6 +161,21 @@ export default function AppBuilderPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
       toast({ title: "App deleted" });
       setDeleteTarget(null);
+    },
+  });
+
+  const editMutation = useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: typeof editForm }) => {
+      const res = await apiRequest("PATCH", `/api/custom-apps/${id}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
+      toast({ title: "App updated successfully" });
+      setEditTarget(null);
+    },
+    onError: (err: any) => {
+      toast({ title: "Update failed", description: err.message, variant: "destructive" });
     },
   });
 
@@ -485,6 +525,24 @@ export default function AppBuilderPage() {
                         size="sm"
                         variant="outline"
                         className="flex-1 h-7 text-xs"
+                        data-testid={`button-edit-app-${app.id}`}
+                        onClick={() => {
+                          setEditTarget(app);
+                          setEditForm({
+                            name: app.name,
+                            description: app.description ?? "",
+                            icon: app.icon ?? "AppWindow",
+                            status: app.status ?? "active",
+                          });
+                        }}
+                      >
+                        <Pencil className="h-3 w-3 mr-1" />
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
                         data-testid={`button-share-app-${app.id}`}
                         onClick={() => {
                           setShareDialogApp(app);
@@ -511,6 +569,128 @@ export default function AppBuilderPage() {
           </div>
         </div>
       )}
+
+      {/* ── Edit dialog ──────────────────────────────────────────────── */}
+      <Dialog open={!!editTarget} onOpenChange={o => { if (!o) setEditTarget(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-primary" />
+              Edit App — {editTarget?.name}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {/* Live icon preview */}
+            <div className="flex items-center gap-4 p-3 rounded-lg bg-muted/40 border">
+              <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                <AppIcon icon={editForm.icon} className="h-6 w-6 text-primary" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold text-sm truncate">{editForm.name || "App Name"}</p>
+                <p className="text-xs text-muted-foreground line-clamp-1">{editForm.description || "App description…"}</p>
+              </div>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium border ${editForm.status === "active" ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-800" : "bg-muted text-muted-foreground border-border"}`}>
+                {editForm.status === "active" ? "Active" : "Inactive"}
+              </span>
+            </div>
+
+            {/* Name */}
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-name">App Name</Label>
+              <Input
+                id="edit-name"
+                data-testid="input-edit-name"
+                value={editForm.name}
+                onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
+                placeholder="My Custom App"
+              />
+            </div>
+
+            {/* Description */}
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-description">Description</Label>
+              <Textarea
+                id="edit-description"
+                data-testid="input-edit-description"
+                value={editForm.description}
+                onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
+                placeholder="What does this app do?"
+                className="resize-none min-h-[72px]"
+              />
+            </div>
+
+            {/* Icon + Status row */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Icon</Label>
+                <Select value={editForm.icon} onValueChange={v => setEditForm(f => ({ ...f, icon: v }))}>
+                  <SelectTrigger data-testid="select-edit-icon">
+                    <SelectValue>
+                      <span className="flex items-center gap-2">
+                        <AppIcon icon={editForm.icon} className="h-3.5 w-3.5" />
+                        {ICON_OPTIONS.find(o => o.value === editForm.icon)?.label ?? editForm.icon}
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ICON_OPTIONS.map(opt => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        <span className="flex items-center gap-2">
+                          <AppIcon icon={opt.value} className="h-3.5 w-3.5 text-muted-foreground" />
+                          {opt.label}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Status</Label>
+                <Select value={editForm.status} onValueChange={v => setEditForm(f => ({ ...f, status: v }))}>
+                  <SelectTrigger data-testid="select-edit-status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Read-only artifact summary */}
+            {editTarget && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
+                  <Bot className="h-3 w-3" /> {(editTarget.agentIds ?? []).length} agents
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
+                  <GitBranch className="h-3 w-3" /> {(editTarget.workflowIds ?? []).length} workflows
+                </span>
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
+                  <FileText className="h-3 w-3" /> {(editTarget.pageIds ?? []).length} pages
+                </span>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditTarget(null)} data-testid="button-cancel-edit">
+              Cancel
+            </Button>
+            <Button
+              data-testid="button-save-edit"
+              disabled={editMutation.isPending || !editForm.name.trim()}
+              onClick={() => editTarget && editMutation.mutate({ id: editTarget.id, data: editForm })}
+            >
+              {editMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+              Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Share dialog */}
       <Dialog open={!!shareDialogApp} onOpenChange={() => setShareDialogApp(null)}>

@@ -3417,6 +3417,18 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     res.json({ success: true });
   });
 
+  app.patch("/api/custom-apps/:id", requireAdmin, async (req, res) => {
+    const { name, description, icon, status } = req.body;
+    const data: Record<string, any> = {};
+    if (name !== undefined) data.name = name;
+    if (description !== undefined) data.description = description;
+    if (icon !== undefined) data.icon = icon;
+    if (status !== undefined) data.status = status;
+    const updated = await storage.updateCustomApp(req.params.id, data);
+    if (!updated) return res.status(404).json({ message: "App not found" });
+    res.json(updated);
+  });
+
   app.patch("/api/custom-apps/:id/access", requireAdmin, async (req, res) => {
     const { accessibleTo } = req.body;
     const updated = await storage.updateCustomApp(req.params.id, { accessibleTo: accessibleTo ?? [] });
