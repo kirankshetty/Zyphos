@@ -2881,12 +2881,38 @@ Ticket Details:
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (!platformUser || !platformUser.companyId) return res.json([]);
 
-    // Pages owned by this company (all users in the company see them)
-    const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
-
-    // Global super-admin pages (companyId=null) subscribed for this company via resourceAccessMappings
+    // Resolve user's role IDs (needed for both company and global page filtering)
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map((r: any) => r.roleId);
+
+    // ── Company-owned pages: apply section-level access control ───────────
+    // If the company has configured section access mappings, restrict company pages
+    // to only those in sections allowed for the user's roles.
+    const sectionMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "section");
+    let companyOwnedPages: any[];
+
+    if (sectionMappings.length === 0) {
+      // No section access control configured — all company pages are visible
+      companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+    } else {
+      // Section access control is active — find which sections this user can see
+      const allowedSectionIds = new Set(
+        sectionMappings
+          .filter((m: any) =>
+            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+            (m.targetType === "user" && m.targetId === platformUser.id)
+          )
+          .map((m: any) => m.resourceId)
+      );
+      const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
+      // Only include pages whose section is explicitly allowed; unsectioned pages are excluded
+      // when section-level access control is active (no blanket access)
+      companyOwnedPages = allCompanyPages.filter((p: any) =>
+        p.sectionId && allowedSectionIds.has(p.sectionId)
+      );
+    }
+
+    // ── Global super-admin pages (companyId=null) subscribed for this company ──
     const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
     const allGlobalPublished = await storage.getPublishedCustomPages(); // all published (no filter)
     const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
@@ -2915,10 +2941,32 @@ Ticket Details:
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (!platformUser || !platformUser.companyId) return res.json([]);
 
-    // Get the pages visible to this user first, then derive visible sections
-    const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+    // Resolve user's role IDs
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map((r: any) => r.roleId);
+
+    // ── Company-owned pages with section access control ───────────────────
+    const sectionMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "section");
+    let companyOwnedPages: any[];
+
+    if (sectionMappings.length === 0) {
+      companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+    } else {
+      const allowedSectionIds = new Set(
+        sectionMappings
+          .filter((m: any) =>
+            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+            (m.targetType === "user" && m.targetId === platformUser.id)
+          )
+          .map((m: any) => m.resourceId)
+      );
+      const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
+      companyOwnedPages = allCompanyPages.filter((p: any) =>
+        p.sectionId && allowedSectionIds.has(p.sectionId)
+      );
+    }
+
+    // ── Global pages ──────────────────────────────────────────────────────
     const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
     const allGlobalPublished = await storage.getPublishedCustomPages();
     const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
@@ -2930,6 +2978,7 @@ Ticket Details:
         (m.targetType === "user" && m.targetId === platformUser.id)
       );
     });
+
     const visiblePages = [...companyOwnedPages, ...subscribedGlobalPages];
     const visibleSectionIds = new Set(visiblePages.map((p: any) => p.sectionId).filter(Boolean));
 
