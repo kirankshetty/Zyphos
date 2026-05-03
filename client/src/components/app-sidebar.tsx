@@ -36,7 +36,7 @@ import {
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
-  Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers,
+  Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers, Palette,
 } from "lucide-react";
 import type { CustomApp, Company } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
@@ -122,6 +122,7 @@ const configurationNav = [
 
 const settingsNav = [
   { title: "Customer Profile", url: "/customer-profile", icon: UserCircle },
+  { title: "Portal Theme", url: "/portal-theme", icon: Palette },
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 

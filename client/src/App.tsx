@@ -1,6 +1,7 @@
 import { Switch, Route, Redirect, useLocation, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { applyTheme, type ThemeSettings } from "@/lib/theme";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -59,6 +60,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import HomePage from "@/pages/home";
 import SetupPasswordPage from "@/pages/setup-password";
 import AppBuilderPage from "@/pages/app-builder";
+import PortalThemePage from "@/pages/portal-theme";
 
 const RESERVED_PATHS = [
   "/", "/super-admin", "/setup-password", "/employees", "/leave", "/attendance", "/recruitment",
@@ -70,7 +72,7 @@ const RESERVED_PATHS = [
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
   "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
-  "/app-builder",
+  "/app-builder", "/portal-theme",
 ];
 
 function PlatformHeaderBar() {
@@ -134,6 +136,20 @@ function PlatformHeaderBar() {
   );
 }
 
+function ThemeLoader() {
+  const { user } = useAuth();
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
+  const { data: themeSettings } = useQuery<ThemeSettings>({
+    queryKey: ["/api/my-theme"],
+    enabled: isPlatformUser,
+    staleTime: Infinity,
+  });
+  if (themeSettings && Object.keys(themeSettings).length > 0) {
+    applyTheme(themeSettings);
+  }
+  return null;
+}
+
 function AuthenticatedLayout() {
   const { user, isLoading } = useAuth();
   const [location] = useLocation();
@@ -184,6 +200,7 @@ function AuthenticatedLayout() {
 
   return (
     <SidebarProvider style={style as React.CSSProperties}>
+      <ThemeLoader />
       <div className="flex h-screen w-full">
         <AppSidebar />
         <div className="flex flex-col flex-1 overflow-hidden">
@@ -237,6 +254,7 @@ function AuthenticatedLayout() {
               <Route path="/access-control" component={AccessControlPage} />
               <Route path="/biometric-capture" component={BiometricCapturePage} />
               <Route path="/app-builder" component={AppBuilderPage} />
+              <Route path="/portal-theme" component={PortalThemePage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
               </Route>

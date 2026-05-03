@@ -6202,6 +6202,21 @@ Provide a consolidated summary with key findings, recommendations, and any items
     });
   });
 
+  // --- Portal Theme ---
+  app.get("/api/my-theme", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.json({});
+    const company = await storage.getCompany(companyId);
+    res.json((company as any)?.themeSettings ?? {});
+  });
+
+  app.patch("/api/my-theme", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(400).json({ message: "No company context" });
+    const updated = await storage.updateCompany(companyId, { themeSettings: req.body } as any);
+    res.json((updated as any)?.themeSettings ?? {});
+  });
+
   // --- Customer Profile ---
   app.get("/api/customer-profile", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);

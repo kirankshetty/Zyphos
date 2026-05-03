@@ -43,6 +43,7 @@ export const companies = pgTable("companies", {
   stripeSubscriptionId: text("stripe_subscription_id"),
   parentCompanyId: varchar("parent_company_id"),
   status: text("status").notNull().default("active"),
+  themeSettings: jsonb("theme_settings"),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
