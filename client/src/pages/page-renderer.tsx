@@ -593,6 +593,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const agentFileInputRef = useRef<HTMLInputElement>(null);
   // Inline agent execution (bypasses modal when file already uploaded on the page)
   const [inlineAgentRunning, setInlineAgentRunning] = useState<string | null>(null);
+  // Inline result card — shown when agent produces output but page has no output section
+  const [inlineAgentResult, setInlineAgentResult] = useState<{ output: any; agentName: string } | null>(null);
 
   // Section data — AI-populated rows keyed by sectionId
   const [sectionData, setSectionData] = useState<Record<string, any[]>>({});
@@ -1165,16 +1167,22 @@ export default function PageRenderer({ slug }: { slug: string }) {
           return;
         }
 
-        const silentlyAutoBindAndRetry = async () => {
+        const silentlyAutoBindAndExecute = async (fileForExecution?: File) => {
           try {
             const res = await fetch(`/api/custom-pages/${page.id}/auto-bind`, {
               method: "POST", credentials: "include",
             });
             const data = await res.json();
             if (res.ok && data.added > 0) {
-              // Binding created — refresh page data cache and retry the action
-              await queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
-              setTimeout(() => handleAction(actionId), 800);
+              // Binding created — use it directly from the response (avoids stale-cache retry loop)
+              const newBindings: any[] = data.page?.eventBindings ?? [];
+              const freshBinding = newBindings.find((b: any) => b.elementId === actionId)
+                ?? newBindings[0];  // fallback: first binding if elementId differs
+              queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+              if (freshBinding && fileForExecution) {
+                // Execute immediately with the fresh binding — no setTimeout, no stale cache
+                await executeAgentInline(freshBinding, fileForExecution, actionId);
+              }
               return true;
             }
             return false;
@@ -1183,17 +1191,17 @@ export default function PageRenderer({ slug }: { slug: string }) {
           }
         };
 
-        // If the user has already uploaded a file (ready to process), auto-fix silently
+        // If the user has already uploaded a file (ready to process), auto-fix and execute silently
         const uploadedFileNow = getUploadedFile();
         if (uploadedFileNow) {
           toast({ title: "Setting up AI processing…", description: "Linking agent and submitting your file." });
-          const linked = await silentlyAutoBindAndRetry();
+          const linked = await silentlyAutoBindAndExecute(uploadedFileNow.file);
           if (!linked) {
             toast({ title: "No AI agent configured for this app", description: "Add an AI agent in the App Builder to process submissions.", variant: "destructive" });
           }
         } else {
-          // No file yet — try auto-bind silently; show a helpful action button only if it fails
-          const linked = await silentlyAutoBindAndRetry();
+          // No file yet — try auto-bind silently; show a helpful message only if it fails
+          const linked = await silentlyAutoBindAndExecute();
           if (!linked) {
             toast({
               title: "Action not configured",
@@ -1306,7 +1314,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
         }
       }
 
-      // Populate the target section
+      // Populate the target section OR show inline result card
       if (binding.outputSectionId && rows.length > 0) {
         setSectionData(prev => ({ ...prev, [binding.outputSectionId]: rows }));
         // Persist to DB so data survives navigation
@@ -1321,7 +1329,17 @@ export default function PageRenderer({ slug }: { slug: string }) {
         const sectionLabel = binding.outputSectionId.replace(/[-_]/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
         const itemLabel = binding.outputTransform === "extractFieldKeys" ? "field" : "record";
         toast({ title: `${sectionLabel} populated`, description: `${rows.length} ${itemLabel}${rows.length !== 1 ? "s" : ""} extracted from file` });
-      } else if (rows.length === 0) {
+      } else if (!binding.outputSectionId) {
+        // No output section configured — show result directly as an inline result card on the page.
+        // This is the normal case for analysis/classification apps (car identifier, etc.)
+        const displayOutput = Array.isArray(rawOutput)
+          ? (rawOutput.length === 1 ? rawOutput[0] : { results: rawOutput })
+          : rawOutput && typeof rawOutput === "object"
+            ? rawOutput
+            : { response: String(rawOutput ?? "Processing complete") };
+        setInlineAgentResult({ output: displayOutput, agentName: binding.targetName || "AI Agent" });
+        toast({ title: "Analysis complete", description: `${binding.targetName || "AI Agent"} finished processing your file.` });
+      } else {
         toast({ title: "No records found", description: "The agent could not extract data from the uploaded file.", variant: "destructive" });
       }
 
@@ -1949,6 +1967,47 @@ export default function PageRenderer({ slug }: { slug: string }) {
           );
         })}
       </div>
+
+      {/* ── Inline AI Result Card ─────────────────────────────────────────────
+          Shown when an agent produces output but the page has no output section
+          (typical for analysis/classification apps like car identifier). */}
+      {inlineAgentResult && (
+        <div className="mt-6 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-5 animate-in fade-in duration-300" data-testid="inline-agent-result">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className="h-7 w-7 rounded-full bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center">
+                <Bot className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <span className="font-semibold text-sm text-emerald-800 dark:text-emerald-200">{inlineAgentResult.agentName} — Result</span>
+            </div>
+            <button
+              onClick={() => setInlineAgentResult(null)}
+              className="text-muted-foreground hover:text-foreground text-xs px-2 py-1 rounded-md hover:bg-muted transition-colors"
+              data-testid="button-clear-result"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="space-y-2">
+            {typeof inlineAgentResult.output === "string" ? (
+              <p className="text-sm whitespace-pre-wrap text-foreground">{inlineAgentResult.output}</p>
+            ) : typeof inlineAgentResult.output === "object" && inlineAgentResult.output !== null ? (
+              <div className="grid gap-2">
+                {Object.entries(inlineAgentResult.output)
+                  .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                  .map(([key, value]) => (
+                    <div key={key} className="flex gap-2 items-start">
+                      <span className="text-xs font-medium text-muted-foreground min-w-[110px] capitalize">{key.replace(/[_-]/g, " ")}:</span>
+                      <span className="text-sm font-medium text-foreground">{String(value)}</span>
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <p className="text-sm text-foreground">{String(inlineAgentResult.output)}</p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
 
     {/* Agent Action Modal — file upload + execute */}
