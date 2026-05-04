@@ -135,6 +135,141 @@ function normalizePageContent(raw: any): any {
   return raw;
 }
 
+// Build a dynamic page system prompt that includes the app's agents for eventBindings generation
+function buildPageSystemPrompt(appAgents: Array<{id:string,name:string,description:string}>): string {
+  const agentList = appAgents.length > 0
+    ? `\nAPP AGENTS — use these for eventBindings:\n${JSON.stringify(appAgents, null, 2)}`
+    : "";
+  const eventBindingsRule = appAgents.length > 0
+    ? `eventBindings: Wire EVERY primary submit/process/analyze/upload button to the most relevant agent from APP AGENTS above.
+  Format: [{ "elementId": "<exact action button id>", "eventType": "click", "targetType": "agent", "targetId": "<agent id>", "targetName": "<agent name>", "description": "<what it does>" }]
+  Rules:
+  - elementId MUST exactly match the button's "id" in the section's "actions" array (e.g. "submit-form", "process-btn")
+  - Match each action to the agent whose description best fits what that button does
+  - Submit/Process/Analyze/Identify/Classify → the primary processing/analysis agent
+  - Import/Upload+Process → the ingestion or file-processing agent
+  - Non-processing buttons (Reset, Cancel, Export, Add, Clear) → NO binding needed
+  - EXAMPLE: { "elementId": "submit-form", "eventType": "click", "targetType": "agent", "targetId": "abc-123", "targetName": "Car Identifier", "description": "Identify car brand and model from uploaded image" }`
+    : `eventBindings: [] (no agents available for this app)`;
+
+  return `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
+
+ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": [...]
+${agentList}
+
+CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
+CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
+Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
+
+━━━ MANDATORY CONTROL ELEMENTS — include ALL relevant ones automatically ━━━
+
+FORM SECTIONS:
+  Valid field types ONLY: "text"|"email"|"number"|"date"|"textarea"|"select"|"checkbox"|"file"
+  NEVER use: "button", "drag-drop", "image-preview", "submit" as field types.
+  "select" requires: options:[{label,value}]
+  "file" for uploads — add accept:"image/*" for images (shows preview automatically)
+  ALWAYS include an "actions" array with:
+    • A primary submit/save button  { id:"submit-form", label:"Submit", variant:"default" }
+    • A secondary reset button      { id:"reset-form",  label:"Reset",  variant:"outline" }
+  File-upload forms: also include { id:"clear-file", label:"Clear", variant:"ghost" }
+  Search/filter forms: use { id:"search-btn", label:"Search", variant:"default" } + { id:"clear-search", label:"Clear Filters", variant:"outline" }
+
+TABLE SECTIONS:
+  ALWAYS include "actions": [
+    { id:"add-record", label:"Add [Entity]", variant:"default" },
+    { id:"export-csv", label:"Export CSV", variant:"outline" }
+  ]
+  Optional: { id:"refresh-data", label:"Refresh", variant:"ghost" }
+  "fields": [{ id, label, type:"text"|"number"|"date"|"select"|"checkbox", options? }]
+
+LIST SECTIONS:
+  ALWAYS include "actions": [{ id:"add-item", label:"Add [Entity]", variant:"default" }]
+  Optional: { id:"refresh-list", label:"Refresh", variant:"ghost" }
+  "items": [{ id, name, initials, subtitle, meta:[{label,value}] }]
+
+STATS/KPI SECTIONS:
+  items: [{ id, title, value, icon, color:"blue"|"purple"|"green"|"amber"|"pink"|"cyan" }]
+  Include "actions":[{ id:"refresh-stats", label:"Refresh", variant:"ghost" }]
+
+CHART SECTIONS:
+  { chartType:"bar"|"line"|"pie"|"bar-horizontal", chartData:{ labels, datasets:[{label,color,data}] } }
+
+STANDALONE ACTIONS SECTION (top-level primary actions for the page):
+  { id:"page-actions", type:"actions", spanFull:true, actions:[...primary page buttons...] }
+  Use for: dashboards (Export Report, Date Range), list pages (Import, Export, Bulk Delete), detail pages (Save All, Discard)
+
+━━━ PAGE PATTERNS — use the right pattern for each use-case ━━━
+
+DASHBOARD page ("dashboard-grid" layout):
+  1. stats section (spanFull:true, 4 KPI cards with real metric names + placeholder values)
+  2. chart section(s) (spanFull:false, relevant chart type)
+  3. actions section at top (spanFull:true) with Export/Refresh buttons
+
+FORM page ("single-column" or "two-column" layout):
+  1. form section with all relevant fields + submit + reset actions
+  2. If results needed: table section below the form for results
+
+LIST/TABLE page ("single-column" layout):
+  1. actions section at top (Add, Import, Export)
+  2. Optional: form section for filters (Search + Clear Filters actions)
+  3. table or list section with appropriate fields
+
+UPLOAD/PROCESSING page ("single-column"):
+  1. form section with file field (type:"file", accept as needed) + Submit + Reset actions
+  2. stats section below for results/status (optional)
+
+━━━ EVENT BINDINGS ━━━
+${eventBindingsRule}
+
+CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
+}
+
+// Post-process generated eventBindings: ensure every primary submit/process action has a binding
+function normalizePageEventBindings(
+  content: any,
+  eventBindings: any[],
+  appAgents: Array<{id:string,name:string,description:string}>
+): any[] {
+  if (appAgents.length === 0) return eventBindings;
+  const bindings = [...(Array.isArray(eventBindings) ? eventBindings : [])];
+  const boundIds = new Set(bindings.map((b: any) => b.elementId));
+  const primaryAgent = appAgents[0]; // fallback: use first agent
+  const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate|search/i;
+  const skipRe = /reset|cancel|clear|export|add|refresh|close|back/i;
+
+  const allActions: any[] = [];
+  for (const section of (content?.sections || [])) {
+    if (Array.isArray(section.actions)) {
+      for (const action of section.actions) {
+        allActions.push({ ...action, _sectionType: section.type });
+      }
+    }
+  }
+
+  for (const action of allActions) {
+    const label = (action.label || "") + " " + (action.id || "");
+    if (!boundIds.has(action.id) && submitRe.test(label) && !skipRe.test(label)) {
+      // Find best matching agent
+      const best = appAgents.find(a =>
+        label.toLowerCase().split(/\s+/).some((w: string) =>
+          a.description?.toLowerCase().includes(w) || a.name?.toLowerCase().includes(w)
+        )
+      ) || primaryAgent;
+      bindings.push({
+        elementId: action.id,
+        eventType: "click",
+        targetType: "agent",
+        targetId: best.id,
+        targetName: best.name,
+        description: `${action.label} via ${best.name}`,
+      });
+      boundIds.add(action.id);
+    }
+  }
+  return bindings;
+}
+
+
 async function getPlatformUserPermissions(userId: string): Promise<string[]> {
   const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
   if (userRoleRows.length === 0) return [];
@@ -3120,6 +3255,44 @@ Ticket Details:
     res.json(page);
   });
 
+  // Auto-bind: generate missing eventBindings for a page based on its app's agents
+  app.post("/api/custom-pages/:id/auto-bind", requireAdmin, async (req, res) => {
+    try {
+      const page = await storage.getCustomPage(req.params.id);
+      if (!page) return res.status(404).json({ message: "Page not found" });
+
+      // Find the custom app that owns this page
+      const companyId = await getSessionCompanyId(req);
+      const allApps = await storage.getCustomApps(companyId);
+      const ownerApp = allApps.find((a: any) => (a.pageIds ?? []).includes(page.id));
+
+      // Collect agents for this app (fall back to all agents if no app found)
+      let appAgentRecords: any[] = [];
+      if (ownerApp) {
+        const allAgents = await storage.getAiAgents();
+        appAgentRecords = allAgents.filter((a: any) => (ownerApp.agentIds ?? []).includes(a.id));
+      }
+
+      const appAgents = appAgentRecords.map((a: any) => ({
+        id: a.id,
+        name: a.name,
+        description: a.description || "",
+      }));
+
+      const newBindings = normalizePageEventBindings(
+        page.content,
+        (page.eventBindings as any[]) || [],
+        appAgents
+      );
+
+      const added = newBindings.length - ((page.eventBindings as any[]) || []).length;
+      const updated = await storage.updateCustomPage(page.id, { eventBindings: newBindings } as any);
+      res.json({ page: updated, added, total: newBindings.length, agents: appAgents });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   // Helper: parse a Figma URL into { fileKey, nodeId? }
   function parseFigmaUrl(url: string): { fileKey: string; nodeId?: string } | null {
     try {
@@ -3741,72 +3914,11 @@ Rules:
       }
 
       // 3 — Generate new pages
-      const pageSystemPrompt = `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
-
-ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
-
-CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
-CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
-Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
-
-━━━ MANDATORY CONTROL ELEMENTS — include ALL relevant ones automatically ━━━
-
-FORM SECTIONS:
-  Valid field types ONLY: "text"|"email"|"number"|"date"|"textarea"|"select"|"checkbox"|"file"
-  NEVER use: "button", "drag-drop", "image-preview", "submit" as field types.
-  "select" requires: options:[{label,value}]
-  "file" for uploads — add accept:"image/*" for images (shows preview automatically)
-  ALWAYS include an "actions" array with:
-    • A primary submit/save button  { id:"submit-form", label:"Submit", variant:"default" }
-    • A secondary reset button      { id:"reset-form",  label:"Reset",  variant:"outline" }
-  File-upload forms: also include { id:"clear-file", label:"Clear", variant:"ghost" }
-  Search/filter forms: use { id:"search-btn", label:"Search", variant:"default" } + { id:"clear-search", label:"Clear Filters", variant:"outline" }
-
-TABLE SECTIONS:
-  ALWAYS include "actions": [
-    { id:"add-record", label:"Add [Entity]", variant:"default" },
-    { id:"export-csv", label:"Export CSV", variant:"outline" }
-  ]
-  Optional: { id:"refresh-data", label:"Refresh", variant:"ghost" }
-  "fields": [{ id, label, type:"text"|"number"|"date"|"select"|"checkbox", options? }]
-
-LIST SECTIONS:
-  ALWAYS include "actions": [{ id:"add-item", label:"Add [Entity]", variant:"default" }]
-  Optional: { id:"refresh-list", label:"Refresh", variant:"ghost" }
-  "items": [{ id, name, initials, subtitle, meta:[{label,value}] }]
-
-STATS/KPI SECTIONS:
-  items: [{ id, title, value, icon, color:"blue"|"purple"|"green"|"amber"|"pink"|"cyan" }]
-  Include "actions":[{ id:"refresh-stats", label:"Refresh", variant:"ghost" }]
-
-CHART SECTIONS:
-  { chartType:"bar"|"line"|"pie"|"bar-horizontal", chartData:{ labels, datasets:[{label,color,data}] } }
-
-STANDALONE ACTIONS SECTION (top-level primary actions for the page):
-  { id:"page-actions", type:"actions", spanFull:true, actions:[...primary page buttons...] }
-  Use for: dashboards (Export Report, Date Range), list pages (Import, Export, Bulk Delete), detail pages (Save All, Discard)
-
-━━━ PAGE PATTERNS — use the right pattern for each use-case ━━━
-
-DASHBOARD page ("dashboard-grid" layout):
-  1. stats section (spanFull:true, 4 KPI cards with real metric names + placeholder values)
-  2. chart section(s) (spanFull:false, relevant chart type)
-  3. actions section at top (spanFull:true) with Export/Refresh buttons
-
-FORM page ("single-column" or "two-column" layout):
-  1. form section with all relevant fields + submit + reset actions
-  2. If results needed: table section below the form for results
-
-LIST/TABLE page ("single-column" layout):
-  1. actions section at top (Add, Import, Export)
-  2. Optional: form section for filters (Search + Clear Filters actions)
-  3. table or list section with appropriate fields
-
-UPLOAD/PROCESSING page ("single-column"):
-  1. form section with file field (type:"file", accept as needed) + Submit + Reset actions
-  2. stats section below for results/status (optional)
-
-CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
+      // Collect all agents for this app (existing + newly created) for prompt context
+      const appAgentsForPage = allAgents
+        .filter((a: any) => [...(existingApp.agentIds ?? []), ...newAgentIds].includes(a.id))
+        .map((a: any) => ({ id: a.id, name: a.name, description: a.description || "" }));
+      const pageSystemPrompt = buildPageSystemPrompt(appAgentsForPage);
 
       for (const pg of plan.pages ?? []) {
         try {
@@ -3838,7 +3950,7 @@ CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markd
             menuSection: "Custom Apps",
             menuIcon: pageDef.menuIcon || existingApp.icon || "FileText",
             content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
-            eventBindings: pageDef.eventBindings || [],
+            eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || [], appAgentsForPage),
             publishStatus: "published",
             sourceType: "app-builder",
             generationPrompt: pg.description,
@@ -4034,73 +4146,16 @@ Rules:
         }
       }
 
-      // 3 — Generate Pages (reuse page-generation system prompt condensed)
-      const pageSystemPrompt = `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
-
-ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
-
-CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
-CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
-Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
-
-━━━ MANDATORY CONTROL ELEMENTS — include ALL relevant ones automatically ━━━
-
-FORM SECTIONS:
-  Valid field types ONLY: "text"|"email"|"number"|"date"|"textarea"|"select"|"checkbox"|"file"
-  NEVER use: "button", "drag-drop", "image-preview", "submit" as field types.
-  "select" requires: options:[{label,value}]
-  "file" for uploads — add accept:"image/*" for images (shows preview automatically)
-  ALWAYS include an "actions" array with:
-    • A primary submit/save button  { id:"submit-form", label:"Submit", variant:"default" }
-    • A secondary reset button      { id:"reset-form",  label:"Reset",  variant:"outline" }
-  File-upload forms: also include { id:"clear-file", label:"Clear", variant:"ghost" }
-  Search/filter forms: use { id:"search-btn", label:"Search", variant:"default" } + { id:"clear-search", label:"Clear Filters", variant:"outline" }
-
-TABLE SECTIONS:
-  ALWAYS include "actions": [
-    { id:"add-record", label:"Add [Entity]", variant:"default" },
-    { id:"export-csv", label:"Export CSV", variant:"outline" }
-  ]
-  Optional: { id:"refresh-data", label:"Refresh", variant:"ghost" }
-  "fields": [{ id, label, type:"text"|"number"|"date"|"select"|"checkbox", options? }]
-
-LIST SECTIONS:
-  ALWAYS include "actions": [{ id:"add-item", label:"Add [Entity]", variant:"default" }]
-  Optional: { id:"refresh-list", label:"Refresh", variant:"ghost" }
-  "items": [{ id, name, initials, subtitle, meta:[{label,value}] }]
-
-STATS/KPI SECTIONS:
-  items: [{ id, title, value, icon, color:"blue"|"purple"|"green"|"amber"|"pink"|"cyan" }]
-  Include "actions":[{ id:"refresh-stats", label:"Refresh", variant:"ghost" }]
-
-CHART SECTIONS:
-  { chartType:"bar"|"line"|"pie"|"bar-horizontal", chartData:{ labels, datasets:[{label,color,data}] } }
-
-STANDALONE ACTIONS SECTION (top-level primary actions for the page):
-  { id:"page-actions", type:"actions", spanFull:true, actions:[...primary page buttons...] }
-  Use for: dashboards (Export Report, Date Range), list pages (Import, Export, Bulk Delete), detail pages (Save All, Discard)
-
-━━━ PAGE PATTERNS — use the right pattern for each use-case ━━━
-
-DASHBOARD page ("dashboard-grid" layout):
-  1. stats section (spanFull:true, 4 KPI cards with real metric names + placeholder values)
-  2. chart section(s) (spanFull:false, relevant chart type)
-  3. actions section at top (spanFull:true) with Export/Refresh buttons
-
-FORM page ("single-column" or "two-column" layout):
-  1. form section with all relevant fields + submit + reset actions
-  2. If results needed: table section below the form for results
-
-LIST/TABLE page ("single-column" layout):
-  1. actions section at top (Add, Import, Export)
-  2. Optional: form section for filters (Search + Clear Filters actions)
-  3. table or list section with appropriate fields
-
-UPLOAD/PROCESSING page ("single-column"):
-  1. form section with file field (type:"file", accept as needed) + Submit + Reset actions
-  2. stats section below for results/status (optional)
-
-CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
+      // 3 — Generate Pages
+      // Collect agents created for this app for prompt/binding context
+      const appAgentsForPage = plan.agents
+        ? (plan.agents as any[]).map((a: any) => ({
+            id: agentNameToId[a.name] || "",
+            name: a.name,
+            description: a.description || "",
+          })).filter((a: any) => a.id)
+        : [];
+      const pageSystemPrompt = buildPageSystemPrompt(appAgentsForPage);
 
       for (const pg of plan.pages ?? []) {
         try {
@@ -4135,7 +4190,7 @@ CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markd
             menuSection: "Custom Apps",
             menuIcon: pageDef.menuIcon || plan.icon || "FileText",
             content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
-            eventBindings: pageDef.eventBindings || [],
+            eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || [], appAgentsForPage),
             publishStatus: "published",
             sourceType: "app-builder",
             generationPrompt: pg.description,

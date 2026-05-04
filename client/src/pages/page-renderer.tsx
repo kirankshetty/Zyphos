@@ -1159,7 +1159,37 @@ export default function PageRenderer({ slug }: { slug: string }) {
       } else if (isSubmitLike && Object.keys(formValues).length > 0) {
         toast({ title: "Form saved successfully" });
       } else {
-        toast({ title: "No action bound to this button", description: "Configure event bindings in the page editor." });
+        const autoLink = async () => {
+          if (!page?.id) return;
+          try {
+            const res = await fetch(`/api/custom-pages/${page.id}/auto-bind`, {
+              method: "POST", credentials: "include",
+            });
+            const data = await res.json();
+            if (res.ok && data.added > 0) {
+              queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+              toast({ title: `Linked ${data.added} button${data.added !== 1 ? "s" : ""} to AI agent${data.added !== 1 ? "s" : ""}`, description: "Retrying action…" });
+              // Retry the action after a short delay so the page data refreshes
+              setTimeout(() => handleAction(actionId), 1200);
+            } else {
+              toast({ title: "No agents found to link", description: "Add an AI agent to this app first." });
+            }
+          } catch {
+            toast({ title: "Auto-link failed", variant: "destructive" });
+          }
+        };
+        toast({
+          title: "No action linked yet",
+          description: "Click Auto-link to connect this button to the app's AI agent automatically.",
+          action: (
+            <button
+              onClick={autoLink}
+              className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              Auto-link
+            </button>
+          ) as any,
+        });
       }
     }
   };
