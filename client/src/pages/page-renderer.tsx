@@ -562,6 +562,8 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const [, setLocation] = useLocation();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [fileState, setFileState] = useState<Record<string, File | null>>({});
+  const [imagePreviewUrls, setImagePreviewUrls] = useState<Record<string, string>>({});
+  const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importLoading, setImportLoading] = useState(false);
 
@@ -703,11 +705,18 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const handleFileChange = (fieldId: string, file: File | null) => {
     setFileState(prev => ({ ...prev, [fieldId]: file }));
     setImportResult(null);
+    // Generate preview URL for image files
+    if (file && file.type.startsWith("image/")) {
+      const url = URL.createObjectURL(file);
+      setImagePreviewUrls(prev => ({ ...prev, [fieldId]: url }));
+    } else {
+      setImagePreviewUrls(prev => { const n = { ...prev }; delete n[fieldId]; return n; });
+    }
   };
 
   const hasFileField = (sections: any[]): boolean => {
     return sections.some(s =>
-      s.type === "form" && s.fields?.some((f: any) => f.type === "file")
+      s.type === "form" && s.fields?.some((f: any) => f.type === "file" || f.type === "drag-drop")
     );
   };
 
@@ -1434,11 +1443,36 @@ export default function PageRenderer({ slug }: { slug: string }) {
                     const isFieldVisible = !field.conditionalOn ||
                       formValues[field.conditionalOn.fieldId] === field.conditionalOn.value;
                     if (!isFieldVisible) return null;
+                    // button fields render outside the label/input wrapper
+                    if (field.type === "button") {
+                      return (
+                        <div key={field.id} className="col-span-2 pt-1">
+                          <Button
+                            size="sm"
+                            variant={(field.variant as any) || "default"}
+                            onClick={() => {
+                              if (field.action === "upload") {
+                                // find the first file/drag-drop field's input and click it
+                                const ref = Object.values(imageInputRefs.current).find(r => r);
+                                ref?.click();
+                              } else {
+                                handleAction(field.id);
+                              }
+                            }}
+                            data-testid={`button-field-${field.id}`}
+                          >
+                            {field.label}
+                          </Button>
+                        </div>
+                      );
+                    }
                     return (
-                    <div key={field.id} className={`space-y-1 ${field.type === "file" ? "col-span-2" : ""}`}>
-                      <Label className="text-xs">
-                        {field.label} {field.required && <span className="text-red-500">*</span>}
-                      </Label>
+                    <div key={field.id} className={`space-y-1 ${(field.type === "file" || field.type === "drag-drop" || field.type === "image-preview") ? "col-span-2" : ""}`}>
+                      {field.type !== "image-preview" && (
+                        <Label className="text-xs">
+                          {field.label} {field.required && <span className="text-red-500">*</span>}
+                        </Label>
+                      )}
                       {field.type === "textarea" ? (
                         <Textarea
                           placeholder={field.placeholder}
@@ -1502,12 +1536,70 @@ export default function PageRenderer({ slug }: { slug: string }) {
                             type="file"
                             accept=".xlsx,.xls,.csv"
                             className="hidden"
+                            ref={el => { imageInputRefs.current[field.id] = el; }}
                             onChange={e => handleFileChange(field.id, e.target.files?.[0] || null)}
                           />
                         </div>
+                      ) : field.type === "drag-drop" ? (
+                        <div className="space-y-2">
+                          <label
+                            htmlFor={`dragdrop-${field.id}`}
+                            className={`flex flex-col items-center justify-center gap-3 border-2 border-dashed rounded-xl p-8 cursor-pointer transition-all
+                              ${fileState[field.id] ? "border-primary bg-primary/5" : "border-muted-foreground/25 hover:border-primary/60 hover:bg-muted/20"}`}
+                            data-testid={`input-${field.id}`}
+                            onDragOver={e => e.preventDefault()}
+                            onDrop={e => {
+                              e.preventDefault();
+                              const file = e.dataTransfer.files?.[0];
+                              if (file) handleFileChange(field.id, file);
+                            }}
+                          >
+                            {imagePreviewUrls[field.id] ? (
+                              <img src={imagePreviewUrls[field.id]} alt="Preview" className="max-h-48 rounded-lg object-contain" />
+                            ) : fileState[field.id] ? (
+                              <>
+                                <Upload className="w-10 h-10 text-primary" />
+                                <span className="text-sm font-medium text-primary">{fileState[field.id]!.name}</span>
+                                <span className="text-xs text-muted-foreground">{(fileState[field.id]!.size / 1024).toFixed(1)} KB — click to change</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-10 h-10 text-muted-foreground/40" />
+                                <div className="text-center">
+                                  <p className="text-sm font-medium text-muted-foreground">Drag &amp; drop here, or click to browse</p>
+                                  <p className="text-xs text-muted-foreground/60 mt-1">{field.accept ? `Accepted: ${field.accept}` : "Any file supported"}</p>
+                                </div>
+                              </>
+                            )}
+                          </label>
+                          <input
+                            id={`dragdrop-${field.id}`}
+                            type="file"
+                            accept={field.accept || undefined}
+                            className="hidden"
+                            ref={el => { imageInputRefs.current[field.id] = el; }}
+                            onChange={e => handleFileChange(field.id, e.target.files?.[0] || null)}
+                          />
+                          {fileState[field.id] && (
+                            <Button size="sm" variant="ghost" className="text-xs h-7 text-muted-foreground"
+                              onClick={() => handleFileChange(field.id, null)}>
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                      ) : field.type === "image-preview" ? (
+                        <div className="rounded-xl border border-dashed border-muted-foreground/20 bg-muted/10 flex items-center justify-center min-h-[140px] overflow-hidden">
+                          {(() => {
+                            // find the first uploaded image from any drag-drop or file field
+                            const previewUrl = Object.values(imagePreviewUrls)[0];
+                            return previewUrl
+                              ? <img src={previewUrl} alt="Preview" className="max-h-64 rounded-lg object-contain" />
+                              : <p className="text-xs text-muted-foreground">Image preview will appear here after upload</p>;
+                          })()}
+                        </div>
                       ) : (
                         <Input
-                          type={field.type || "text"}
+                          type={["drag-drop", "image-preview", "button"].includes(field.type) ? "text" : (field.type || "text")}
                           placeholder={field.placeholder}
                           className="text-sm"
                           value={formValues[field.id] || ""}

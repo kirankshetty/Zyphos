@@ -3694,8 +3694,20 @@ Rules:
 ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
 
 CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
-CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/chartData/chartType/filters }
+CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
 Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
+
+FORM SECTIONS — fields array with ONLY these types:
+  "text", "email", "number", "date", "textarea", "select" (needs options:[{label,value}]), "checkbox", "file" (for any file/image uploads — use accept:"image/*" for images)
+  NEVER use field types: "button", "drag-drop", "image-preview", "submit" — these are NOT valid.
+  Buttons/actions MUST go in the section's "actions" array, NOT as fields.
+  File upload fields (type:"file") automatically show a preview for images.
+  Example form with file upload + submit:
+  { "id":"upload-section", "type":"form", "title":"Upload Image", "fields":[{"id":"car-image","type":"file","label":"Car Image","accept":"image/*","required":true}], "actions":[{"id":"submit-btn","label":"Submit for Processing","variant":"default"}] }
+
+ACTIONS SECTION — standalone button bar:
+  { "id":"actions-bar", "type":"actions", "actions":[{"id":"btn-id","label":"Button Label","variant":"default"|"outline"|"secondary"}] }
+
 Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
 Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
 
@@ -3933,8 +3945,20 @@ Rules:
 ROOT FIELDS: "name" (string), "slug" (lowercase-hyphens), "description" (string), "pageType": "interface", "menuSection": "Custom Apps", "menuIcon": (lucide icon), "content": { layout, title, subtitle, sections }, "eventBindings": []
 
 CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-column" for lists and forms, "two-column" for form-heavy.
-CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/chartData/chartType/filters }
+CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
 Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
+
+FORM SECTIONS — fields array with ONLY these types:
+  "text", "email", "number", "date", "textarea", "select" (needs options:[{label,value}]), "checkbox", "file" (for any file/image uploads — use accept:"image/*" for images)
+  NEVER use field types: "button", "drag-drop", "image-preview", "submit" — these are NOT valid.
+  Buttons/actions MUST go in the section's "actions" array, NOT as fields.
+  File upload fields (type:"file") automatically show a preview for images.
+  Example form with file upload + submit:
+  { "id":"upload-section", "type":"form", "title":"Upload Image", "fields":[{"id":"car-image","type":"file","label":"Car Image","accept":"image/*","required":true}], "actions":[{"id":"submit-btn","label":"Submit for Processing","variant":"default"}] }
+
+ACTIONS SECTION — standalone button bar:
+  { "id":"actions-bar", "type":"actions", "actions":[{"id":"btn-id","label":"Button Label","variant":"default"|"outline"|"secondary"}] }
+
 Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
 Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
 
