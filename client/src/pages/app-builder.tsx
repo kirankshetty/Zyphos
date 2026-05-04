@@ -16,7 +16,7 @@ import {
   AlertTriangle, AppWindow, Users, BarChart3, Briefcase,
   Package, Hammer, Eye, Share2, XCircle, Plus,
   CalendarDays, ShoppingCart, Truck, HeartPulse, BookOpen,
-  Clock, Settings, Globe, Zap, Pencil, Wand2, Headphones,
+  Clock, Settings, Globe, Zap, Pencil, Wand2, Headphones, ShieldCheck,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -543,46 +543,75 @@ export default function AppBuilderPage() {
               <div className="h-16 w-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <h2 className="text-2xl font-bold">App Built Successfully!</h2>
+              <h2 className="text-2xl font-bold">App Built & Validated!</h2>
               <p className="text-muted-foreground text-sm">
-                <strong>{buildResult.app?.name}</strong> is ready — all agents, workflows, and pages are live.
+                <strong>{buildResult.app?.name}</strong> is ready — all agents, workflows, pages, and button bindings verified.
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
               <div className="flex items-center gap-3 p-4 rounded-xl border border-blue-100 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/20">
                 <Bot className="h-5 w-5 text-blue-500 shrink-0" />
                 <div>
-                  <p className="text-xs text-muted-foreground">Agents created</p>
+                  <p className="text-xs text-muted-foreground">Agents</p>
                   <p className="font-bold text-lg text-blue-700 dark:text-blue-300">{buildResult.agentIds?.length ?? 0}</p>
                 </div>
               </div>
               <div className="flex items-center gap-3 p-4 rounded-xl border border-violet-100 dark:border-violet-900 bg-violet-50/60 dark:bg-violet-950/20">
                 <GitBranch className="h-5 w-5 text-violet-500 shrink-0" />
                 <div>
-                  <p className="text-xs text-muted-foreground">Workflows created</p>
+                  <p className="text-xs text-muted-foreground">Workflows</p>
                   <p className="font-bold text-lg text-violet-700 dark:text-violet-300">{buildResult.workflowIds?.length ?? 0}</p>
                 </div>
               </div>
               <div className="flex items-center gap-3 p-4 rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20">
                 <FileText className="h-5 w-5 text-emerald-500 shrink-0" />
                 <div>
-                  <p className="text-xs text-muted-foreground">Pages generated</p>
+                  <p className="text-xs text-muted-foreground">Pages</p>
                   <p className="font-bold text-lg text-emerald-700 dark:text-emerald-300">{buildResult.pageIds?.length ?? 0}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 p-4 rounded-xl border border-amber-100 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/20">
+                <ShieldCheck className="h-5 w-5 text-amber-500 shrink-0" />
+                <div>
+                  <p className="text-xs text-muted-foreground">Validated</p>
+                  <p className="font-bold text-lg text-amber-700 dark:text-amber-300">
+                    {(buildResult.buildLog ?? []).filter((l: any) => l.step?.startsWith("Validated")).length} pages
+                  </p>
                 </div>
               </div>
             </div>
 
-            {(buildResult.buildLog ?? []).some((l: any) => l.status === "error") && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm">
-                <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Some steps had warnings:</p>
-                {buildResult.buildLog.filter((l: any) => l.status === "error").map((l: any, i: number) => (
-                  <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
-                ))}
-              </div>
-            )}
+            {/* Validation summary from buildLog */}
+            {(() => {
+              const validationSteps = (buildResult.buildLog ?? []).filter((l: any) => l.step?.startsWith("Validated"));
+              const bindingSteps = validationSteps.filter((l: any) => l.step?.includes("linked"));
+              const errors = (buildResult.buildLog ?? []).filter((l: any) => l.status === "error");
+              return (
+                <div className="space-y-2">
+                  {bindingSteps.length > 0 && (
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-sm">
+                      <p className="font-medium text-emerald-700 dark:text-emerald-300 mb-1 flex items-center gap-1.5">
+                        <ShieldCheck className="h-4 w-4" /> Button bindings auto-configured:
+                      </p>
+                      {bindingSteps.map((l: any, i: number) => (
+                        <p key={i} className="text-xs text-emerald-600 dark:text-emerald-400">✓ {l.step}</p>
+                      ))}
+                    </div>
+                  )}
+                  {errors.length > 0 && (
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm">
+                      <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Warnings:</p>
+                      {errors.map((l: any, i: number) => (
+                        <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
-            <div className="flex gap-3">
+            <div className="flex gap-3 flex-wrap">
               <Button onClick={reset} variant="outline" className="rounded-xl" data-testid="button-build-another">
                 <Plus className="h-4 w-4 mr-2" /> Build Another App
               </Button>
@@ -591,6 +620,25 @@ export default function AppBuilderPage() {
                   <Eye className="h-4 w-4 mr-2" /> View AI Agents
                 </Link>
               </Button>
+              {buildResult.app?.id && (
+                <Button
+                  variant="outline"
+                  className="rounded-xl"
+                  data-testid="button-revalidate"
+                  onClick={async () => {
+                    const r = await fetch(`/api/custom-apps/${buildResult.app.id}/validate`, { method: "POST", credentials: "include" });
+                    const d = await r.json();
+                    if (r.ok) {
+                      const msg = d.totalFixed > 0
+                        ? `Fixed ${d.totalFixed} binding(s) across ${d.report.length} page(s)`
+                        : `All ${d.report.length} page(s) validated — no issues found`;
+                      alert(`Validation complete: ${msg}`);
+                    }
+                  }}
+                >
+                  <ShieldCheck className="h-4 w-4 mr-2" /> Re-validate
+                </Button>
+              )}
             </div>
           </div>
         </div>

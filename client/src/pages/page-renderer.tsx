@@ -1159,37 +1159,48 @@ export default function PageRenderer({ slug }: { slug: string }) {
       } else if (isSubmitLike && Object.keys(formValues).length > 0) {
         toast({ title: "Form saved successfully" });
       } else {
-        const autoLink = async () => {
-          if (!page?.id) return;
+        // No binding — try to auto-fix silently so the user never has to configure anything manually
+        if (!page?.id) {
+          toast({ title: "Action not configured", variant: "destructive" });
+          return;
+        }
+
+        const silentlyAutoBindAndRetry = async () => {
           try {
             const res = await fetch(`/api/custom-pages/${page.id}/auto-bind`, {
               method: "POST", credentials: "include",
             });
             const data = await res.json();
             if (res.ok && data.added > 0) {
-              queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
-              toast({ title: `Linked ${data.added} button${data.added !== 1 ? "s" : ""} to AI agent${data.added !== 1 ? "s" : ""}`, description: "Retrying action…" });
-              // Retry the action after a short delay so the page data refreshes
-              setTimeout(() => handleAction(actionId), 1200);
-            } else {
-              toast({ title: "No agents found to link", description: "Add an AI agent to this app first." });
+              // Binding created — refresh page data cache and retry the action
+              await queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+              setTimeout(() => handleAction(actionId), 800);
+              return true;
             }
+            return false;
           } catch {
-            toast({ title: "Auto-link failed", variant: "destructive" });
+            return false;
           }
         };
-        toast({
-          title: "No action linked yet",
-          description: "Click Auto-link to connect this button to the app's AI agent automatically.",
-          action: (
-            <button
-              onClick={autoLink}
-              className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
-            >
-              Auto-link
-            </button>
-          ) as any,
-        });
+
+        // If the user has already uploaded a file (ready to process), auto-fix silently
+        const uploadedFileNow = getUploadedFile();
+        if (uploadedFileNow) {
+          toast({ title: "Setting up AI processing…", description: "Linking agent and submitting your file." });
+          const linked = await silentlyAutoBindAndRetry();
+          if (!linked) {
+            toast({ title: "No AI agent configured for this app", description: "Add an AI agent in the App Builder to process submissions.", variant: "destructive" });
+          }
+        } else {
+          // No file yet — try auto-bind silently; show a helpful action button only if it fails
+          const linked = await silentlyAutoBindAndRetry();
+          if (!linked) {
+            toast({
+              title: "Action not configured",
+              description: "No AI agent is linked to this button. Open the App Builder to add one.",
+            });
+          }
+        }
       }
     }
   };

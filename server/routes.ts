@@ -3734,6 +3734,66 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     res.json(app);
   });
 
+  // Validate & auto-fix all pages of an app — checks every button/action has an agent binding
+  app.post("/api/custom-apps/:id/validate", requireAdmin, async (req, res) => {
+    try {
+      const appRecord = await storage.getCustomApp(req.params.id);
+      if (!appRecord) return res.status(404).json({ message: "App not found" });
+
+      const allAgents = await storage.getAiAgents();
+      const appAgents = allAgents
+        .filter((a: any) => (appRecord.agentIds ?? []).includes(a.id))
+        .map((a: any) => ({ id: a.id, name: a.name, description: a.description || "" }));
+
+      const report: Array<{ pageId: string; pageName: string; status: string; bindingsAdded: number; issues: string[] }> = [];
+
+      for (const pageId of (appRecord.pageIds ?? [])) {
+        const pg = await storage.getCustomPage(pageId);
+        if (!pg) continue;
+
+        const issues: string[] = [];
+        const existing = (pg.eventBindings as any[]) || [];
+        const fixed = normalizePageEventBindings(pg.content, existing, appAgents);
+        const bindingsAdded = fixed.length - existing.length;
+
+        // Check for any primary actions that are still unbound
+        const boundIds = new Set(fixed.map((b: any) => b.elementId));
+        const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate/i;
+        const skipRe = /reset|cancel|clear|export|add|refresh|close|back/i;
+        for (const section of ((pg.content as any)?.sections || [])) {
+          for (const action of [...(section.actions || []), ...(section.fields || []).filter((f: any) => f.type === "button")]) {
+            const label = (action.label || "") + " " + (action.id || "");
+            if (submitRe.test(label) && !skipRe.test(label) && !boundIds.has(action.id)) {
+              issues.push(`Button "${action.label || action.id}" has no AI agent binding`);
+            }
+          }
+        }
+
+        if (appAgents.length === 0) {
+          issues.push("App has no AI agents — buttons cannot be auto-linked");
+        }
+
+        if (bindingsAdded > 0) {
+          await storage.updateCustomPage(pageId, { eventBindings: fixed } as any);
+        }
+
+        report.push({
+          pageId,
+          pageName: pg.name,
+          status: issues.length === 0 ? "pass" : bindingsAdded > 0 ? "fixed" : "warn",
+          bindingsAdded,
+          issues,
+        });
+      }
+
+      const totalFixed = report.reduce((n, r) => n + r.bindingsAdded, 0);
+      const totalIssues = report.reduce((n, r) => n + r.issues.length, 0);
+      res.json({ report, totalFixed, totalIssues, agentsAvailable: appAgents.length });
+    } catch (e: any) {
+      res.status(500).json({ message: e.message });
+    }
+  });
+
   app.delete("/api/custom-apps/:id", requireAdmin, async (req, res) => {
     await storage.deleteCustomApp(req.params.id);
     res.json({ success: true });
@@ -3998,6 +4058,23 @@ Rules:
         if (cost > 0) await deductCredits(companyId, cost, `App Enhancement — "${existingApp.name}"`, null as any);
       }
 
+      // 5 — Validate & auto-fix event bindings on every generated page
+      for (const pageId of newPageIds) {
+        try {
+          const pg = await storage.getCustomPage(pageId);
+          if (!pg) continue;
+          const fixed = normalizePageEventBindings(pg.content, (pg.eventBindings as any[]) || [], appAgentsForPage);
+          if (fixed.length > ((pg.eventBindings as any[]) || []).length) {
+            await storage.updateCustomPage(pageId, { eventBindings: fixed } as any);
+            buildLog.push({ step: `Validated "${pg.name}": linked ${fixed.length} button binding(s)`, status: "done" });
+          } else {
+            buildLog.push({ step: `Validated "${pg.name}": all buttons checked`, status: "done" });
+          }
+        } catch (e: any) {
+          buildLog.push({ step: `Validation: page ${pageId}`, status: "error", detail: e.message });
+        }
+      }
+
       res.json({ app: updatedApp, buildLog, newAgentIds, newWorkflowIds, newPageIds });
     } catch (err: any) {
       res.status(500).json({ message: "Enhancement build failed: " + err.message });
@@ -4225,7 +4302,24 @@ Rules:
         }
       }
 
-      // 4 — Create Custom App record
+      // 4 — Validate & auto-fix event bindings on every generated page
+      for (const pageId of createdPageIds) {
+        try {
+          const pg = await storage.getCustomPage(pageId);
+          if (!pg) continue;
+          const fixed = normalizePageEventBindings(pg.content, (pg.eventBindings as any[]) || [], appAgentsForPage);
+          if (fixed.length > ((pg.eventBindings as any[]) || []).length) {
+            await storage.updateCustomPage(pageId, { eventBindings: fixed } as any);
+            buildLog.push({ step: `Validated "${pg.name}": linked ${fixed.length} button binding(s)`, status: "done" });
+          } else {
+            buildLog.push({ step: `Validated "${pg.name}": all buttons checked`, status: "done" });
+          }
+        } catch (e: any) {
+          buildLog.push({ step: `Validation: page ${pageId}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 5 — Create Custom App record
       const builtApp = await storage.createCustomApp({
         companyId,
         name: plan.appName,
