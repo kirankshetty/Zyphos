@@ -2908,6 +2908,9 @@ Ticket Details:
       );
       const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
       companyOwnedPages = allCompanyPages.filter((p: any) => {
+        // App-builder pages bypass section access control — their access is managed
+        // at the custom-app level via customApps.accessibleTo
+        if ((p as any).sourceType === "app-builder") return true;
         if (p.sectionId) {
           // Sectioned page — only visible if section is explicitly allowed for this user's roles
           return allowedSectionIds.has(p.sectionId);
@@ -2977,6 +2980,8 @@ Ticket Details:
       );
       const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
       companyOwnedPages = allCompanyPages.filter((p: any) => {
+        // App-builder pages bypass section access control — access managed at custom-app level
+        if ((p as any).sourceType === "app-builder") return true;
         if (p.sectionId) return allowedSectionIds.has(p.sectionId);
         const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
         if (pageMapEntries.length === 0) return false;
@@ -3851,6 +3856,23 @@ Rules:
       const createdPageIds: string[] = [];
       const agentNameToId: Record<string, string> = {};
       const buildLog: Array<{ step: string; status: "done" | "error"; detail?: string }> = [];
+
+      // 0 — Create AI Agent Module for this app (idempotent)
+      try {
+        const existingModules = await storage.getAiAgentModules();
+        const moduleExists = existingModules.some((m: any) => m.value === plan.slug);
+        if (!moduleExists) {
+          await storage.createAiAgentModule({
+            name: plan.appName,
+            value: plan.slug,
+            category: "Custom Apps",
+            sortOrder: 0,
+          });
+          buildLog.push({ step: `Created AI agent module: ${plan.appName}`, status: "done" });
+        }
+      } catch (e: any) {
+        buildLog.push({ step: `AI agent module: ${plan.appName}`, status: "error", detail: e.message });
+      }
 
       // 1 — Create AI Agents
       for (const a of plan.agents ?? []) {
@@ -7919,6 +7941,28 @@ Rules:
   });
 
   startDailyUsageScheduler();
+
+  // ── Startup repair: create missing AI agent module records for existing custom apps ──
+  setImmediate(async () => {
+    try {
+      const allApps = await storage.getCustomApps();
+      const existingModules = await storage.getAiAgentModules();
+      const existingModuleValues = new Set(existingModules.map((m: any) => m.value));
+      for (const app of allApps) {
+        if (!existingModuleValues.has(app.slug)) {
+          await storage.createAiAgentModule({
+            name: app.name,
+            value: app.slug,
+            category: "Custom Apps",
+            sortOrder: 0,
+          });
+          console.log(`[startup] Created missing AI agent module for app: ${app.name} (${app.slug})`);
+        }
+      }
+    } catch (e: any) {
+      console.error("[startup] AI agent module repair failed:", e.message);
+    }
+  });
 
   return httpServer;
 }
