@@ -239,9 +239,18 @@ function normalizePageEventBindings(
 
   const allActions: any[] = [];
   for (const section of (content?.sections || [])) {
+    // Scan section.actions (canonical location)
     if (Array.isArray(section.actions)) {
       for (const action of section.actions) {
         allActions.push({ ...action, _sectionType: section.type });
+      }
+    }
+    // Also scan field-type buttons (legacy pages generated before the prompt fix)
+    if (Array.isArray(section.fields)) {
+      for (const field of section.fields) {
+        if (field.type === "button") {
+          allActions.push({ id: field.id, label: field.label || "", action: field.action, _sectionType: section.type, _fromField: true });
+        }
       }
     }
   }
@@ -3261,16 +3270,29 @@ Ticket Details:
       const page = await storage.getCustomPage(req.params.id);
       if (!page) return res.status(404).json({ message: "Page not found" });
 
-      // Find the custom app that owns this page
-      const companyId = await getSessionCompanyId(req);
-      const allApps = await storage.getCustomApps(companyId);
-      const ownerApp = allApps.find((a: any) => (a.pageIds ?? []).includes(page.id));
+      const allAgents = await storage.getAiAgents();
 
-      // Collect agents for this app (fall back to all agents if no app found)
+      // Strategy 1: find by pageIds across ALL companies
+      const allApps = await storage.getCustomApps(null);
+      let ownerApp = allApps.find((a: any) => (a.pageIds ?? []).includes(page.id));
+
+      // Strategy 2: match by slug prefix (page slug starts with app slug)
+      if (!ownerApp) {
+        ownerApp = allApps.find((a: any) =>
+          a.slug && page.slug && page.slug.startsWith(a.slug)
+        );
+      }
+
       let appAgentRecords: any[] = [];
-      if (ownerApp) {
-        const allAgents = await storage.getAiAgents();
+      if (ownerApp && (ownerApp.agentIds ?? []).length > 0) {
+        // Use agents belonging to this specific app
         appAgentRecords = allAgents.filter((a: any) => (ownerApp.agentIds ?? []).includes(a.id));
+      } else {
+        // Strategy 3: fall back to agents whose module matches the app slug or page slug prefix
+        const slugBase = (page.slug || "").split("-").slice(0, 4).join("-");
+        appAgentRecords = allAgents.filter((a: any) =>
+          (a.module && slugBase && (a.module === slugBase || slugBase.startsWith(a.module) || a.module.startsWith(slugBase)))
+        );
       }
 
       const appAgents = appAgentRecords.map((a: any) => ({
