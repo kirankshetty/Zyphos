@@ -83,6 +83,58 @@ function normalizePlatformUser(pu: any, permissions?: string[]) {
   };
 }
 
+// Ensures every AI-generated page has all appropriate control elements (buttons, actions, etc.)
+function normalizePageContent(raw: any): any {
+  if (!raw || !Array.isArray(raw.sections)) return raw;
+
+  raw.sections = raw.sections.map((section: any) => {
+    const actions: any[] = Array.isArray(section.actions) ? [...section.actions] : [];
+    const hasAction = (re: RegExp) => actions.some(a => re.test((a.id || "") + " " + (a.label || "")));
+
+    // FORM: must have a primary submit action + a secondary reset/cancel
+    if (section.type === "form" && Array.isArray(section.fields) && section.fields.length > 0) {
+      if (!hasAction(/submit|save|confirm|send|upload|add|create|process/i)) {
+        actions.push({ id: "submit-form", label: "Submit", variant: "default" });
+      }
+      if (!hasAction(/cancel|reset|clear/i)) {
+        actions.push({ id: "reset-form", label: "Reset", variant: "outline" });
+      }
+    }
+
+    // TABLE: must have Add + Export
+    if (section.type === "table") {
+      if (!hasAction(/add|new|create|insert/i)) {
+        const entity = (section.title || "Record").replace(/s$/i, "").trim();
+        actions.push({ id: "add-record", label: `Add ${entity}`, variant: "default" });
+      }
+      if (!hasAction(/export|download|csv/i)) {
+        actions.push({ id: "export-csv", label: "Export CSV", variant: "outline" });
+      }
+    }
+
+    // LIST: must have an Add/New action
+    if (section.type === "list") {
+      if (!hasAction(/add|new|create/i)) {
+        const entity = (section.title || "Record").replace(/s$/i, "").trim();
+        actions.push({ id: "add-item", label: `Add ${entity}`, variant: "default" });
+      }
+    }
+
+    // STATS: ensure a Refresh action so data can be reloaded
+    if ((section.type === "stats" || section.type === "cards") && Array.isArray(section.items)) {
+      if (!hasAction(/refresh|reload/i)) {
+        actions.push({ id: "refresh-stats", label: "Refresh", variant: "ghost" });
+      }
+    }
+
+    return actions.length !== (Array.isArray(section.actions) ? section.actions.length : 0)
+      ? { ...section, actions }
+      : section;
+  });
+
+  return raw;
+}
+
 async function getPlatformUserPermissions(userId: string): Promise<string[]> {
   const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
   if (userRoleRows.length === 0) return [];
@@ -3697,19 +3749,62 @@ CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-c
 CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
 Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
 
-FORM SECTIONS — fields array with ONLY these types:
-  "text", "email", "number", "date", "textarea", "select" (needs options:[{label,value}]), "checkbox", "file" (for any file/image uploads — use accept:"image/*" for images)
-  NEVER use field types: "button", "drag-drop", "image-preview", "submit" — these are NOT valid.
-  Buttons/actions MUST go in the section's "actions" array, NOT as fields.
-  File upload fields (type:"file") automatically show a preview for images.
-  Example form with file upload + submit:
-  { "id":"upload-section", "type":"form", "title":"Upload Image", "fields":[{"id":"car-image","type":"file","label":"Car Image","accept":"image/*","required":true}], "actions":[{"id":"submit-btn","label":"Submit for Processing","variant":"default"}] }
+━━━ MANDATORY CONTROL ELEMENTS — include ALL relevant ones automatically ━━━
 
-ACTIONS SECTION — standalone button bar:
-  { "id":"actions-bar", "type":"actions", "actions":[{"id":"btn-id","label":"Button Label","variant":"default"|"outline"|"secondary"}] }
+FORM SECTIONS:
+  Valid field types ONLY: "text"|"email"|"number"|"date"|"textarea"|"select"|"checkbox"|"file"
+  NEVER use: "button", "drag-drop", "image-preview", "submit" as field types.
+  "select" requires: options:[{label,value}]
+  "file" for uploads — add accept:"image/*" for images (shows preview automatically)
+  ALWAYS include an "actions" array with:
+    • A primary submit/save button  { id:"submit-form", label:"Submit", variant:"default" }
+    • A secondary reset button      { id:"reset-form",  label:"Reset",  variant:"outline" }
+  File-upload forms: also include { id:"clear-file", label:"Clear", variant:"ghost" }
+  Search/filter forms: use { id:"search-btn", label:"Search", variant:"default" } + { id:"clear-search", label:"Clear Filters", variant:"outline" }
 
-Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
-Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
+TABLE SECTIONS:
+  ALWAYS include "actions": [
+    { id:"add-record", label:"Add [Entity]", variant:"default" },
+    { id:"export-csv", label:"Export CSV", variant:"outline" }
+  ]
+  Optional: { id:"refresh-data", label:"Refresh", variant:"ghost" }
+  "fields": [{ id, label, type:"text"|"number"|"date"|"select"|"checkbox", options? }]
+
+LIST SECTIONS:
+  ALWAYS include "actions": [{ id:"add-item", label:"Add [Entity]", variant:"default" }]
+  Optional: { id:"refresh-list", label:"Refresh", variant:"ghost" }
+  "items": [{ id, name, initials, subtitle, meta:[{label,value}] }]
+
+STATS/KPI SECTIONS:
+  items: [{ id, title, value, icon, color:"blue"|"purple"|"green"|"amber"|"pink"|"cyan" }]
+  Include "actions":[{ id:"refresh-stats", label:"Refresh", variant:"ghost" }]
+
+CHART SECTIONS:
+  { chartType:"bar"|"line"|"pie"|"bar-horizontal", chartData:{ labels, datasets:[{label,color,data}] } }
+
+STANDALONE ACTIONS SECTION (top-level primary actions for the page):
+  { id:"page-actions", type:"actions", spanFull:true, actions:[...primary page buttons...] }
+  Use for: dashboards (Export Report, Date Range), list pages (Import, Export, Bulk Delete), detail pages (Save All, Discard)
+
+━━━ PAGE PATTERNS — use the right pattern for each use-case ━━━
+
+DASHBOARD page ("dashboard-grid" layout):
+  1. stats section (spanFull:true, 4 KPI cards with real metric names + placeholder values)
+  2. chart section(s) (spanFull:false, relevant chart type)
+  3. actions section at top (spanFull:true) with Export/Refresh buttons
+
+FORM page ("single-column" or "two-column" layout):
+  1. form section with all relevant fields + submit + reset actions
+  2. If results needed: table section below the form for results
+
+LIST/TABLE page ("single-column" layout):
+  1. actions section at top (Add, Import, Export)
+  2. Optional: form section for filters (Search + Clear Filters actions)
+  3. table or list section with appropriate fields
+
+UPLOAD/PROCESSING page ("single-column"):
+  1. form section with file field (type:"file", accept as needed) + Submit + Reset actions
+  2. stats section below for results/status (optional)
 
 CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
 
@@ -3742,7 +3837,7 @@ CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markd
             pageType: "interface",
             menuSection: "Custom Apps",
             menuIcon: pageDef.menuIcon || existingApp.icon || "FileText",
-            content: pageDef.content || { layout: "dashboard-grid", sections: [] },
+            content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
             eventBindings: pageDef.eventBindings || [],
             publishStatus: "published",
             sourceType: "app-builder",
@@ -3948,19 +4043,62 @@ CONTENT.layout: "dashboard-grid" for dashboards with KPI cards/charts, "single-c
 CONTENT.sections: array of { id, type, title, spanFull (bool), columns (1-4), items/fields/actions/chartData/chartType }
 Section types: "stats" (KPI cards), "chart" (bar/line/pie/bar-horizontal), "list" (record rows with avatar+meta), "table", "form", "actions"
 
-FORM SECTIONS — fields array with ONLY these types:
-  "text", "email", "number", "date", "textarea", "select" (needs options:[{label,value}]), "checkbox", "file" (for any file/image uploads — use accept:"image/*" for images)
-  NEVER use field types: "button", "drag-drop", "image-preview", "submit" — these are NOT valid.
-  Buttons/actions MUST go in the section's "actions" array, NOT as fields.
-  File upload fields (type:"file") automatically show a preview for images.
-  Example form with file upload + submit:
-  { "id":"upload-section", "type":"form", "title":"Upload Image", "fields":[{"id":"car-image","type":"file","label":"Car Image","accept":"image/*","required":true}], "actions":[{"id":"submit-btn","label":"Submit for Processing","variant":"default"}] }
+━━━ MANDATORY CONTROL ELEMENTS — include ALL relevant ones automatically ━━━
 
-ACTIONS SECTION — standalone button bar:
-  { "id":"actions-bar", "type":"actions", "actions":[{"id":"btn-id","label":"Button Label","variant":"default"|"outline"|"secondary"}] }
+FORM SECTIONS:
+  Valid field types ONLY: "text"|"email"|"number"|"date"|"textarea"|"select"|"checkbox"|"file"
+  NEVER use: "button", "drag-drop", "image-preview", "submit" as field types.
+  "select" requires: options:[{label,value}]
+  "file" for uploads — add accept:"image/*" for images (shows preview automatically)
+  ALWAYS include an "actions" array with:
+    • A primary submit/save button  { id:"submit-form", label:"Submit", variant:"default" }
+    • A secondary reset button      { id:"reset-form",  label:"Reset",  variant:"outline" }
+  File-upload forms: also include { id:"clear-file", label:"Clear", variant:"ghost" }
+  Search/filter forms: use { id:"search-btn", label:"Search", variant:"default" } + { id:"clear-search", label:"Clear Filters", variant:"outline" }
 
-Stats items: { id, title, value, icon, color: "blue"|"purple"|"green"|"amber"|"pink"|"cyan" }
-Chart: { chartType: "bar"|"line"|"pie"|"bar-horizontal", chartData: { labels, datasets: [{label,color,data}] } }
+TABLE SECTIONS:
+  ALWAYS include "actions": [
+    { id:"add-record", label:"Add [Entity]", variant:"default" },
+    { id:"export-csv", label:"Export CSV", variant:"outline" }
+  ]
+  Optional: { id:"refresh-data", label:"Refresh", variant:"ghost" }
+  "fields": [{ id, label, type:"text"|"number"|"date"|"select"|"checkbox", options? }]
+
+LIST SECTIONS:
+  ALWAYS include "actions": [{ id:"add-item", label:"Add [Entity]", variant:"default" }]
+  Optional: { id:"refresh-list", label:"Refresh", variant:"ghost" }
+  "items": [{ id, name, initials, subtitle, meta:[{label,value}] }]
+
+STATS/KPI SECTIONS:
+  items: [{ id, title, value, icon, color:"blue"|"purple"|"green"|"amber"|"pink"|"cyan" }]
+  Include "actions":[{ id:"refresh-stats", label:"Refresh", variant:"ghost" }]
+
+CHART SECTIONS:
+  { chartType:"bar"|"line"|"pie"|"bar-horizontal", chartData:{ labels, datasets:[{label,color,data}] } }
+
+STANDALONE ACTIONS SECTION (top-level primary actions for the page):
+  { id:"page-actions", type:"actions", spanFull:true, actions:[...primary page buttons...] }
+  Use for: dashboards (Export Report, Date Range), list pages (Import, Export, Bulk Delete), detail pages (Save All, Discard)
+
+━━━ PAGE PATTERNS — use the right pattern for each use-case ━━━
+
+DASHBOARD page ("dashboard-grid" layout):
+  1. stats section (spanFull:true, 4 KPI cards with real metric names + placeholder values)
+  2. chart section(s) (spanFull:false, relevant chart type)
+  3. actions section at top (spanFull:true) with Export/Refresh buttons
+
+FORM page ("single-column" or "two-column" layout):
+  1. form section with all relevant fields + submit + reset actions
+  2. If results needed: table section below the form for results
+
+LIST/TABLE page ("single-column" layout):
+  1. actions section at top (Add, Import, Export)
+  2. Optional: form section for filters (Search + Clear Filters actions)
+  3. table or list section with appropriate fields
+
+UPLOAD/PROCESSING page ("single-column"):
+  1. form section with file field (type:"file", accept as needed) + Submit + Reset actions
+  2. stats section below for results/status (optional)
 
 CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markdown.`;
 
@@ -3996,7 +4134,7 @@ CRITICAL: Generate exactly ONE page definition. Return ONLY valid JSON, no markd
             pageType: "interface",
             menuSection: "Custom Apps",
             menuIcon: pageDef.menuIcon || plan.icon || "FileText",
-            content: pageDef.content || { layout: "dashboard-grid", sections: [] },
+            content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
             eventBindings: pageDef.eventBindings || [],
             publishStatus: "published",
             sourceType: "app-builder",
