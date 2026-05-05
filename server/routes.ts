@@ -3716,7 +3716,14 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
       res.json(pageDef);
     } catch (error: any) {
-      res.status(500).json({ message: "Failed to generate page", error: error.message });
+      const msg: string = error?.message || "";
+      // Surface quota / rate-limit errors clearly so the user knows it's a billing issue
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        return res.status(402).json({
+          message: "OpenAI API quota exceeded — your AI credits have run out. Please top up your OpenAI account or check your API key billing at platform.openai.com.",
+        });
+      }
+      res.status(500).json({ message: "Failed to generate page: " + msg });
     }
   });
 
@@ -4077,7 +4084,11 @@ Rules:
 
       res.json({ app: updatedApp, buildLog, newAgentIds, newWorkflowIds, newPageIds });
     } catch (err: any) {
-      res.status(500).json({ message: "Enhancement build failed: " + err.message });
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      }
+      res.status(500).json({ message: "Enhancement build failed: " + msg });
     }
   });
 
@@ -4154,7 +4165,11 @@ Rules:
       plan.originalPrompt = prompt;
       res.json(plan);
     } catch (err: any) {
-      res.status(500).json({ message: "App planning failed: " + err.message });
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      }
+      res.status(500).json({ message: "App planning failed: " + msg });
     }
   });
 
@@ -4344,7 +4359,11 @@ Rules:
 
       res.json({ app: builtApp, buildLog, agentIds: createdAgentIds, workflowIds: createdWorkflowIds, pageIds: createdPageIds });
     } catch (err: any) {
-      res.status(500).json({ message: "App build failed: " + err.message });
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      }
+      res.status(500).json({ message: "App build failed: " + msg });
     }
   });
 
