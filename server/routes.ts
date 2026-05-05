@@ -3717,8 +3717,9 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
       res.json(pageDef);
     } catch (error: any) {
       const msg: string = error?.message || "";
+      console.error("[generate-page] OpenAI error:", msg);
       // Surface quota / rate-limit errors clearly so the user knows it's a billing issue
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit") || msg.toLowerCase().includes("insufficient_quota")) {
         return res.status(402).json({
           message: "OpenAI API quota exceeded — your AI credits have run out. Please top up your OpenAI account or check your API key billing at platform.openai.com.",
         });
