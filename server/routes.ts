@@ -4569,11 +4569,53 @@ Return ONLY a single valid JSON object (no markdown, no prose):
         ? `\nAVAILABLE AGENTS (use for eventBindings):\n${JSON.stringify(appAgents, null, 2)}`
         : "";
 
-      const systemPrompt = `You are modifying an EXISTING custom page on the Zyphos platform.
-The current page definition is provided below. Apply the user's instruction and return the COMPLETE updated page JSON.${agentList}
+      const systemPrompt = `You are an expert at modifying custom page definitions for the Zyphos HRMS platform.
+The user will provide the CURRENT page JSON and an instruction describing what to change.
+Your job is to apply the instruction and return the COMPLETE updated page JSON.
+${agentList}
 
-IMPORTANT: Return only a valid JSON object in the same format as the input. Do not add markdown or prose.
-Preserve the existing structure (sections, eventBindings, slug, pageType) unless the instruction explicitly changes them.`;
+PAGE JSON FORMAT:
+{
+  "name": "string",
+  "slug": "string",
+  "description": "string",
+  "pageType": "string",
+  "menuIcon": "string",
+  "content": {
+    "title": "string",
+    "subtitle": "string",
+    "layout": "two-column" | "dashboard-grid" | "single-column",
+    "sections": [
+      {
+        "id": "unique-id",
+        "type": "form" | "table" | "stats" | "actions" | "list",
+        "title": "string",
+        "fields": [   // for form sections only
+          { "id": "field-id", "type": "text" | "textarea" | "select" | "number" | "date" | "email", "label": "string", "placeholder": "string" }
+        ],
+        "actions": [
+          { "id": "action-id", "label": "string", "variant": "default" | "outline" | "ghost" }
+        ]
+      }
+    ]
+  },
+  "eventBindings": [
+    { "elementId": "action-id", "eventType": "click", "targetType": "agent", "targetId": "agent-uuid", "targetName": "AgentName" }
+  ]
+}
+
+FIELD TYPES available: text, textarea, select, number, date, email, checkbox, radio
+- Use "textarea" for multi-line instructions/prompts/notes
+- Use "text" for single-line short inputs like names or URLs
+- Use "select" for dropdowns with predefined options
+
+RULES:
+1. Return ONLY a raw JSON object — no markdown fences, no explanation, no prose.
+2. Apply the instruction precisely. If the user says "remove X", remove it. If they say "replace X with Y", do that.
+3. Keep all other unchanged sections, fields, actions, and eventBindings exactly as-is.
+4. Preserve existing eventBindings for actions that remain unchanged.
+5. If a NEW field or action is added that needs an agent, pick the most relevant one from AVAILABLE AGENTS.
+6. Keep the same slug, pageType, and menuIcon unless explicitly told to change them.`;
 
       const currentDef = {
         name: page.name,
@@ -4589,25 +4631,35 @@ Preserve the existing structure (sections, eventBindings, slug, pageType) unless
         model: "gpt-4o",
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: `CURRENT PAGE:\n${JSON.stringify(currentDef, null, 2)}\n\nINSTRUCTION: ${instruction}` },
+          {
+            role: "user",
+            content: `CURRENT PAGE JSON:\n${JSON.stringify(currentDef, null, 2)}\n\nINSTRUCTION: ${instruction}\n\nReturn the complete updated page JSON only.`,
+          },
         ] as any,
-        max_tokens: 6000,
-        temperature: 0.3,
+        max_tokens: 8000,
+        temperature: 0.2,
       });
 
       const raw = completion.choices[0]?.message?.content || "{}";
       let pageDef: any = {};
       try {
-        const f = raw.indexOf("{"); const l = raw.lastIndexOf("}");
-        pageDef = JSON.parse(raw.slice(f, l + 1));
+        // Strip markdown fences if present
+        const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        const f = cleaned.indexOf("{"); const l = cleaned.lastIndexOf("}");
+        pageDef = JSON.parse(cleaned.slice(f, l + 1));
       } catch {
+        console.error("[modify-with-ai] JSON parse failed. Raw:", raw.slice(0, 500));
         return res.status(500).json({ message: "AI returned invalid JSON. Please try again with a clearer instruction." });
+      }
+
+      if (!pageDef.content) {
+        return res.status(500).json({ message: "AI response missing page content. Please try again." });
       }
 
       const updated = await storage.updateCustomPage(page.id, {
         name: pageDef.name || page.name,
-        description: pageDef.description || page.description,
-        content: normalizePageContent(pageDef.content || page.content),
+        description: pageDef.description ?? page.description,
+        content: normalizePageContent(pageDef.content),
         eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || page.eventBindings || [], appAgents),
       } as any);
 

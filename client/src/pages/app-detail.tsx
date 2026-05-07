@@ -532,16 +532,48 @@ export default function AppDetailPage({ id }: { id: string }) {
                 <div className="flex rounded-lg border overflow-hidden text-xs font-medium">
                   <button
                     onClick={() => { setModifyMode("add"); setModifyResult(null); }}
-                    className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "add" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+                    className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "add" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
                     data-testid="button-mode-add">
                     <Plus className="h-3.5 w-3.5" />Add New Components
                   </button>
                   <button
-                    onClick={() => { setModifyMode("modify"); setModifyResult(null); }}
-                    className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "modify" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+                    onClick={() => {
+                      setModifyMode("modify");
+                      setModifyResult(null);
+                      // Pre-fill instruction from whatever was typed in Add New box
+                      if (enhancePrompt.trim() && !modifyInstruction.trim()) {
+                        setModifyInstruction(enhancePrompt.trim());
+                      }
+                      // Auto-select first page if nothing selected yet
+                      if (!modifyTargetId && pages.length > 0) {
+                        setModifyTargetId(pages[0].id);
+                      }
+                    }}
+                    className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "modify" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
                     data-testid="button-mode-modify">
                     <Pencil className="h-3.5 w-3.5" />Modify Existing
                   </button>
+                </div>
+              )}
+
+              {/* Smart hint: suggest Modify Existing when prompt looks like a modification */}
+              {modifyMode === "add" && (enhancePhase === "prompt" || enhancePhase === "planning") &&
+                /\b(remove|replace|change|update|rename|delete|switch|swap|instead|modify|edit|fix|adjust|convert)\b/i.test(enhancePrompt) && (
+                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                  <div>
+                    Your prompt looks like a modification request. Use{" "}
+                    <button className="font-semibold underline underline-offset-2 hover:opacity-80"
+                      onClick={() => {
+                        setModifyMode("modify");
+                        setModifyResult(null);
+                        if (enhancePrompt.trim()) setModifyInstruction(enhancePrompt.trim());
+                        if (!modifyTargetId && pages.length > 0) setModifyTargetId(pages[0].id);
+                      }}>
+                      Modify Existing
+                    </button>
+                    {" "}to change an existing page or agent.
+                  </div>
                 </div>
               )}
 
