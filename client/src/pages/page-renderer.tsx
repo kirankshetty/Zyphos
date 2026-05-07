@@ -979,6 +979,113 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
   };
 
+  // Run ALL agent bindings for an action in sequence, feeding each output as context to the next.
+  // Used when a form submit/process/execute button is clicked on a custom AI-powered page.
+  const executeAgentWithFormData = async (agentBindings: any[]) => {
+    if (agentBindings.length === 0) return;
+    const content = (page?.content as any);
+    const sections: any[] = content?.sections || [];
+    const formSection = sections.find((s: any) => s.type === "form");
+    const formFields: any[] = formSection?.fields || [];
+
+    // Build a human-readable description of all filled form fields
+    const fieldLines = formFields
+      .filter((f: any) => formValues[f.id] !== undefined && formValues[f.id] !== "")
+      .map((f: any) => `${f.label || f.id}: ${formValues[f.id]}`);
+    const baseInput = fieldLines.length > 0
+      ? `Form submission:\n${fieldLines.join("\n")}`
+      : Object.keys(formValues).length > 0
+        ? `Process the following data:\n${JSON.stringify(formValues, null, 2)}`
+        : "Process this request.";
+
+    // Give immediate visual feedback
+    const agentNames = agentBindings.map(b => b.targetName).join(", ");
+    toast({
+      title: agentBindings.length > 1
+        ? `Running ${agentBindings.length} AI agents in sequence…`
+        : `Running ${agentBindings[0].targetName}…`,
+      description: agentBindings.length > 1 ? agentNames : undefined,
+    });
+
+    // Show a loading indicator on the first table/results section (or a sentinel key)
+    const resultSection = sections.find((s: any) =>
+      (s.type === "table" || s.type === "listing" || s.type === "results") &&
+      !["data-extraction-form"].includes(s.id)
+    );
+    const loadingKey = resultSection?.id || "__agent_running__";
+    setFormSearchLoading(loadingKey);
+
+    let runningInput = baseInput;
+    let lastOutput: any = null;
+
+    for (const binding of agentBindings) {
+      try {
+        const res = await fetch(`/api/ai-agents/${binding.targetId}/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            action: "form-submit",
+            input: { prompt: runningInput, formValues },
+          }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          const msg = data.message || "Agent execution failed";
+          if (res.status === 402) {
+            toast({ title: "AI quota exceeded", description: msg, variant: "destructive" });
+          } else {
+            toast({ title: `${binding.targetName} failed`, description: msg, variant: "destructive" });
+          }
+          setFormSearchLoading(null);
+          return;
+        }
+
+        lastOutput = data.output;
+        const outputText = typeof data.output?.response === "string"
+          ? data.output.response
+          : JSON.stringify(data.output, null, 2);
+
+        // Chain: feed this agent's output as context to the next agent
+        runningInput = `${baseInput}\n\nResult from ${binding.targetName}:\n${outputText}`;
+      } catch (err: any) {
+        toast({ title: "Agent execution failed", description: err.message, variant: "destructive" });
+        setFormSearchLoading(null);
+        return;
+      }
+    }
+
+    setFormSearchLoading(null);
+    if (!lastOutput) return;
+
+    // Try to populate a table/results section if output has structured rows
+    if (resultSection) {
+      const rows = Array.isArray(lastOutput) ? lastOutput
+        : Array.isArray(lastOutput?.rows) ? lastOutput.rows
+        : Array.isArray(lastOutput?.data) ? lastOutput.data
+        : Array.isArray(lastOutput?.results) ? lastOutput.results
+        : null;
+      if (rows) {
+        setSectionData(prev => ({ ...prev, [resultSection.id]: rows }));
+        toast({ title: `Processing complete`, description: `${rows.length} result(s) loaded` });
+        return;
+      }
+    }
+
+    // Fall back: show the final agent output in the modal
+    setAgentModal({
+      open: true,
+      agentId: agentBindings[agentBindings.length - 1].targetId,
+      agentName: agentBindings.length > 1
+        ? `AI Processing Complete (${agentBindings.length} agents)`
+        : agentBindings[0].targetName,
+      binding: agentBindings[agentBindings.length - 1],
+    });
+    setAgentOutput(lastOutput);
+    setAgentNotes("");
+  };
+
   function resolveVideoEmbed(url: string): { type: "youtube" | "vimeo" | "drive" | "drive-folder" | "file" | "unsupported"; src: string } {
     const ytMatch = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
     if (ytMatch) return { type: "youtube", src: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?autoplay=1&rel=0` };
@@ -1085,26 +1192,38 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
 
     // Detect if this button lives inside a form section's actions array.
-    // Form-section action buttons (search, filter, reset) should never open the agent
-    // file-upload modal — they operate on the form's field values which are already
-    // tracked reactively in formValues. Opening a modal is always wrong here.
     const sections: any[] = (content?.sections || []);
     const isFormSectionAction = sections.some(
       (s: any) => s.type === "form" && Array.isArray(s.actions) &&
         s.actions.some((a: any) => a.id === actionId)
     );
 
+    // Distinguish search/filter/reset buttons (data lookup) from submit/process/execute buttons (AI action).
+    // Only "search", "find", "filter", "query", "reset", "clear" are treated as data-search actions.
+    // Everything else (submit, process, extract, analyze, run, generate, etc.) executes the AI agent.
+    const _allFormActions = sections.flatMap((s: any) => Array.isArray(s.actions) ? s.actions : []);
+    const _actionDef = _allFormActions.find((a: any) => a.id === actionId);
+    const _actionLabel = (_actionDef?.label || actionId).toLowerCase();
+    const isSearchFilterAction = ["search", "find", "filter", "query", "reset", "clear"].some(
+      k => _actionLabel.includes(k)
+    );
+
     if (binding) {
       if (binding.targetType === "agent") {
         const uploadedFile = getUploadedFile();
-        // If this is a form-section button (search/filter/reset), never open the modal.
-        // For employee directory: filtering is already reactive through formValues.
-        // For all other pages: fetch data from the appropriate API and populate the table.
         if (isFormSectionAction) {
-          if (!isEmployeeListingPage) {
+          if (isEmployeeListingPage) {
+            // Employee directory: live filtering via formValues — no action needed
+          } else if (isSearchFilterAction) {
+            // Search/filter/reset: fetch from the appropriate HRMS API and filter the table
             executeFormSearch(binding, sections);
+          } else {
+            // Submit / Process / Extract / Analyze: run ALL bound agents with form values as input
+            const agentBindings = eventBindings.filter(
+              (b: any) => b.elementId === actionId && b.targetType === "agent"
+            );
+            executeAgentWithFormData(agentBindings.length > 0 ? agentBindings : [binding]);
           }
-          // intentionally no modal — live filtering (employee dir) or API fetch (other pages)
         } else if (uploadedFile) {
           // If page already has an uploaded file → run inline (never show the modal)
           executeAgentInline(binding, uploadedFile.file, actionId);
@@ -1152,62 +1271,73 @@ export default function PageRenderer({ slug }: { slug: string }) {
         toast({ title: "Workflow triggered" });
       }
     } else {
-      // No binding — for form-section search buttons, still fetch data from the API
-      if (isFormSectionAction) {
-        if (!isEmployeeListingPage) {
-          executeFormSearch(null, sections);
-        }
-        // Employee directory: filtering is already live via formValues — no action needed
-      } else if (isSubmitLike && Object.keys(formValues).length > 0) {
+      // No binding found
+
+      // Employee listing: live reactive filtering — no action needed
+      if (isFormSectionAction && isEmployeeListingPage) return;
+
+      // Search/filter button without binding: try API fetch
+      if (isSearchFilterAction) {
+        executeFormSearch(null, sections);
+        return;
+      }
+
+      // Non-form submit-like action with form data already filled → just acknowledge the save
+      if (!isFormSectionAction && isSubmitLike && Object.keys(formValues).length > 0) {
         toast({ title: "Form saved successfully" });
-      } else {
-        // No binding — try to auto-fix silently so the user never has to configure anything manually
-        if (!page?.id) {
-          toast({ title: "Action not configured", variant: "destructive" });
-          return;
-        }
+        return;
+      }
 
-        const silentlyAutoBindAndExecute = async (fileForExecution?: File) => {
-          try {
-            const res = await fetch(`/api/custom-pages/${page.id}/auto-bind`, {
-              method: "POST", credentials: "include",
-            });
-            const data = await res.json();
-            if (res.ok && data.added > 0) {
-              // Binding created — use it directly from the response (avoids stale-cache retry loop)
-              const newBindings: any[] = data.page?.eventBindings ?? [];
-              const freshBinding = newBindings.find((b: any) => b.elementId === actionId)
-                ?? newBindings[0];  // fallback: first binding if elementId differs
-              queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
-              if (freshBinding && fileForExecution) {
-                // Execute immediately with the fresh binding — no setTimeout, no stale cache
+      // Everything else (form submit, standalone actions, etc.) → auto-bind and execute silently
+      if (!page?.id) {
+        toast({ title: "Action not configured", variant: "destructive" });
+        return;
+      }
+
+      const silentlyAutoBindAndExecute = async (fileForExecution?: File) => {
+        try {
+          const res = await fetch(`/api/custom-pages/${page.id}/auto-bind`, {
+            method: "POST", credentials: "include",
+          });
+          const data = await res.json();
+          if (res.ok && data.added > 0) {
+            const newBindings: any[] = data.page?.eventBindings ?? [];
+            const freshBinding = newBindings.find((b: any) => b.elementId === actionId)
+              ?? newBindings[0];
+            queryClient.invalidateQueries({ queryKey: ["/api/custom-pages/published"] });
+            if (freshBinding) {
+              if (fileForExecution) {
                 await executeAgentInline(freshBinding, fileForExecution, actionId);
+              } else {
+                // For form-submit without file: execute the agent with form values as input
+                const agentBindings = newBindings.filter((b: any) => b.elementId === actionId && b.targetType === "agent");
+                if (agentBindings.length > 0) {
+                  await executeAgentWithFormData(agentBindings);
+                }
               }
-              return true;
             }
-            return false;
-          } catch {
-            return false;
+            return true;
           }
-        };
+          return false;
+        } catch {
+          return false;
+        }
+      };
 
-        // If the user has already uploaded a file (ready to process), auto-fix and execute silently
-        const uploadedFileNow = getUploadedFile();
-        if (uploadedFileNow) {
-          toast({ title: "Setting up AI processing…", description: "Linking agent and submitting your file." });
-          const linked = await silentlyAutoBindAndExecute(uploadedFileNow.file);
-          if (!linked) {
-            toast({ title: "No AI agent configured for this app", description: "Add an AI agent in the App Builder to process submissions.", variant: "destructive" });
-          }
-        } else {
-          // No file yet — try auto-bind silently; show a helpful message only if it fails
-          const linked = await silentlyAutoBindAndExecute();
-          if (!linked) {
-            toast({
-              title: "Action not configured",
-              description: "No AI agent is linked to this button. Open the App Builder to add one.",
-            });
-          }
+      const uploadedFileNow = getUploadedFile();
+      if (uploadedFileNow) {
+        toast({ title: "Setting up AI processing…", description: "Linking agent and submitting your file." });
+        const linked = await silentlyAutoBindAndExecute(uploadedFileNow.file);
+        if (!linked) {
+          toast({ title: "No AI agent configured for this app", description: "Add an AI agent in the App Builder to process submissions.", variant: "destructive" });
+        }
+      } else {
+        const linked = await silentlyAutoBindAndExecute();
+        if (!linked) {
+          toast({
+            title: "Action not configured",
+            description: "No AI agent is linked to this button. Open the App Builder to add one.",
+          });
         }
       }
     }
@@ -1879,7 +2009,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
                 <div className={`flex gap-2 flex-wrap ${section.type !== "actions" && (section.fields || section.items || section.columns) ? "mt-3" : ""}`}>
                   {section.actions.map((action: any) => {
                     const isThisRunning = inlineAgentRunning === action.id;
-                    const isLoading = isThisRunning || agentMutation.isPending;
+                    // Show spinner on submit/process buttons while executeAgentWithFormData is running
+                    const actionLbl = (action.label || action.id || "").toLowerCase();
+                    const isSearchLike = ["search", "find", "filter", "query", "reset", "clear"].some(k => actionLbl.includes(k));
+                    const isAgentFormRunning = !isSearchLike && formSearchLoading !== null;
+                    const isLoading = isThisRunning || agentMutation.isPending || isAgentFormRunning;
                     return (
                       <Button
                         key={action.id}
@@ -1889,7 +2023,11 @@ export default function PageRenderer({ slug }: { slug: string }) {
                         disabled={isLoading || !!inlineAgentRunning}
                         data-testid={`action-${action.id}`}
                       >
-                        {isThisRunning ? <><Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />Processing…</> : action.label}
+                        {isLoading && !isThisRunning
+                          ? <><Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />Running…</>
+                          : isThisRunning
+                          ? <><Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />Processing…</>
+                          : action.label}
                       </Button>
                     );
                   })}
