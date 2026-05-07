@@ -16,7 +16,7 @@ import {
   ExternalLink, ArrowLeft, CheckCircle2, XCircle, Loader2, Sparkles,
   Hammer, Plus, ChevronRight, Users, BarChart3, Briefcase, Package,
   CalendarDays, ShoppingCart, Truck, HeartPulse, BookOpen, Clock,
-  Settings, Globe, Zap, Layers, AlertTriangle,
+  Settings, Globe, Zap, Layers, AlertTriangle, MessageSquarePlus,
 } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
@@ -104,6 +104,14 @@ export default function AppDetailPage({ id }: { id: string }) {
   const [enhanceLog, setEnhanceLog] = useState<BuildLogEntry[]>([]);
   const [enhanceResult, setEnhanceResult] = useState<any>(null);
 
+  // Modify-existing mode (inside enhance dialog)
+  const [modifyMode, setModifyMode] = useState<"add" | "modify">("add");
+  const [modifyType, setModifyType] = useState<"page" | "agent">("page");
+  const [modifyTargetId, setModifyTargetId] = useState("");
+  const [modifyInstruction, setModifyInstruction] = useState("");
+  const [modifyLoading, setModifyLoading] = useState(false);
+  const [modifyResult, setModifyResult] = useState<{ success: boolean; message: string } | null>(null);
+
   // Edit dialog
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState({ name: "", description: "", icon: "AppWindow", status: "active" });
@@ -133,6 +141,7 @@ export default function AppDetailPage({ id }: { id: string }) {
       const res = await apiRequest("POST", "/api/app-builder/enhance", { appId: id, prompt: p });
       return res.json();
     },
+    onMutate: () => setEnhancePhase("planning"),
     onSuccess: (d) => { setEnhancePlan(d); setEnhancePhase("plan"); },
     onError: (err: any) => { setEnhancePhase("prompt"); toast({ title: "Planning failed", description: err.message, variant: "destructive" }); },
   });
@@ -141,7 +150,7 @@ export default function AppDetailPage({ id }: { id: string }) {
     setEnhancePhase("building");
     setEnhanceLog([]);
     await consumeSSE(
-      "/api/app-builder/enhance/build-stream", { appId: id, plan: planToUse },
+      "/api/app-builder/enhance/build-stream", { appId: id, plan: { ...planToUse, prompt: enhancePrompt } },
       (entry) => setEnhanceLog(prev => upsertStep(prev, entry)),
       (result) => {
         setEnhanceResult(result); setEnhancePhase("done");
@@ -156,6 +165,37 @@ export default function AppDetailPage({ id }: { id: string }) {
   function closeEnhance() {
     setEnhanceOpen(false); setEnhancePrompt(""); setEnhancePhase("prompt");
     setEnhancePlan(null); setEnhanceLog([]); setEnhanceResult(null);
+    setModifyMode("add"); setModifyTargetId(""); setModifyInstruction(""); setModifyResult(null);
+  }
+
+  async function runModifyExisting() {
+    if (!modifyTargetId || !modifyInstruction.trim()) return;
+    setModifyLoading(true);
+    setModifyResult(null);
+    try {
+      const url = modifyType === "page"
+        ? `/api/custom-pages/${modifyTargetId}/modify-with-ai`
+        : `/api/ai-agents/${modifyTargetId}/modify-with-ai`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ instruction: modifyInstruction, appId: id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setModifyResult({ success: false, message: data.message || "Modification failed" });
+      } else {
+        setModifyResult({ success: true, message: modifyType === "page" ? `Page updated successfully` : `Agent updated successfully` });
+        toast({ title: "Done!", description: modifyType === "page" ? "Page has been modified by AI" : "Agent has been updated by AI" });
+        refetch();
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+      }
+    } catch (e: any) {
+      setModifyResult({ success: false, message: e.message });
+    } finally {
+      setModifyLoading(false);
+    }
   }
 
   const editMutation = useMutation({
@@ -486,10 +526,49 @@ export default function AppDetailPage({ id }: { id: string }) {
 
           <ScrollArea className="flex-1 overflow-y-auto pr-1">
             <div className="space-y-4 py-1">
-              {/* Prompt phase */}
+
+              {/* Mode toggle — only show when not actively building */}
               {(enhancePhase === "prompt" || enhancePhase === "planning") && (
+                <div className="flex rounded-lg border overflow-hidden text-xs font-medium">
+                  <button
+                    onClick={() => { setModifyMode("add"); setModifyResult(null); }}
+                    className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "add" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+                    data-testid="button-mode-add">
+                    <Plus className="h-3.5 w-3.5" />Add New Components
+                  </button>
+                  <button
+                    onClick={() => { setModifyMode("modify"); setModifyResult(null); }}
+                    className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${modifyMode === "modify" ? "bg-primary text-primary-foreground" : "bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+                    data-testid="button-mode-modify">
+                    <Pencil className="h-3.5 w-3.5" />Modify Existing
+                  </button>
+                </div>
+              )}
+
+              {/* Prompt history */}
+              {(app.enhanceHistory ?? []).length > 0 && (enhancePhase === "prompt" || enhancePhase === "planning") && (
+                <details className="group">
+                  <summary className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground list-none">
+                    <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                    Previous prompts ({(app.enhanceHistory ?? []).length})
+                  </summary>
+                  <div className="mt-2 space-y-1.5 pl-5">
+                    {(app.enhanceHistory ?? []).map((h, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2.5 py-1.5 border hover:bg-muted/60 cursor-pointer group/h"
+                        onClick={() => { if (modifyMode === "add") setEnhancePrompt(h.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, "")); }}>
+                        <MessageSquarePlus className="h-3 w-3 mt-0.5 shrink-0 opacity-60" />
+                        <span className="flex-1">{h}</span>
+                        {modifyMode === "add" && <span className="text-[10px] text-primary opacity-0 group-hover/h:opacity-100">use</span>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              {/* ADD NEW mode */}
+              {modifyMode === "add" && (enhancePhase === "prompt" || enhancePhase === "planning") && (
                 <div className="space-y-3">
-                  <Label className="text-sm font-medium">What would you like to add or improve?</Label>
+                  <Label className="text-sm font-medium">What would you like to add?</Label>
                   <Textarea data-testid="input-enhance-detail-prompt"
                     placeholder="e.g. Add a reporting page with trend charts, an email notification agent, and an auto-alert workflow for SLA breaches…"
                     className="min-h-[110px] resize-none text-sm"
@@ -512,6 +591,68 @@ export default function AppDetailPage({ id }: { id: string }) {
                 </div>
               )}
 
+              {/* MODIFY EXISTING mode */}
+              {modifyMode === "modify" && (enhancePhase === "prompt" || enhancePhase === "planning") && (
+                <div className="space-y-3">
+                  {/* Type selector */}
+                  <div className="flex gap-2">
+                    <button onClick={() => { setModifyType("page"); setModifyTargetId(""); setModifyResult(null); }}
+                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium transition-colors ${modifyType === "page" ? "border-primary bg-primary/5 text-primary" : "bg-muted/30 text-muted-foreground hover:text-foreground"}`}>
+                      <FileText className="h-3.5 w-3.5" />Modify a Page
+                    </button>
+                    <button onClick={() => { setModifyType("agent"); setModifyTargetId(""); setModifyResult(null); }}
+                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-medium transition-colors ${modifyType === "agent" ? "border-primary bg-primary/5 text-primary" : "bg-muted/30 text-muted-foreground hover:text-foreground"}`}>
+                      <Bot className="h-3.5 w-3.5" />Modify an Agent
+                    </button>
+                  </div>
+
+                  {/* Target selector */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium">
+                      {modifyType === "page" ? "Select page to modify" : "Select agent to modify"}
+                    </Label>
+                    <Select value={modifyTargetId} onValueChange={v => { setModifyTargetId(v); setModifyResult(null); }}>
+                      <SelectTrigger className="h-8 text-sm" data-testid="select-modify-target">
+                        <SelectValue placeholder={modifyType === "page" ? "Choose a page…" : "Choose an agent…"} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {modifyType === "page"
+                          ? pages.map((pg: any) => <SelectItem key={pg.id} value={pg.id}>{pg.name}</SelectItem>)
+                          : agents.map((a: any) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)
+                        }
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Instruction */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium">Describe the changes</Label>
+                    <Textarea data-testid="input-modify-instruction"
+                      placeholder={modifyType === "page"
+                        ? "e.g. Add a summary stats row at the top showing total count. Add a date-range filter. Change the table to show 20 rows."
+                        : "e.g. Make the agent more concise in responses. Add JSON output formatting. Focus only on HR-related queries."}
+                      className="min-h-[90px] resize-none text-sm"
+                      value={modifyInstruction} onChange={e => setModifyInstruction(e.target.value)} />
+                  </div>
+
+                  {/* Result */}
+                  {modifyResult && (
+                    <div className={`flex items-start gap-2.5 p-3 rounded-lg border text-sm ${modifyResult.success ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300" : "bg-destructive/10 border-destructive/30 text-destructive"}`}>
+                      {modifyResult.success ? <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" /> : <XCircle className="h-4 w-4 shrink-0 mt-0.5" />}
+                      {modifyResult.message}
+                    </div>
+                  )}
+
+                  <Button
+                    data-testid="button-apply-modify"
+                    className="w-full"
+                    disabled={!modifyTargetId || !modifyInstruction.trim() || modifyLoading}
+                    onClick={runModifyExisting}>
+                    {modifyLoading ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Modifying with AI…</> : <><Wand2 className="h-4 w-4 mr-2" />Apply Changes with AI</>}
+                  </Button>
+                </div>
+              )}
+
               {/* Plan review */}
               {enhancePhase === "plan" && enhancePlan && (
                 <div className="space-y-3">
@@ -526,7 +667,7 @@ export default function AppDetailPage({ id }: { id: string }) {
                       { key: "pages", label: "New Pages", Icon: FileText, colorClass: "text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/20" },
                     ].map(({ key, label, Icon, colorClass }) => (
                       <div key={key} className={`rounded-lg border p-3 ${colorClass}`}>
-                        <p className={`text-xs font-semibold mb-2 flex items-center gap-1.5`}>
+                        <p className="text-xs font-semibold mb-2 flex items-center gap-1.5">
                           <Icon className="h-3.5 w-3.5" />{label}
                           <span className="ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-bold bg-white/50 dark:bg-black/20">+{(enhancePlan[key] ?? []).length}</span>
                         </p>
@@ -536,6 +677,12 @@ export default function AppDetailPage({ id }: { id: string }) {
                       </div>
                     ))}
                   </div>
+                  {(enhancePlan?.agents ?? []).length + (enhancePlan?.workflows ?? []).length + (enhancePlan?.pages ?? []).length === 0 && (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5 inline mr-1.5" />
+                      The AI found nothing new to add. Try being more specific, or use "Modify Existing" to update what's already there.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -598,13 +745,16 @@ export default function AppDetailPage({ id }: { id: string }) {
           </ScrollArea>
 
           <DialogFooter className="pt-3 border-t mt-2 shrink-0">
-            {enhancePhase === "prompt" && (
+            {enhancePhase === "prompt" && modifyMode === "add" && (
               <>
                 <Button variant="outline" onClick={closeEnhance}>Cancel</Button>
                 <Button disabled={!enhancePrompt.trim()} onClick={() => enhancePlanMutation.mutate(enhancePrompt)}>
                   <Sparkles className="h-4 w-4 mr-2" />Plan Enhancement
                 </Button>
               </>
+            )}
+            {enhancePhase === "prompt" && modifyMode === "modify" && (
+              <Button variant="outline" onClick={closeEnhance}>Close</Button>
             )}
             {enhancePhase === "planning" && <Button disabled><Loader2 className="h-4 w-4 mr-2 animate-spin" />Planning…</Button>}
             {enhancePhase === "plan" && (

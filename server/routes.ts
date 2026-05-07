@@ -4515,10 +4515,13 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       }
 
       send({ type: "step", step: "Updating app record", status: "running" });
+      const prevHistory: string[] = existingApp.enhanceHistory ?? [];
+      const historyEntry = `[${new Date().toISOString().slice(0, 10)}] ${plan.prompt || ""}`.trim();
       const updatedApp = await storage.updateCustomApp(appId, {
         agentIds: [...(existingApp.agentIds ?? []), ...newAgentIds],
         workflowIds: [...(existingApp.workflowIds ?? []), ...newWorkflowIds],
         pageIds: [...(existingApp.pageIds ?? []), ...newPageIds],
+        enhanceHistory: historyEntry ? [...prevHistory, historyEntry] : prevHistory,
       } as any);
       send({ type: "step", step: "Updating app record", status: "done" });
 
@@ -4536,6 +4539,128 @@ Return ONLY a single valid JSON object (no markdown, no prose):
         send({ type: "error", message: "Enhancement build failed: " + msg });
       }
       res.end();
+    }
+  });
+
+  // ── App Builder — Modify existing page with AI ─────────────────────────────
+  app.post("/api/custom-pages/:id/modify-with-ai", requireAdmin, async (req, res) => {
+    const { instruction, appId } = req.body;
+    if (!instruction) return res.status(400).json({ message: "instruction is required" });
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const openai = getOpenAIClient();
+
+      const page = await storage.getCustomPage(req.params.id);
+      if (!page) return res.status(404).json({ message: "Page not found" });
+
+      let appAgents: any[] = [];
+      if (appId) {
+        const app = await storage.getCustomApp(appId);
+        if (app) {
+          const allAgents = await storage.getAiAgents();
+          appAgents = allAgents
+            .filter((a: any) => (app.agentIds ?? []).includes(a.id))
+            .map((a: any) => ({ id: a.id, name: a.name, description: a.description || "" }));
+        }
+      }
+
+      const agentList = appAgents.length > 0
+        ? `\nAVAILABLE AGENTS (use for eventBindings):\n${JSON.stringify(appAgents, null, 2)}`
+        : "";
+
+      const systemPrompt = `You are modifying an EXISTING custom page on the Zyphos platform.
+The current page definition is provided below. Apply the user's instruction and return the COMPLETE updated page JSON.${agentList}
+
+IMPORTANT: Return only a valid JSON object in the same format as the input. Do not add markdown or prose.
+Preserve the existing structure (sections, eventBindings, slug, pageType) unless the instruction explicitly changes them.`;
+
+      const currentDef = {
+        name: page.name,
+        slug: page.slug,
+        description: page.description,
+        pageType: page.pageType,
+        menuIcon: page.menuIcon,
+        content: page.content,
+        eventBindings: page.eventBindings,
+      };
+
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `CURRENT PAGE:\n${JSON.stringify(currentDef, null, 2)}\n\nINSTRUCTION: ${instruction}` },
+        ] as any,
+        max_tokens: 6000,
+        temperature: 0.3,
+      });
+
+      const raw = completion.choices[0]?.message?.content || "{}";
+      let pageDef: any = {};
+      try {
+        const f = raw.indexOf("{"); const l = raw.lastIndexOf("}");
+        pageDef = JSON.parse(raw.slice(f, l + 1));
+      } catch {
+        return res.status(500).json({ message: "AI returned invalid JSON. Please try again with a clearer instruction." });
+      }
+
+      const updated = await storage.updateCustomPage(page.id, {
+        name: pageDef.name || page.name,
+        description: pageDef.description || page.description,
+        content: normalizePageContent(pageDef.content || page.content),
+        eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || page.eventBindings || [], appAgents),
+      } as any);
+
+      res.json({ page: updated, success: true });
+    } catch (err: any) {
+      const msg = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota")) {
+        res.status(402).json({ message: "OpenAI quota exceeded. Please check your billing." });
+      } else {
+        res.status(500).json({ message: "Page modification failed: " + msg });
+      }
+    }
+  });
+
+  // ── App Builder — Modify existing agent system prompt with AI ──────────────
+  app.post("/api/ai-agents/:id/modify-with-ai", requireAdmin, async (req, res) => {
+    const { instruction } = req.body;
+    if (!instruction) return res.status(400).json({ message: "instruction is required" });
+
+    try {
+      const openai = getOpenAIClient();
+      const allAgents = await storage.getAiAgents();
+      const agent = allAgents.find((a: any) => a.id === req.params.id);
+      if (!agent) return res.status(404).json({ message: "Agent not found" });
+
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: "You are updating an AI agent's configuration. Return a JSON object with updated fields: { name, description, systemPrompt }. Preserve any fields not mentioned in the instruction. Return only valid JSON, no markdown." },
+          { role: "user", content: `CURRENT AGENT:\nName: ${agent.name}\nDescription: ${agent.description}\nSystem Prompt: ${agent.systemPrompt}\n\nINSTRUCTION: ${instruction}` },
+        ] as any,
+        max_tokens: 2000,
+        temperature: 0.3,
+      });
+
+      const raw = completion.choices[0]?.message?.content || "{}";
+      let agentDef: any = {};
+      try {
+        const f = raw.indexOf("{"); const l = raw.lastIndexOf("}");
+        agentDef = JSON.parse(raw.slice(f, l + 1));
+      } catch {
+        return res.status(500).json({ message: "AI returned invalid JSON. Please try again." });
+      }
+
+      const updated = await storage.updateAiAgent(agent.id, {
+        name: agentDef.name || agent.name,
+        description: agentDef.description || agent.description,
+        systemPrompt: agentDef.systemPrompt || agent.systemPrompt,
+      } as any);
+
+      res.json({ agent: updated, success: true });
+    } catch (err: any) {
+      res.status(500).json({ message: "Agent modification failed: " + err.message });
     }
   });
 

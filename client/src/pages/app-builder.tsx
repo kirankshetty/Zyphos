@@ -234,6 +234,7 @@ export default function AppBuilderPage() {
       const res = await apiRequest("POST", "/api/app-builder/enhance", { appId, prompt: p });
       return res.json();
     },
+    onMutate: () => setEnhancePhase("planning"),
     onSuccess: (data) => { setEnhancePlan(data); setEnhancePhase("plan"); },
     onError: (err: any) => { setEnhancePhase("prompt"); toast({ title: "Planning failed", description: err.message, variant: "destructive" }); },
   });
@@ -243,7 +244,7 @@ export default function AppBuilderPage() {
     setEnhanceLog([]);
     await consumeSSE(
       "/api/app-builder/enhance/build-stream",
-      { appId, plan: planToUse },
+      { appId, plan: { ...planToUse, prompt: enhancePrompt } },
       (entry) => setEnhanceLog(prev => upsertStep(prev, entry)),
       (result) => {
         setEnhanceResult(result);
@@ -783,6 +784,26 @@ export default function AppBuilderPage() {
                     <FileText className="h-2.5 w-2.5" />{(enhanceApp.pageIds ?? []).length} pages
                   </span>
                 </div>
+              )}
+
+              {/* Prompt history */}
+              {(enhanceApp?.enhanceHistory ?? []).length > 0 && (enhancePhase === "prompt" || enhancePhase === "planning") && (
+                <details className="group">
+                  <summary className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground cursor-pointer hover:text-foreground list-none">
+                    <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                    Previous prompts ({(enhanceApp?.enhanceHistory ?? []).length})
+                  </summary>
+                  <div className="mt-2 space-y-1.5 pl-5">
+                    {(enhanceApp?.enhanceHistory ?? []).map((h, i) => (
+                      <div key={i} className="flex items-start gap-2 text-xs text-muted-foreground bg-muted/40 rounded px-2.5 py-1.5 border hover:bg-muted/60 cursor-pointer group/h"
+                        onClick={() => setEnhancePrompt(h.replace(/^\[\d{4}-\d{2}-\d{2}\]\s*/, ""))}>
+                        <MessageSquarePlus className="h-3 w-3 mt-0.5 shrink-0 opacity-60" />
+                        <span className="flex-1">{h}</span>
+                        <span className="text-[10px] text-primary opacity-0 group-hover/h:opacity-100">use</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
 
               {/* Prompt phase */}

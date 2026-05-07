@@ -893,6 +893,7 @@ export const customApps = pgTable("custom_apps", {
   accessibleTo: text("accessible_to").array().default([]),
   status: text("status").default("active"),
   createdBy: varchar("created_by"),
+  enhanceHistory: text("enhance_history").array().default([]),
   createdAt: timestamp("created_at").defaultNow(),
 });
 export const insertCustomAppSchema = createInsertSchema(customApps).omit({ id: true, createdAt: true });
