@@ -141,15 +141,18 @@ function buildPageSystemPrompt(appAgents: Array<{id:string,name:string,descripti
     ? `\nAPP AGENTS — use these for eventBindings:\n${JSON.stringify(appAgents, null, 2)}`
     : "";
   const eventBindingsRule = appAgents.length > 0
-    ? `eventBindings: Wire EVERY primary submit/process/analyze/upload button to the most relevant agent from APP AGENTS above.
+    ? `eventBindings: Wire EVERY interactive button to the most relevant agent from APP AGENTS above.
   Format: [{ "elementId": "<exact action button id>", "eventType": "click", "targetType": "agent", "targetId": "<agent id>", "targetName": "<agent name>", "description": "<what it does>" }]
   Rules:
-  - elementId MUST exactly match the button's "id" in the section's "actions" array (e.g. "submit-form", "process-btn")
-  - Match each action to the agent whose description best fits what that button does
-  - Submit/Process/Analyze/Identify/Classify → the primary processing/analysis agent
-  - Import/Upload+Process → the ingestion or file-processing agent
-  - Non-processing buttons (Reset, Cancel, Export, Add, Clear) → NO binding needed
-  - EXAMPLE: { "elementId": "submit-form", "eventType": "click", "targetType": "agent", "targetId": "abc-123", "targetName": "Car Identifier", "description": "Identify car brand and model from uploaded image" }`
+  - elementId MUST exactly match the button's "id" in the section's "actions" array (e.g. "submit-form", "download-excel")
+  - Match EVERY action button to the agent whose description best fits what that button does
+  - Submit/Process/Analyze/Identify/Classify/Extract/Run → bind to the primary processing/analysis agent
+  - Download/Export Excel/Export CSV → bind to the output/storage/export agent (e.g. ExcelStorage, ExportAgent)
+  - Import/Upload+Process → bind to the ingestion or file-processing agent
+  - Only skip bindings for: Reset, Cancel, Clear (form reset actions need NO binding — renderer handles them natively)
+  - Multiple agents for same button: create one binding per agent (they run in sequence)
+  - EXAMPLE submit: { "elementId": "submit-form", "eventType": "click", "targetType": "agent", "targetId": "abc-123", "targetName": "DataExtractor", "description": "Extract data from URL" }
+  - EXAMPLE download: { "elementId": "download-excel", "eventType": "click", "targetType": "agent", "targetId": "def-456", "targetName": "ExcelStorage_Agent", "description": "Format extracted data and trigger Excel download" }`
     : `eventBindings: [] (no agents available for this app)`;
 
   return `You are an expert UI/UX designer building business application pages. Generate a page definition as a JSON object.
@@ -234,8 +237,8 @@ function normalizePageEventBindings(
   const bindings = [...(Array.isArray(eventBindings) ? eventBindings : [])];
   const boundIds = new Set(bindings.map((b: any) => b.elementId));
   const primaryAgent = appAgents[0]; // fallback: use first agent
-  const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate|search/i;
-  const skipRe = /reset|cancel|clear|export|add|refresh|close|back/i;
+  const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate|search|download|extract|import|upload/i;
+  const skipRe = /reset|cancel|clear|add|refresh|close|back/i;
 
   const allActions: any[] = [];
   for (const section of (content?.sections || [])) {
@@ -3783,8 +3786,8 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
         // Check for any primary actions that are still unbound
         const boundIds = new Set(fixed.map((b: any) => b.elementId));
-        const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate/i;
-        const skipRe = /reset|cancel|clear|export|add|refresh|close|back/i;
+        const submitRe = /submit|process|analyze|identify|classify|send|confirm|run|generate|download|extract|import|upload/i;
+        const skipRe = /reset|cancel|clear|add|refresh|close|back/i;
         for (const section of ((pg.content as any)?.sections || [])) {
           for (const action of [...(section.actions || []), ...(section.fields || []).filter((f: any) => f.type === "button")]) {
             const label = (action.label || "") + " " + (action.id || "");

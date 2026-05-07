@@ -570,6 +570,9 @@ export default function PageRenderer({ slug }: { slug: string }) {
   // Form-search loading state (for non-employee-directory pages)
   const [formSearchLoading, setFormSearchLoading] = useState<string | null>(null); // holds sectionId being loaded
 
+  // Persists the last successful agent output so "Download" buttons can reference previously extracted data
+  const [lastAgentOutput, setLastAgentOutput] = useState<any>(null);
+
   // AI Insights modal
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [insightsData, setInsightsData] = useState<any>(null);
@@ -979,9 +982,56 @@ export default function PageRenderer({ slug }: { slug: string }) {
     }
   };
 
+  // Converts agent output (array/object/string) to a downloadable CSV or text file
+  const triggerDownload = (data: any, filename: string) => {
+    let content = "";
+    let ext = "txt";
+    const extractRows = (d: any): any[] | null => {
+      if (Array.isArray(d)) return d;
+      if (Array.isArray(d?.rows)) return d.rows;
+      if (Array.isArray(d?.data)) return d.data;
+      if (Array.isArray(d?.results)) return d.results;
+      if (Array.isArray(d?.records)) return d.records;
+      return null;
+    };
+    const rows = extractRows(data);
+    if (rows && rows.length > 0 && typeof rows[0] === "object") {
+      const headers = Object.keys(rows[0]);
+      const csv = [
+        headers.join(","),
+        ...rows.map(row => headers.map(h => {
+          const v = row[h] ?? "";
+          const s = String(v);
+          return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s;
+        }).join(",")),
+      ].join("\n");
+      content = csv;
+      ext = "csv";
+    } else if (typeof data?.response === "string") {
+      content = data.response;
+    } else if (typeof data === "string") {
+      content = data;
+    } else {
+      content = JSON.stringify(data, null, 2);
+      ext = "json";
+    }
+    const blob = new Blob([content], { type: ext === "csv" ? "text/csv" : ext === "json" ? "application/json" : "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${filename.replace(/[^a-z0-9-]/gi, "_")}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   // Run ALL agent bindings for an action in sequence, feeding each output as context to the next.
-  // Used when a form submit/process/execute button is clicked on a custom AI-powered page.
-  const executeAgentWithFormData = async (agentBindings: any[]) => {
+  // Used when a form submit/process/execute/download button is clicked on a custom AI-powered page.
+  const executeAgentWithFormData = async (
+    agentBindings: any[],
+    options?: { extraContext?: string; downloadOnComplete?: boolean; downloadFilename?: string }
+  ) => {
     if (agentBindings.length === 0) return;
     const content = (page?.content as any);
     const sections: any[] = content?.sections || [];
@@ -998,24 +1048,31 @@ export default function PageRenderer({ slug }: { slug: string }) {
         ? `Process the following data:\n${JSON.stringify(formValues, null, 2)}`
         : "Process this request.";
 
+    // Append extra context (e.g. previously extracted data for download agents)
+    const fullBaseInput = options?.extraContext
+      ? `${baseInput}\n\nPreviously extracted data:\n${options.extraContext}`
+      : baseInput;
+
     // Give immediate visual feedback
     const agentNames = agentBindings.map(b => b.targetName).join(", ");
     toast({
-      title: agentBindings.length > 1
-        ? `Running ${agentBindings.length} AI agents in sequence…`
-        : `Running ${agentBindings[0].targetName}…`,
-      description: agentBindings.length > 1 ? agentNames : undefined,
+      title: options?.downloadOnComplete
+        ? `Preparing download via ${agentBindings[agentBindings.length - 1].targetName}…`
+        : agentBindings.length > 1
+          ? `Running ${agentBindings.length} AI agents in sequence…`
+          : `Running ${agentBindings[0].targetName}…`,
+      description: !options?.downloadOnComplete && agentBindings.length > 1 ? agentNames : undefined,
     });
 
     // Show a loading indicator on the first table/results section (or a sentinel key)
     const resultSection = sections.find((s: any) =>
       (s.type === "table" || s.type === "listing" || s.type === "results") &&
-      !["data-extraction-form"].includes(s.id)
+      s.id !== "data-extraction-form"
     );
     const loadingKey = resultSection?.id || "__agent_running__";
     setFormSearchLoading(loadingKey);
 
-    let runningInput = baseInput;
+    let runningInput = fullBaseInput;
     let lastOutput: any = null;
 
     for (const binding of agentBindings) {
@@ -1025,7 +1082,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({
-            action: "form-submit",
+            action: options?.downloadOnComplete ? "download" : "form-submit",
             input: { prompt: runningInput, formValues },
           }),
         });
@@ -1048,7 +1105,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
           : JSON.stringify(data.output, null, 2);
 
         // Chain: feed this agent's output as context to the next agent
-        runningInput = `${baseInput}\n\nResult from ${binding.targetName}:\n${outputText}`;
+        runningInput = `${fullBaseInput}\n\nResult from ${binding.targetName}:\n${outputText}`;
       } catch (err: any) {
         toast({ title: "Agent execution failed", description: err.message, variant: "destructive" });
         setFormSearchLoading(null);
@@ -1058,6 +1115,16 @@ export default function PageRenderer({ slug }: { slug: string }) {
 
     setFormSearchLoading(null);
     if (!lastOutput) return;
+
+    // Persist the output so "Download" buttons can reference it later
+    setLastAgentOutput(lastOutput);
+
+    // If this was a download action, trigger a file download from the agent output
+    if (options?.downloadOnComplete) {
+      const filename = options.downloadFilename || page?.name || "download";
+      triggerDownload(lastOutput, filename);
+      return;
+    }
 
     // Try to populate a table/results section if output has structured rows
     if (resultSection) {
@@ -1198,15 +1265,32 @@ export default function PageRenderer({ slug }: { slug: string }) {
         s.actions.some((a: any) => a.id === actionId)
     );
 
-    // Distinguish search/filter/reset buttons (data lookup) from submit/process/execute buttons (AI action).
-    // Only "search", "find", "filter", "query", "reset", "clear" are treated as data-search actions.
-    // Everything else (submit, process, extract, analyze, run, generate, etc.) executes the AI agent.
+    // Classify the action by its label/id to route it intelligently
     const _allFormActions = sections.flatMap((s: any) => Array.isArray(s.actions) ? s.actions : []);
     const _actionDef = _allFormActions.find((a: any) => a.id === actionId);
     const _actionLabel = (_actionDef?.label || actionId).toLowerCase();
-    const isSearchFilterAction = ["search", "find", "filter", "query", "reset", "clear"].some(
-      k => _actionLabel.includes(k)
-    );
+
+    const isSearchFilterAction = ["search", "find", "filter", "query"].some(k => _actionLabel.includes(k));
+    const isResetClearAction   = ["reset", "clear"].some(k => _actionLabel.includes(k));
+    const isDownloadExportAction = ["download", "export"].some(k => _actionLabel.includes(k));
+
+    // Reset/Clear form → clear field values immediately, no agent needed
+    if (isResetClearAction && isFormSectionAction) {
+      setFormValues({});
+      toast({ title: "Form cleared" });
+      return;
+    }
+
+    // Export CSV from a table section directly (no agent binding required)
+    if (isDownloadExportAction && !binding) {
+      const tableSection = sections.find((s: any) =>
+        s.type === "table" && sectionData[s.id]?.length > 0
+      );
+      if (tableSection) {
+        triggerDownload(sectionData[tableSection.id], page?.name || "export");
+        return;
+      }
+    }
 
     if (binding) {
       if (binding.targetType === "agent") {
@@ -1215,7 +1299,7 @@ export default function PageRenderer({ slug }: { slug: string }) {
           if (isEmployeeListingPage) {
             // Employee directory: live filtering via formValues — no action needed
           } else if (isSearchFilterAction) {
-            // Search/filter/reset: fetch from the appropriate HRMS API and filter the table
+            // Search/filter: fetch from the appropriate HRMS API and filter the table
             executeFormSearch(binding, sections);
           } else {
             // Submit / Process / Extract / Analyze: run ALL bound agents with form values as input
@@ -1224,6 +1308,28 @@ export default function PageRenderer({ slug }: { slug: string }) {
             );
             executeAgentWithFormData(agentBindings.length > 0 ? agentBindings : [binding]);
           }
+        } else if (isDownloadExportAction) {
+          // Download/Export button with an agent binding:
+          // Run the agent with form values + any previously extracted data, then trigger file download
+          const allDownloadBindings = eventBindings.filter(
+            (b: any) => b.elementId === actionId && b.targetType === "agent"
+          );
+          const extraContext = lastAgentOutput
+            ? (typeof lastAgentOutput === "string" ? lastAgentOutput : JSON.stringify(lastAgentOutput, null, 2))
+            : undefined;
+          // Also check if table section has data to pass as context
+          const tableSectionData = sections
+            .filter((s: any) => s.type === "table" && sectionData[s.id]?.length > 0)
+            .map((s: any) => sectionData[s.id]);
+          const tableContext = tableSectionData.length > 0
+            ? `\nTable data:\n${JSON.stringify(tableSectionData[0], null, 2)}`
+            : "";
+          const fullContext = extraContext ? `${extraContext}${tableContext}` : tableContext || undefined;
+          executeAgentWithFormData(allDownloadBindings.length > 0 ? allDownloadBindings : [binding], {
+            extraContext: fullContext,
+            downloadOnComplete: true,
+            downloadFilename: page?.name || "download",
+          });
         } else if (uploadedFile) {
           // If page already has an uploaded file → run inline (never show the modal)
           executeAgentInline(binding, uploadedFile.file, actionId);
