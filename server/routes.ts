@@ -3742,6 +3742,23 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     res.json(app);
   });
 
+  app.get("/api/custom-apps/:id/full", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const customApp = await storage.getCustomApp(req.params.id);
+      if (!customApp) return res.status(404).json({ message: "App not found" });
+      const allPages = await storage.getCustomPages(companyId);
+      const pages = allPages.filter((p: any) => (customApp.pageIds ?? []).includes(p.id));
+      const allAgents = await storage.getAiAgents();
+      const agents = allAgents.filter((a: any) => (customApp.agentIds ?? []).includes(a.id));
+      const allWorkflows = await storage.getAiWorkflows(companyId);
+      const workflows = allWorkflows.filter((w: any) => (customApp.workflowIds ?? []).includes(w.id));
+      res.json({ app: customApp, pages, agents, workflows });
+    } catch (err: any) {
+      res.status(500).json({ message: "Failed to load app detail: " + err.message });
+    }
+  });
+
   // Validate & auto-fix all pages of an app — checks every button/action has an agent binding
   app.post("/api/custom-apps/:id/validate", requireAdmin, async (req, res) => {
     try {
@@ -4171,6 +4188,351 @@ Rules:
         return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
       }
       res.status(500).json({ message: "App planning failed: " + msg });
+    }
+  });
+
+  // ── App Builder — Refine Plan ──────────────────────────────────────────────
+
+  app.post("/api/app-builder/refine-plan", requireAdmin, async (req, res) => {
+    const { currentPlan, refinement } = req.body;
+    if (!currentPlan || !refinement) return res.status(400).json({ message: "currentPlan and refinement are required" });
+    try {
+      const openai = getOpenAIClient();
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          {
+            role: "system",
+            content: `You are an expert app architect. Apply the user's refinement request to the existing app plan and return the COMPLETE updated plan with the same JSON structure. Only change what the user explicitly asks. Keep all other fields exactly as-is.
+Return ONLY a single valid JSON object (no markdown, no prose):
+{
+  "appName": "...",
+  "slug": "...",
+  "description": "...",
+  "icon": "...",
+  "agents": [{"name": "PascalCase_Agent","description":"...","systemPrompt":"...","model":"gpt-4o-mini"}],
+  "workflows": [{"name":"...","description":"...","agentNames":["ExactAgent_Agent"]}],
+  "pages": [{"name":"...","description":"Detailed description..."}]
+}`,
+          },
+          {
+            role: "user",
+            content: `Current plan:\n${JSON.stringify(currentPlan, null, 2)}\n\nRefinement request: ${refinement}`,
+          },
+        ] as any,
+        max_tokens: 4000,
+        temperature: 0.3,
+      });
+      const raw = response.choices[0]?.message?.content || "{}";
+      let updatedPlan: any;
+      try {
+        const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
+        updatedPlan = JSON.parse(raw.slice(first, last + 1));
+      } catch {
+        return res.status(500).json({ message: "Failed to parse refined plan. Please try again." });
+      }
+      updatedPlan.originalPrompt = currentPlan.originalPrompt;
+      res.json(updatedPlan);
+    } catch (err: any) {
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      }
+      res.status(500).json({ message: "Plan refinement failed: " + msg });
+    }
+  });
+
+  // ── App Builder — Build (SSE streaming) ────────────────────────────────────
+
+  app.post("/api/app-builder/build-stream", requireAdmin, async (req, res) => {
+    const { plan } = req.body;
+    if (!plan?.appName) return res.status(400).json({ message: "Valid plan is required" });
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+
+    const send = (event: object) => {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+      (res as any).flush?.();
+    };
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const userId = (req as any).user?.id || (req as any).session?.userId;
+      const openai = getOpenAIClient();
+
+      const createdAgentIds: string[] = [];
+      const createdWorkflowIds: string[] = [];
+      const createdPageIds: string[] = [];
+      const agentNameToId: Record<string, string> = {};
+      const buildLog: Array<{ step: string; status: "done" | "error"; detail?: string }> = [];
+
+      // 0 — AI Agent Module
+      try {
+        const existingModules = await storage.getAiAgentModules();
+        if (!existingModules.some((m: any) => m.value === plan.slug)) {
+          await storage.createAiAgentModule({ name: plan.appName, value: plan.slug, category: "Custom Apps", sortOrder: 0 });
+        }
+      } catch { /* non-fatal */ }
+
+      // 1 — Create Agents
+      for (const a of plan.agents ?? []) {
+        send({ type: "step", step: `Agent: ${a.name}`, status: "running" });
+        try {
+          const agent = await storage.createAiAgent({
+            name: a.name, module: plan.slug, description: a.description || "",
+            systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
+            model: a.model || "gpt-4o-mini", tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
+          });
+          createdAgentIds.push(agent.id);
+          agentNameToId[a.name] = agent.id;
+          buildLog.push({ step: `Created agent: ${a.name}`, status: "done" });
+          send({ type: "step", step: `Agent: ${a.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Agent: ${a.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Agent: ${a.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 2 — Create Workflows
+      for (const wf of plan.workflows ?? []) {
+        send({ type: "step", step: `Workflow: ${wf.name}`, status: "running" });
+        try {
+          const wfSteps = (wf.agentNames ?? []).map((name: string, i: number) => ({
+            id: `step-${i + 1}`, name: name.replace(/_Agent$/, "").replace(/_/g, " "),
+            agentId: agentNameToId[name] || "", agentName: name, roleLabel: "General", prompt: "", stepType: "agent",
+          }));
+          const created = await storage.createAiWorkflow({
+            name: wf.name, description: wf.description || "", triggerType: "manual", steps: wfSteps,
+            isActive: true, publishStatus: "draft", companyId, orchestrationType: "sequential",
+            supervisorConfig: {}, metadata: {},
+          });
+          createdWorkflowIds.push(created.id);
+          buildLog.push({ step: `Created workflow: ${wf.name}`, status: "done" });
+          send({ type: "step", step: `Workflow: ${wf.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 3 — Generate Pages
+      const appAgentsForPage = (plan.agents ?? [])
+        .map((a: any) => ({ id: agentNameToId[a.name] || "", name: a.name, description: a.description || "" }))
+        .filter((a: any) => a.id);
+      const pageSystemPrompt = buildPageSystemPrompt(appAgentsForPage);
+
+      for (const pg of plan.pages ?? []) {
+        send({ type: "step", step: `Page: ${pg.name}`, status: "running" });
+        try {
+          const pageResp = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: pageSystemPrompt },
+              { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
+            ] as any,
+            max_tokens: 6000, temperature: 0.3,
+          });
+          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          let pageDef: any = {};
+          try { const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}"); pageDef = JSON.parse(pageRaw.slice(f, l + 1)); } catch { pageDef = {}; }
+          if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
+          if (!pageDef.name && pageDef.pages?.[0]) pageDef = pageDef.pages[0];
+          const baseName = pg.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          const slug = `${plan.slug}-${pageDef.slug || baseName}`.slice(0, 80);
+          const created = await storage.createCustomPage({
+            name: pageDef.name || pg.name, slug, description: pageDef.description || pg.description,
+            pageType: "interface", menuSection: "Custom Apps", menuIcon: pageDef.menuIcon || plan.icon || "FileText",
+            content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
+            eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || [], appAgentsForPage),
+            publishStatus: "published", sourceType: "app-builder", generationPrompt: pg.description, companyId,
+          });
+          createdPageIds.push(created.id);
+          buildLog.push({ step: `Generated page: ${pg.name}`, status: "done" });
+          send({ type: "step", step: `Page: ${pg.name}`, status: "done", detail: created.slug });
+        } catch (e: any) {
+          buildLog.push({ step: `Page: ${pg.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Page: ${pg.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      // 4 — Validate bindings
+      send({ type: "step", step: "Validating event bindings", status: "running" });
+      for (const pageId of createdPageIds) {
+        try {
+          const pg = await storage.getCustomPage(pageId);
+          if (!pg) continue;
+          const fixed = normalizePageEventBindings(pg.content, (pg.eventBindings as any[]) || [], appAgentsForPage);
+          if (fixed.length > ((pg.eventBindings as any[]) || []).length) {
+            await storage.updateCustomPage(pageId, { eventBindings: fixed } as any);
+          }
+        } catch { /* non-fatal */ }
+      }
+      send({ type: "step", step: "Validating event bindings", status: "done" });
+
+      // 5 — Save app record
+      send({ type: "step", step: "Saving app record", status: "running" });
+      const builtApp = await storage.createCustomApp({
+        companyId, name: plan.appName, slug: plan.slug, description: plan.description || "",
+        icon: plan.icon || "AppWindow", prompt: plan.originalPrompt || "",
+        agentIds: createdAgentIds, workflowIds: createdWorkflowIds, pageIds: createdPageIds,
+        accessibleTo: [], status: "active", createdBy: userId,
+      });
+      send({ type: "step", step: "Saving app record", status: "done" });
+
+      if (companyId) {
+        await deductCredits(companyId, createdAgentIds.length * 0.50 + createdPageIds.length * 1.50, `App Builder — "${plan.appName}"`, null as any);
+      }
+
+      send({ type: "done", result: { app: builtApp, buildLog, agentIds: createdAgentIds, workflowIds: createdWorkflowIds, pageIds: createdPageIds } });
+      res.end();
+    } catch (err: any) {
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        send({ type: "error", message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      } else {
+        send({ type: "error", message: "App build failed: " + msg });
+      }
+      res.end();
+    }
+  });
+
+  // ── App Builder — Enhance Build (SSE streaming) ────────────────────────────
+
+  app.post("/api/app-builder/enhance/build-stream", requireAdmin, async (req, res) => {
+    const { appId, plan } = req.body;
+    if (!appId || !plan) return res.status(400).json({ message: "appId and plan are required" });
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders();
+
+    const send = (event: object) => {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+      (res as any).flush?.();
+    };
+
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const openai = getOpenAIClient();
+      const existingApp = await storage.getCustomApp(appId);
+      if (!existingApp) { send({ type: "error", message: "App not found" }); return res.end(); }
+
+      const newAgentIds: string[] = [];
+      const newWorkflowIds: string[] = [];
+      const newPageIds: string[] = [];
+      const agentNameToId: Record<string, string> = {};
+      const buildLog: Array<{ step: string; status: "done" | "error"; detail?: string }> = [];
+
+      const allAgents = await storage.getAiAgents();
+      allAgents.filter((a: any) => (existingApp.agentIds ?? []).includes(a.id)).forEach((a: any) => {
+        agentNameToId[a.name] = a.id;
+      });
+
+      for (const a of plan.agents ?? []) {
+        send({ type: "step", step: `Agent: ${a.name}`, status: "running" });
+        try {
+          const agent = await storage.createAiAgent({
+            name: a.name, module: existingApp.slug ?? "", description: a.description || "",
+            systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
+            model: a.model || "gpt-4o-mini", tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
+          });
+          newAgentIds.push(agent.id);
+          agentNameToId[a.name] = agent.id;
+          buildLog.push({ step: `Created agent: ${a.name}`, status: "done" });
+          send({ type: "step", step: `Agent: ${a.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Agent: ${a.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Agent: ${a.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      for (const wf of plan.workflows ?? []) {
+        send({ type: "step", step: `Workflow: ${wf.name}`, status: "running" });
+        try {
+          const wfSteps = (wf.agentNames ?? []).map((name: string, i: number) => ({
+            id: `step-${i + 1}`, name: name.replace(/_Agent$/, "").replace(/_/g, " "),
+            agentId: agentNameToId[name] || "", agentName: name, roleLabel: "General", prompt: "", stepType: "agent",
+          }));
+          const created = await storage.createAiWorkflow({
+            name: wf.name, description: wf.description || "", triggerType: "manual", steps: wfSteps,
+            isActive: true, publishStatus: "draft", companyId, orchestrationType: "sequential",
+            supervisorConfig: {}, metadata: {},
+          });
+          newWorkflowIds.push(created.id);
+          buildLog.push({ step: `Created workflow: ${wf.name}`, status: "done" });
+          send({ type: "step", step: `Workflow: ${wf.name}`, status: "done" });
+        } catch (e: any) {
+          buildLog.push({ step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Workflow: ${wf.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      const allAgentsForPage = await storage.getAiAgents();
+      const appAgentsForPage = allAgentsForPage
+        .filter((a: any) => [...(existingApp.agentIds ?? []), ...newAgentIds].includes(a.id))
+        .map((a: any) => ({ id: a.id, name: a.name, description: a.description || "" }));
+      const pageSystemPrompt = buildPageSystemPrompt(appAgentsForPage);
+
+      for (const pg of plan.pages ?? []) {
+        send({ type: "step", step: `Page: ${pg.name}`, status: "running" });
+        try {
+          const pageResp = await openai.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: pageSystemPrompt },
+              { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
+            ] as any,
+            max_tokens: 6000, temperature: 0.3,
+          });
+          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          let pageDef: any = {};
+          try { const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}"); pageDef = JSON.parse(pageRaw.slice(f, l + 1)); } catch { pageDef = {}; }
+          if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
+          if (!pageDef.name && pageDef.pages?.[0]) pageDef = pageDef.pages[0];
+          const baseName = pg.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          const slug = `${existingApp.slug}-${pageDef.slug || baseName}`.slice(0, 80);
+          const created = await storage.createCustomPage({
+            name: pageDef.name || pg.name, slug, description: pageDef.description || pg.description,
+            pageType: "interface", menuSection: "Custom Apps", menuIcon: pageDef.menuIcon || existingApp.icon || "FileText",
+            content: normalizePageContent(pageDef.content || { layout: "dashboard-grid", sections: [] }),
+            eventBindings: normalizePageEventBindings(pageDef.content, pageDef.eventBindings || [], appAgentsForPage),
+            publishStatus: "published", sourceType: "app-builder", generationPrompt: pg.description, companyId,
+          });
+          newPageIds.push(created.id);
+          buildLog.push({ step: `Generated page: ${pg.name}`, status: "done" });
+          send({ type: "step", step: `Page: ${pg.name}`, status: "done", detail: created.slug });
+        } catch (e: any) {
+          buildLog.push({ step: `Page: ${pg.name}`, status: "error", detail: e.message });
+          send({ type: "step", step: `Page: ${pg.name}`, status: "error", detail: e.message });
+        }
+      }
+
+      send({ type: "step", step: "Updating app record", status: "running" });
+      const updatedApp = await storage.updateCustomApp(appId, {
+        agentIds: [...(existingApp.agentIds ?? []), ...newAgentIds],
+        workflowIds: [...(existingApp.workflowIds ?? []), ...newWorkflowIds],
+        pageIds: [...(existingApp.pageIds ?? []), ...newPageIds],
+      } as any);
+      send({ type: "step", step: "Updating app record", status: "done" });
+
+      if (companyId) {
+        await deductCredits(companyId, newAgentIds.length * 0.50 + newPageIds.length * 1.50, `App Enhancement — "${existingApp.name}"`, null as any);
+      }
+
+      send({ type: "done", result: { app: updatedApp, buildLog, newAgentIds, newWorkflowIds, newPageIds } });
+      res.end();
+    } catch (err: any) {
+      const msg: string = err?.message || "";
+      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
+        send({ type: "error", message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      } else {
+        send({ type: "error", message: "Enhancement build failed: " + msg });
+      }
+      res.end();
     }
   });
 

@@ -1,28 +1,25 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Sparkles, Bot, GitBranch, FileText, CheckCircle2,
-  Loader2, ChevronRight, Layers, Trash2,
-  AlertTriangle, AppWindow, Users, BarChart3, Briefcase,
-  Package, Hammer, Eye, Share2, XCircle, Plus,
-  CalendarDays, ShoppingCart, Truck, HeartPulse, BookOpen,
-  Clock, Settings, Globe, Zap, Pencil, Wand2, Headphones, ShieldCheck,
-} from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Sparkles, Bot, GitBranch, FileText, CheckCircle2, Loader2,
+  ChevronRight, Layers, Trash2, AlertTriangle, AppWindow, Users, BarChart3, Briefcase,
+  Package, Hammer, Eye, Share2, XCircle, Plus, CalendarDays, ShoppingCart, Truck,
+  HeartPulse, BookOpen, Clock, Settings, Globe, Zap, Pencil, Wand2, Headphones,
+  ShieldCheck, MessageSquarePlus, RotateCcw, ExternalLink, ArrowRight,
+} from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { CustomApp, CustomPage } from "@shared/schema";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 
 const ICON_MAP: Record<string, any> = {
@@ -30,27 +27,16 @@ const ICON_MAP: Record<string, any> = {
   ShoppingCart, Truck, HeartPulse, BookOpen, Clock, Settings,
   Globe, Zap, Bot, FileText, Layers, GitBranch, Sparkles,
 };
-
 const ICON_OPTIONS = [
-  { value: "AppWindow", label: "App Window" },
-  { value: "Bot", label: "Bot / AI" },
-  { value: "BarChart3", label: "Bar Chart" },
-  { value: "Briefcase", label: "Briefcase" },
-  { value: "BookOpen", label: "Book" },
-  { value: "CalendarDays", label: "Calendar" },
-  { value: "Clock", label: "Clock" },
-  { value: "FileText", label: "Document" },
-  { value: "Globe", label: "Globe" },
-  { value: "GitBranch", label: "Workflow" },
-  { value: "HeartPulse", label: "Health" },
-  { value: "Layers", label: "Layers" },
-  { value: "Package", label: "Package" },
-  { value: "Settings", label: "Settings" },
-  { value: "ShoppingCart", label: "Shopping" },
-  { value: "Sparkles", label: "Sparkles" },
-  { value: "Truck", label: "Truck" },
-  { value: "Users", label: "Users" },
-  { value: "Zap", label: "Zap" },
+  { value: "AppWindow", label: "App Window" }, { value: "Bot", label: "Bot / AI" },
+  { value: "BarChart3", label: "Bar Chart" }, { value: "Briefcase", label: "Briefcase" },
+  { value: "BookOpen", label: "Book" }, { value: "CalendarDays", label: "Calendar" },
+  { value: "Clock", label: "Clock" }, { value: "FileText", label: "Document" },
+  { value: "Globe", label: "Globe" }, { value: "GitBranch", label: "Workflow" },
+  { value: "HeartPulse", label: "Health" }, { value: "Layers", label: "Layers" },
+  { value: "Package", label: "Package" }, { value: "Settings", label: "Settings" },
+  { value: "ShoppingCart", label: "Shopping" }, { value: "Sparkles", label: "Sparkles" },
+  { value: "Truck", label: "Truck" }, { value: "Users", label: "Users" }, { value: "Zap", label: "Zap" },
 ];
 
 function AppIcon({ icon, className = "h-5 w-5" }: { icon?: string | null; className?: string }) {
@@ -58,14 +44,12 @@ function AppIcon({ icon, className = "h-5 w-5" }: { icon?: string | null; classN
   return <Comp className={className} />;
 }
 
-type BuildStep = { label: string; status: "pending" | "running" | "done" | "error"; detail?: string };
+type Phase = "prompt" | "planning" | "plan" | "refining" | "building" | "done";
+type StepStatus = "pending" | "running" | "done" | "error";
+type BuildLogEntry = { step: string; status: StepStatus; detail?: string };
 
 type AppPlan = {
-  appName: string;
-  slug: string;
-  description: string;
-  icon: string;
-  originalPrompt?: string;
+  appName: string; slug: string; description: string; icon: string; originalPrompt?: string;
   agents: Array<{ name: string; description: string; systemPrompt: string; model: string }>;
   workflows: Array<{ name: string; description: string; agentNames: string[] }>;
   pages: Array<{ name: string; description: string }>;
@@ -78,201 +62,230 @@ const EXAMPLE_PROMPTS = [
   { label: "Project management tool with task tracking, team workload view, and milestone reporting", icon: BarChart3, color: "text-emerald-600 dark:text-emerald-400" },
 ];
 
+async function consumeSSE(
+  url: string, body: any,
+  onStep: (event: BuildLogEntry) => void,
+  onDone: (result: any) => void,
+  onError: (message: string) => void,
+) {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      credentials: "include",
+    });
+  } catch (e: any) {
+    onError(e.message || "Network error");
+    return;
+  }
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ message: "Request failed" }));
+    onError(err.message || "Build failed");
+    return;
+  }
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+    for (const part of parts) {
+      if (!part.startsWith("data: ")) continue;
+      try {
+        const event = JSON.parse(part.slice(6));
+        if (event.type === "step") onStep({ step: event.step, status: event.status, detail: event.detail });
+        else if (event.type === "done") onDone(event.result);
+        else if (event.type === "error") onError(event.message || "Build failed");
+      } catch { /* ignore parse errors */ }
+    }
+  }
+}
+
 export default function AppBuilderPage() {
   const { toast } = useToast();
+  const [, navigate] = useLocation();
+
+  // Main build flow
   const [prompt, setPrompt] = useState("");
-  const [phase, setPhase] = useState<"prompt" | "plan" | "building" | "done">("prompt");
+  const [phase, setPhase] = useState<Phase>("prompt");
   const [plan, setPlan] = useState<AppPlan | null>(null);
+  const [buildLog, setBuildLog] = useState<BuildLogEntry[]>([]);
   const [buildResult, setBuildResult] = useState<any>(null);
-  const [buildSteps, setBuildSteps] = useState<BuildStep[]>([]);
-  const [shareDialogApp, setShareDialogApp] = useState<CustomApp | null>(null);
-  const [shareUsers, setShareUsers] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState<CustomApp | null>(null);
-  const [editTarget, setEditTarget] = useState<CustomApp | null>(null);
-  const [editForm, setEditForm] = useState({ name: "", description: "", icon: "AppWindow", status: "active" });
+  const [refinementText, setRefinementText] = useState("");
+  const [refinementHistory, setRefinementHistory] = useState<string[]>([]);
+  const buildLogRef = useRef<HTMLDivElement>(null);
+
+  // Enhance dialog
   const [enhanceApp, setEnhanceApp] = useState<CustomApp | null>(null);
   const [enhancePrompt, setEnhancePrompt] = useState("");
   const [enhancePhase, setEnhancePhase] = useState<"prompt" | "planning" | "plan" | "building" | "done">("prompt");
   const [enhancePlan, setEnhancePlan] = useState<any>(null);
-  const [enhanceSteps, setEnhanceSteps] = useState<BuildStep[]>([]);
+  const [enhanceLog, setEnhanceLog] = useState<BuildLogEntry[]>([]);
   const [enhanceResult, setEnhanceResult] = useState<any>(null);
 
-  const { data: builtApps = [], refetch: refetchApps } = useQuery<CustomApp[]>({
-    queryKey: ["/api/custom-apps"],
-  });
+  // Edit / Share / Delete
+  const [deleteTarget, setDeleteTarget] = useState<CustomApp | null>(null);
+  const [editTarget, setEditTarget] = useState<CustomApp | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", description: "", icon: "AppWindow", status: "active" });
+  const [shareDialogApp, setShareDialogApp] = useState<CustomApp | null>(null);
+  const [shareUsers, setShareUsers] = useState("");
 
-  const { data: allPages = [] } = useQuery<CustomPage[]>({
-    queryKey: ["/api/custom-pages"],
-  });
+  const { data: builtApps = [], refetch: refetchApps } = useQuery<CustomApp[]>({ queryKey: ["/api/custom-apps"] });
+  const { data: allPages = [] } = useQuery<CustomPage[]>({ queryKey: ["/api/custom-pages"] });
 
+  // Auto-scroll build log
+  useEffect(() => {
+    if (buildLogRef.current) buildLogRef.current.scrollTop = buildLogRef.current.scrollHeight;
+  }, [buildLog]);
+
+  // ── SSE step updater (upsert by step label) ─────────────────────────────
+  function upsertStep(prev: BuildLogEntry[], entry: BuildLogEntry): BuildLogEntry[] {
+    const idx = prev.findIndex(e => e.step === entry.step);
+    if (idx >= 0) return prev.map((e, i) => i === idx ? entry : e);
+    return [...prev, entry];
+  }
+
+  // ── Plan phase ──────────────────────────────────────────────────────────
   const planMutation = useMutation({
     mutationFn: async (p: string) => {
+      setPhase("planning");
       const res = await apiRequest("POST", "/api/app-builder/plan", { prompt: p });
       return res.json();
     },
-    onSuccess: (data) => {
+    onSuccess: (data) => { setPlan(data); setPhase("plan"); setRefinementHistory([]); },
+    onError: (err: any) => { setPhase("prompt"); toast({ title: "Planning failed", description: err.message, variant: "destructive" }); },
+  });
+
+  const refineMutation = useMutation({
+    mutationFn: async ({ currentPlan, refinement }: { currentPlan: AppPlan; refinement: string }) => {
+      const res = await apiRequest("POST", "/api/app-builder/refine-plan", { currentPlan, refinement });
+      return res.json();
+    },
+    onSuccess: (data, { refinement }) => {
       setPlan(data);
-      setPhase("plan");
+      setRefinementHistory(prev => [...prev, refinement]);
+      setRefinementText("");
+      toast({ title: "Plan refined", description: "Review the updated plan below." });
     },
-    onError: (err: any) => {
-      toast({ title: "Planning failed", description: err.message, variant: "destructive" });
-    },
+    onError: (err: any) => toast({ title: "Refinement failed", description: err.message, variant: "destructive" }),
   });
 
-  const buildMutation = useMutation({
-    mutationFn: async (p: AppPlan) => {
-      setPhase("building");
-      const steps: BuildStep[] = [
-        ...(p.agents ?? []).map(a => ({ label: `Creating agent: ${a.name}`, status: "pending" as const })),
-        ...(p.workflows ?? []).map(w => ({ label: `Creating workflow: ${w.name}`, status: "pending" as const })),
-        ...(p.pages ?? []).map(pg => ({ label: `Generating page: ${pg.name}`, status: "pending" as const })),
-        { label: "Saving Custom App record", status: "pending" },
-      ];
-      setBuildSteps(steps);
+  // ── Build via SSE ────────────────────────────────────────────────────────
+  async function startBuild(planToUse: AppPlan) {
+    setPhase("building");
+    setBuildLog([]);
+    await consumeSSE(
+      "/api/app-builder/build-stream",
+      { plan: planToUse },
+      (entry) => setBuildLog(prev => upsertStep(prev, entry)),
+      (result) => {
+        setBuildResult(result);
+        setPhase("done");
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/my-pages"] });
+      },
+      (msg) => { toast({ title: msg, variant: "destructive" }); setPhase("plan"); },
+    );
+  }
 
-      let idx = 0;
-      const tick = setInterval(() => {
-        setBuildSteps(prev => prev.map((s, i) => {
-          if (i < idx) return s;
-          if (i === idx) return { ...s, status: "running" };
-          return s;
-        }));
-        idx++;
-        if (idx >= steps.length) clearInterval(tick);
-      }, 600);
+  // ── Plan editing helpers ─────────────────────────────────────────────────
+  function updatePlanField(field: keyof AppPlan, value: any) {
+    setPlan(prev => prev ? { ...prev, [field]: value } : prev);
+  }
+  function updateAgent(idx: number, field: string, value: string) {
+    setPlan(prev => { if (!prev) return prev; const agents = [...prev.agents]; agents[idx] = { ...agents[idx], [field]: value }; return { ...prev, agents }; });
+  }
+  function removeAgent(idx: number) {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, agents: prev.agents.filter((_, i) => i !== idx) }; });
+  }
+  function addAgent() {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, agents: [...prev.agents, { name: "New_Agent", description: "", systemPrompt: "You are a helpful assistant.", model: "gpt-4o-mini" }] }; });
+  }
+  function updateWorkflow(idx: number, field: string, value: any) {
+    setPlan(prev => { if (!prev) return prev; const workflows = [...prev.workflows]; workflows[idx] = { ...workflows[idx], [field]: value }; return { ...prev, workflows }; });
+  }
+  function removeWorkflow(idx: number) {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, workflows: prev.workflows.filter((_, i) => i !== idx) }; });
+  }
+  function addWorkflow() {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, workflows: [...prev.workflows, { name: "New Workflow", description: "", agentNames: [] }] }; });
+  }
+  function updatePage(idx: number, field: string, value: string) {
+    setPlan(prev => { if (!prev) return prev; const pages = [...prev.pages]; pages[idx] = { ...pages[idx], [field]: value }; return { ...prev, pages }; });
+  }
+  function removePage(idx: number) {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, pages: prev.pages.filter((_, i) => i !== idx) }; });
+  }
+  function addPage() {
+    setPlan(prev => { if (!prev) return prev; return { ...prev, pages: [...prev.pages, { name: "New Page", description: "" }] }; });
+  }
 
-      const res = await apiRequest("POST", "/api/app-builder/build", { plan: p });
-      clearInterval(tick);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setBuildResult(data);
-      setBuildSteps(prev => prev.map(s => ({ ...s, status: "done" })));
-      setPhase("done");
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/my-pages"] });
-    },
-    onError: (err: any) => {
-      setBuildSteps(prev => prev.map(s => s.status === "running" ? { ...s, status: "error" } : s));
-      toast({ title: "Build failed", description: err.message, variant: "destructive" });
-      setPhase("plan");
-    },
-  });
+  function reset() { setPrompt(""); setPlan(null); setBuildResult(null); setBuildLog([]); setRefinementText(""); setRefinementHistory([]); setPhase("prompt"); }
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest("DELETE", `/api/custom-apps/${id}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
-      toast({ title: "App deleted" });
-      setDeleteTarget(null);
-    },
-  });
-
+  // ── Enhance SSE ──────────────────────────────────────────────────────────
   const enhancePlanMutation = useMutation({
-    mutationFn: async ({ appId, prompt }: { appId: string; prompt: string }) => {
-      setEnhancePhase("planning");
-      const res = await apiRequest("POST", "/api/app-builder/enhance", { appId, prompt });
+    mutationFn: async ({ appId, prompt: p }: { appId: string; prompt: string }) => {
+      const res = await apiRequest("POST", "/api/app-builder/enhance", { appId, prompt: p });
       return res.json();
     },
-    onSuccess: (data) => {
-      setEnhancePlan(data);
-      setEnhancePhase("plan");
-    },
-    onError: (err: any) => {
-      setEnhancePhase("prompt");
-      toast({ title: "Planning failed", description: err.message, variant: "destructive" });
-    },
+    onSuccess: (data) => { setEnhancePlan(data); setEnhancePhase("plan"); },
+    onError: (err: any) => { setEnhancePhase("prompt"); toast({ title: "Planning failed", description: err.message, variant: "destructive" }); },
   });
 
-  const enhanceBuildMutation = useMutation({
-    mutationFn: async ({ appId, plan }: { appId: string; plan: any }) => {
-      setEnhancePhase("building");
-      const steps: BuildStep[] = [
-        ...(plan.agents ?? []).map((a: any) => ({ label: `Creating agent: ${a.name}`, status: "pending" as const })),
-        ...(plan.workflows ?? []).map((w: any) => ({ label: `Creating workflow: ${w.name}`, status: "pending" as const })),
-        ...(plan.pages ?? []).map((pg: any) => ({ label: `Generating page: ${pg.name}`, status: "pending" as const })),
-        { label: "Updating app record", status: "pending" as const },
-      ];
-      setEnhanceSteps(steps);
-      let idx = 0;
-      const tick = setInterval(() => {
-        setEnhanceSteps(prev => prev.map((s, i) => {
-          if (i < idx) return s;
-          if (i === idx) return { ...s, status: "running" };
-          return s;
-        }));
-        idx++;
-        if (idx >= steps.length) clearInterval(tick);
-      }, 700);
-      const res = await apiRequest("POST", "/api/app-builder/enhance/build", { appId, plan });
-      clearInterval(tick);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setEnhanceResult(data);
-      setEnhanceSteps(prev => prev.map(s => ({ ...s, status: "done" })));
-      setEnhancePhase("done");
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/my-pages"] });
-      refetchApps();
-    },
-    onError: (err: any) => {
-      setEnhanceSteps(prev => prev.map(s => s.status === "running" ? { ...s, status: "error" } : s));
-      toast({ title: "Enhancement failed", description: err.message, variant: "destructive" });
-      setEnhancePhase("plan");
-    },
-  });
+  async function startEnhanceBuild(appId: string, planToUse: any) {
+    setEnhancePhase("building");
+    setEnhanceLog([]);
+    await consumeSSE(
+      "/api/app-builder/enhance/build-stream",
+      { appId, plan: planToUse },
+      (entry) => setEnhanceLog(prev => upsertStep(prev, entry)),
+      (result) => {
+        setEnhanceResult(result);
+        setEnhancePhase("done");
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/custom-pages"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/my-pages"] });
+        refetchApps();
+      },
+      (msg) => { toast({ title: msg, variant: "destructive" }); setEnhancePhase("plan"); },
+    );
+  }
 
   function closeEnhanceDialog() {
-    setEnhanceApp(null);
-    setEnhancePrompt("");
-    setEnhancePhase("prompt");
-    setEnhancePlan(null);
-    setEnhanceSteps([]);
-    setEnhanceResult(null);
+    setEnhanceApp(null); setEnhancePrompt(""); setEnhancePhase("prompt");
+    setEnhancePlan(null); setEnhanceLog([]); setEnhanceResult(null);
   }
 
+  // ── Edit / Share / Delete mutations ─────────────────────────────────────
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/custom-apps/${id}`); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] }); toast({ title: "App deleted" }); setDeleteTarget(null); },
+  });
   const editMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: typeof editForm }) => {
-      const res = await apiRequest("PATCH", `/api/custom-apps/${id}`, data);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
-      toast({ title: "App updated successfully" });
-      setEditTarget(null);
-    },
-    onError: (err: any) => {
-      toast({ title: "Update failed", description: err.message, variant: "destructive" });
-    },
+    mutationFn: async ({ id, data }: { id: string; data: typeof editForm }) => { const res = await apiRequest("PATCH", `/api/custom-apps/${id}`, data); return res.json(); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] }); toast({ title: "App updated" }); setEditTarget(null); },
+    onError: (err: any) => toast({ title: "Update failed", description: err.message, variant: "destructive" }),
   });
-
   const shareMutation = useMutation({
-    mutationFn: async ({ id, users }: { id: string; users: string[] }) => {
-      const res = await apiRequest("PATCH", `/api/custom-apps/${id}/access`, { accessibleTo: users });
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
-      toast({ title: "Access updated" });
-      setShareDialogApp(null);
-    },
+    mutationFn: async ({ id, users }: { id: string; users: string[] }) => { const res = await apiRequest("PATCH", `/api/custom-apps/${id}/access`, { accessibleTo: users }); return res.json(); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] }); toast({ title: "Access updated" }); setShareDialogApp(null); },
   });
 
-  function reset() {
-    setPrompt("");
-    setPlan(null);
-    setBuildResult(null);
-    setBuildSteps([]);
-    setPhase("prompt");
-  }
+  const appPages = (app: CustomApp) => allPages.filter(p => (app.pageIds ?? []).includes(p.id));
 
-  const appPages = (app: CustomApp) =>
-    allPages.filter(p => (app.pageIds ?? []).includes(p.id));
+  // ── Step icon ────────────────────────────────────────────────────────────
+  function StepIcon({ status }: { status: StepStatus }) {
+    if (status === "done") return <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />;
+    if (status === "running") return <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />;
+    if (status === "error") return <XCircle className="h-4 w-4 text-destructive shrink-0" />;
+    return <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />;
+  }
 
   return (
     <div className="min-h-screen bg-background flex flex-col" data-testid="page-app-builder">
@@ -281,8 +294,6 @@ export default function AppBuilderPage() {
       {phase === "prompt" && (
         <div className="flex-1 flex flex-col items-center justify-start px-4 pt-12 pb-8">
           <div className="w-full max-w-2xl space-y-8 animate-in fade-in duration-500">
-
-            {/* Hero */}
             <div className="text-center space-y-1">
               <div className="flex items-center justify-center mb-3">
                 <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center shadow-lg">
@@ -297,7 +308,6 @@ export default function AppBuilderPage() {
               </p>
             </div>
 
-            {/* Input container */}
             <div className="rounded-2xl border-2 border-primary/30 focus-within:border-primary bg-card shadow-sm transition-colors">
               <Textarea
                 data-testid="input-app-prompt"
@@ -311,31 +321,21 @@ export default function AppBuilderPage() {
                 <span className="text-xs text-muted-foreground">Press Ctrl+Enter to plan</span>
                 <Button
                   data-testid="button-plan-app"
-                  size="sm"
-                  className="rounded-xl"
+                  size="sm" className="rounded-xl"
                   disabled={!prompt.trim() || planMutation.isPending}
                   onClick={() => planMutation.mutate(prompt)}
                 >
-                  {planMutation.isPending ? (
-                    <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> Planning…</>
-                  ) : (
-                    <><Sparkles className="h-3.5 w-3.5 mr-1.5" /> Plan My App</>
-                  )}
+                  {planMutation.isPending ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />Planning…</> : <><Sparkles className="h-3.5 w-3.5 mr-1.5" />Plan My App</>}
                 </Button>
               </div>
             </div>
 
-            {/* Example prompts */}
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">Try an example</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {EXAMPLE_PROMPTS.map((ex, i) => (
-                  <button
-                    key={i}
-                    data-testid={`button-example-prompt-${i}`}
-                    onClick={() => setPrompt(ex.label)}
-                    className="flex items-center gap-2.5 text-left p-3 rounded-xl border border-border hover:border-primary/40 hover:bg-muted/50 transition-all group"
-                  >
+                  <button key={i} data-testid={`button-example-prompt-${i}`} onClick={() => setPrompt(ex.label)}
+                    className="flex items-center gap-2.5 text-left p-3 rounded-xl border border-border hover:border-primary/40 hover:bg-muted/50 transition-all group">
                     <ex.icon className={`h-4 w-4 shrink-0 ${ex.color}`} />
                     <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors line-clamp-2">{ex.label}</span>
                     <ChevronRight className="h-3.5 w-3.5 text-muted-foreground ml-auto shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
@@ -345,15 +345,11 @@ export default function AppBuilderPage() {
             </div>
           </div>
 
-          {/* Existing apps section — shown below the hero */}
           {builtApps.length > 0 && (
             <div className="w-full max-w-2xl mt-12 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-sm flex items-center gap-2 text-muted-foreground uppercase tracking-wide">
-                  <Layers className="h-4 w-4" />
-                  Custom Apps ({builtApps.length})
-                </h2>
-              </div>
+              <h2 className="font-semibold text-sm flex items-center gap-2 text-muted-foreground uppercase tracking-wide">
+                <Layers className="h-4 w-4" />Custom Apps ({builtApps.length})
+              </h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 {builtApps.map(app => {
                   const pages = appPages(app);
@@ -361,14 +357,13 @@ export default function AppBuilderPage() {
                     <div key={app.id} className="group rounded-xl border border-border hover:border-primary/40 bg-card p-4 transition-all hover:shadow-sm" data-testid={`card-app-${app.id}`}>
                       <div className="flex items-start gap-3 mb-3">
                         <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                          <AppIcon icon={app.icon} className="h-4.5 w-4.5 text-primary" />
+                          <AppIcon icon={app.icon} className="h-4 w-4 text-primary" />
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="font-semibold text-sm truncate">{app.name}</p>
                           <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">{app.description}</p>
                         </div>
                       </div>
-
                       <div className="flex flex-wrap gap-1 mb-3">
                         <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900">
                           <Bot className="h-2.5 w-2.5" />{(app.agentIds ?? []).length} agents
@@ -386,28 +381,23 @@ export default function AppBuilderPage() {
                           {pages.slice(0, 2).map(pg => (
                             <Link key={pg.id} href={`/pages/${pg.slug}`}>
                               <div className="flex items-center gap-1.5 text-xs text-primary hover:underline py-0.5 cursor-pointer">
-                                <ChevronRight className="h-3 w-3" />
-                                {pg.name}
+                                <ChevronRight className="h-3 w-3" />{pg.name}
                               </div>
                             </Link>
                           ))}
-                          {pages.length > 2 && (
-                            <p className="text-xs text-muted-foreground pl-4">+{pages.length - 2} more</p>
-                          )}
+                          {pages.length > 2 && <p className="text-xs text-muted-foreground pl-4">+{pages.length - 2} more</p>}
                         </div>
                       )}
 
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="w-full h-7 text-xs border-primary/30 text-primary hover:bg-primary/5 mb-1.5"
-                        data-testid={`button-enhance-app-${app.id}`}
-                        onClick={() => { setEnhanceApp(app); setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceSteps([]); setEnhanceResult(null); }}
-                      >
-                        <Wand2 className="h-3 w-3 mr-1.5" />
-                        Enhance with AI
+                      <Button size="sm" className="w-full h-7 text-xs mb-1.5" data-testid={`button-open-app-${app.id}`}
+                        onClick={() => navigate(`/apps/${app.id}`)}>
+                        <ExternalLink className="h-3 w-3 mr-1.5" />Open App
                       </Button>
-
+                      <Button size="sm" variant="outline" className="w-full h-7 text-xs border-primary/30 text-primary hover:bg-primary/5 mb-1.5"
+                        data-testid={`button-enhance-app-${app.id}`}
+                        onClick={() => { setEnhanceApp(app); setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceLog([]); setEnhanceResult(null); }}>
+                        <Wand2 className="h-3 w-3 mr-1.5" />Enhance with AI
+                      </Button>
                       <div className="flex gap-1.5">
                         <Button size="sm" variant="outline" className="flex-1 h-7 text-xs" data-testid={`button-edit-app-${app.id}`}
                           onClick={() => { setEditTarget(app); setEditForm({ name: app.name, description: app.description ?? "", icon: app.icon ?? "AppWindow", status: app.status ?? "active" }); }}>
@@ -431,75 +421,217 @@ export default function AppBuilderPage() {
         </div>
       )}
 
-      {/* ── PHASE: PLAN REVIEW ────────────────────────────────────────── */}
-      {phase === "plan" && plan && (
-        <div className="flex-1 flex flex-col items-center px-4 pt-10 pb-8">
-          <div className="w-full max-w-2xl space-y-5 animate-in fade-in duration-300">
+      {/* ── PHASE: PLANNING ──────────────────────────────────────────── */}
+      {phase === "planning" && (
+        <div className="flex-1 flex items-center justify-center px-4">
+          <div className="text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
+              <Loader2 className="h-7 w-7 text-primary animate-spin" />
+            </div>
+            <p className="font-bold text-xl">Planning your app…</p>
+            <p className="text-sm text-muted-foreground">Designing agents, workflows, and pages</p>
+          </div>
+        </div>
+      )}
+
+      {/* ── PHASE: PLAN (editable) ────────────────────────────────────── */}
+      {(phase === "plan" || phase === "refining") && plan && (
+        <div className="flex-1 flex flex-col items-center px-4 pt-8 pb-8 overflow-y-auto">
+          <div className="w-full max-w-3xl space-y-5 animate-in fade-in duration-300">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-xl">Review Your App Plan</h2>
-              <Button variant="outline" size="sm" onClick={reset} data-testid="button-plan-reset">Start Over</Button>
+              <h2 className="font-bold text-xl">Review &amp; Edit Your Plan</h2>
+              <Button variant="outline" size="sm" onClick={reset} data-testid="button-plan-reset">
+                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />Start Over
+              </Button>
             </div>
 
-            {/* App identity */}
-            <div className="flex items-start gap-4 p-4 rounded-2xl border border-border bg-card">
-              <div className="h-12 w-12 rounded-xl bg-primary flex items-center justify-center shrink-0 shadow-sm">
-                <AppIcon icon={plan.icon} className="h-6 w-6 text-primary-foreground" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-bold text-lg leading-tight">{plan.appName}</p>
-                <p className="text-sm text-muted-foreground mt-0.5">{plan.description}</p>
-                <Badge variant="secondary" className="mt-2 text-xs font-mono">{plan.slug}</Badge>
-              </div>
-            </div>
+            {/* App identity — editable */}
+            <Card>
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-center gap-3 mb-1">
+                  <div className="h-10 w-10 rounded-xl bg-primary flex items-center justify-center shrink-0">
+                    <AppIcon icon={plan.icon} className="h-5 w-5 text-primary-foreground" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <Input value={plan.appName} onChange={e => updatePlanField("appName", e.target.value)}
+                      className="font-bold text-base border-0 px-0 h-auto focus-visible:ring-0 bg-transparent"
+                      data-testid="input-plan-name" placeholder="App Name" />
+                  </div>
+                  <Select value={plan.icon} onValueChange={v => updatePlanField("icon", v)}>
+                    <SelectTrigger className="w-36 h-7 text-xs" data-testid="select-plan-icon">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ICON_OPTIONS.map(opt => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          <span className="flex items-center gap-1.5"><AppIcon icon={opt.value} className="h-3.5 w-3.5" />{opt.label}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Textarea value={plan.description} onChange={e => updatePlanField("description", e.target.value)}
+                  className="resize-none text-sm min-h-[48px]" data-testid="input-plan-description" placeholder="App description…" />
+                <Badge variant="secondary" className="text-xs font-mono">{plan.slug}</Badge>
+              </CardContent>
+            </Card>
 
-            {/* Artifacts grid */}
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-xl border border-blue-100 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/20 p-3">
-                <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-2 flex items-center gap-1.5">
-                  <Bot className="h-3.5 w-3.5" /> AI Agents
-                  <span className="ml-auto bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-full px-1.5 text-[10px] font-bold">{plan.agents?.length ?? 0}</span>
+            {/* Agents — editable */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 uppercase tracking-wide flex items-center gap-1.5">
+                  <Bot className="h-3.5 w-3.5" />AI Agents ({plan.agents.length})
                 </p>
-                {(plan.agents ?? []).map((a, i) => (
-                  <div key={i} className="py-1 border-t border-blue-100 dark:border-blue-900/50 first:border-0">
-                    <p className="text-xs font-medium text-blue-800 dark:text-blue-200 truncate">{a.name}</p>
-                    <p className="text-[11px] text-muted-foreground line-clamp-1">{a.description}</p>
+                <Button size="sm" variant="outline" className="h-6 text-xs px-2" onClick={addAgent} data-testid="button-add-agent">
+                  <Plus className="h-3 w-3 mr-1" />Add Agent
+                </Button>
+              </div>
+              <div className="space-y-2">
+                {plan.agents.map((agent, i) => (
+                  <Card key={i} className="border-blue-100 dark:border-blue-900 bg-blue-50/40 dark:bg-blue-950/20">
+                    <CardContent className="p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Input value={agent.name} onChange={e => updateAgent(i, "name", e.target.value)}
+                          className="font-medium text-sm border-0 bg-transparent px-0 h-auto focus-visible:ring-0 flex-1"
+                          data-testid={`input-agent-name-${i}`} placeholder="Agent_Name" />
+                        <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => removeAgent(i)} data-testid={`button-delete-agent-${i}`}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      <Textarea value={agent.description} onChange={e => updateAgent(i, "description", e.target.value)}
+                        className="text-xs resize-none min-h-[36px] bg-transparent" placeholder="What does this agent do?" />
+                    </CardContent>
+                  </Card>
+                ))}
+                {plan.agents.length === 0 && (
+                  <p className="text-xs text-muted-foreground italic text-center py-3">No agents — click Add Agent above</p>
+                )}
+              </div>
+            </div>
+
+            {/* Workflows — editable */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-violet-700 dark:text-violet-300 uppercase tracking-wide flex items-center gap-1.5">
+                  <GitBranch className="h-3.5 w-3.5" />Workflows ({plan.workflows.length})
+                </p>
+                <Button size="sm" variant="outline" className="h-6 text-xs px-2" onClick={addWorkflow} data-testid="button-add-workflow">
+                  <Plus className="h-3 w-3 mr-1" />Add Workflow
+                </Button>
+              </div>
+              <div className="space-y-2">
+                {plan.workflows.map((wf, i) => (
+                  <Card key={i} className="border-violet-100 dark:border-violet-900 bg-violet-50/40 dark:bg-violet-950/20">
+                    <CardContent className="p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Input value={wf.name} onChange={e => updateWorkflow(i, "name", e.target.value)}
+                          className="font-medium text-sm border-0 bg-transparent px-0 h-auto focus-visible:ring-0 flex-1"
+                          data-testid={`input-workflow-name-${i}`} placeholder="Workflow Name" />
+                        <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => removeWorkflow(i)} data-testid={`button-delete-workflow-${i}`}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{wf.description}</p>
+                      <div className="flex flex-wrap gap-1">
+                        {wf.agentNames.map((name, j) => (
+                          <span key={j} className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-300">
+                            <ArrowRight className="h-2.5 w-2.5" />{name}
+                          </span>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+                {plan.workflows.length === 0 && (
+                  <p className="text-xs text-muted-foreground italic text-center py-3">No workflows — click Add Workflow above</p>
+                )}
+              </div>
+            </div>
+
+            {/* Pages — editable */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wide flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5" />Pages ({plan.pages.length})
+                </p>
+                <Button size="sm" variant="outline" className="h-6 text-xs px-2" onClick={addPage} data-testid="button-add-page">
+                  <Plus className="h-3 w-3 mr-1" />Add Page
+                </Button>
+              </div>
+              <div className="space-y-2">
+                {plan.pages.map((pg, i) => (
+                  <Card key={i} className="border-emerald-100 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20">
+                    <CardContent className="p-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Input value={pg.name} onChange={e => updatePage(i, "name", e.target.value)}
+                          className="font-medium text-sm border-0 bg-transparent px-0 h-auto focus-visible:ring-0 flex-1"
+                          data-testid={`input-page-name-${i}`} placeholder="Page Name" />
+                        <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => removePage(i)} data-testid={`button-delete-page-${i}`}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      <Textarea value={pg.description} onChange={e => updatePage(i, "description", e.target.value)}
+                        className="text-xs resize-none min-h-[48px] bg-transparent" placeholder="What does this page show and do?" />
+                    </CardContent>
+                  </Card>
+                ))}
+                {plan.pages.length === 0 && (
+                  <p className="text-xs text-muted-foreground italic text-center py-3">No pages — click Add Page above</p>
+                )}
+              </div>
+            </div>
+
+            {/* Refinement history */}
+            {refinementHistory.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
+                  <MessageSquarePlus className="h-3.5 w-3.5" />Refinements applied ({refinementHistory.length})
+                </p>
+                {refinementHistory.map((r, i) => (
+                  <div key={i} className="text-xs text-muted-foreground bg-muted/50 rounded px-2.5 py-1.5 border">
+                    {i + 1}. {r}
                   </div>
                 ))}
               </div>
-              <div className="rounded-xl border border-violet-100 dark:border-violet-900 bg-violet-50/60 dark:bg-violet-950/20 p-3">
-                <p className="text-xs font-semibold text-violet-700 dark:text-violet-300 mb-2 flex items-center gap-1.5">
-                  <GitBranch className="h-3.5 w-3.5" /> Workflows
-                  <span className="ml-auto bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300 rounded-full px-1.5 text-[10px] font-bold">{plan.workflows?.length ?? 0}</span>
-                </p>
-                {(plan.workflows ?? []).map((w, i) => (
-                  <div key={i} className="py-1 border-t border-violet-100 dark:border-violet-900/50 first:border-0">
-                    <p className="text-xs font-medium text-violet-800 dark:text-violet-200 truncate">{w.name}</p>
-                    <p className="text-[11px] text-muted-foreground line-clamp-1">{w.description}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-3">
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-2 flex items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5" /> Pages
-                  <span className="ml-auto bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 rounded-full px-1.5 text-[10px] font-bold">{plan.pages?.length ?? 0}</span>
-                </p>
-                {(plan.pages ?? []).map((pg, i) => (
-                  <div key={i} className="py-1 border-t border-emerald-100 dark:border-emerald-900/50 first:border-0">
-                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200 truncate">{pg.name}</p>
-                    <p className="text-[11px] text-muted-foreground line-clamp-1">{pg.description}</p>
-                  </div>
-                ))}
+            )}
+
+            {/* Refinement input */}
+            <div className="rounded-xl border border-dashed border-primary/30 bg-primary/5 p-3 space-y-2">
+              <p className="text-xs font-medium text-primary flex items-center gap-1.5">
+                <MessageSquarePlus className="h-3.5 w-3.5" />Refine this plan
+              </p>
+              <Textarea
+                data-testid="input-refinement-text"
+                placeholder='e.g. "Add an email notification agent", "Remove the analytics workflow", "Rename Dashboard page to Overview"…'
+                className="resize-none text-sm min-h-[64px] bg-background"
+                value={refinementText}
+                onChange={e => setRefinementText(e.target.value)}
+                disabled={phase === "refining"}
+              />
+              <div className="flex justify-end">
+                <Button size="sm" variant="outline" className="text-xs h-7"
+                  data-testid="button-refine-plan"
+                  disabled={!refinementText.trim() || phase === "refining"}
+                  onClick={() => plan && refineMutation.mutate({ currentPlan: plan, refinement: refinementText })}>
+                  {refineMutation.isPending ? <><Loader2 className="h-3 w-3 mr-1.5 animate-spin" />Refining…</> : <><Sparkles className="h-3 w-3 mr-1.5" />Refine Plan</>}
+                </Button>
               </div>
             </div>
 
+            {/* Warning + Build */}
             <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              This will create {plan.agents?.length ?? 0} agent(s), {plan.workflows?.length ?? 0} workflow(s), and {plan.pages?.length ?? 0} page(s). Credit charges apply.
+              This will create {plan.agents.length} agent(s), {plan.workflows.length} workflow(s), and {plan.pages.length} page(s). Credit charges apply.
             </div>
 
             <div className="flex gap-3">
-              <Button data-testid="button-build-app" className="flex-1 rounded-xl" onClick={() => buildMutation.mutate(plan)} disabled={buildMutation.isPending}>
-                <Hammer className="h-4 w-4 mr-2" /> Build App Now
+              <Button data-testid="button-build-app" className="flex-1 rounded-xl"
+                onClick={() => startBuild(plan)}
+                disabled={phase === "refining" || plan.agents.length + plan.pages.length === 0}>
+                <Hammer className="h-4 w-4 mr-2" />Build App Now
               </Button>
               <Button variant="outline" className="rounded-xl" onClick={reset} data-testid="button-cancel-plan">Cancel</Button>
             </div>
@@ -507,7 +639,7 @@ export default function AppBuilderPage() {
         </div>
       )}
 
-      {/* ── PHASE: BUILDING ────────────────────────────────────────────── */}
+      {/* ── PHASE: BUILDING ──────────────────────────────────────────── */}
       {phase === "building" && (
         <div className="flex-1 flex flex-col items-center px-4 pt-16 pb-8">
           <div className="w-full max-w-2xl space-y-6 animate-in fade-in duration-300">
@@ -516,18 +648,26 @@ export default function AppBuilderPage() {
                 <Loader2 className="h-7 w-7 text-primary animate-spin" />
               </div>
               <p className="font-bold text-xl">Building your app…</p>
-              <p className="text-sm text-muted-foreground">Creating agents, workflows, and pages</p>
+              <p className="text-sm text-muted-foreground">Each step completes in real time</p>
             </div>
-            <div className="rounded-2xl border border-border bg-card p-4 space-y-1">
-              {buildSteps.map((step, i) => (
-                <div key={i} className="flex items-center gap-3 py-1.5 border-b border-border/40 last:border-0">
-                  {step.status === "done" && <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />}
-                  {step.status === "running" && <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />}
-                  {step.status === "pending" && <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />}
-                  {step.status === "error" && <XCircle className="h-4 w-4 text-destructive shrink-0" />}
-                  <span className={`text-sm ${step.status === "pending" ? "text-muted-foreground" : step.status === "error" ? "text-destructive" : "text-foreground"}`}>
-                    {step.label}
-                  </span>
+            <div ref={buildLogRef} className="rounded-2xl border border-border bg-card p-4 space-y-1 max-h-80 overflow-y-auto">
+              {buildLog.length === 0 && (
+                <div className="flex items-center gap-3 py-1.5">
+                  <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />
+                  <span className="text-sm text-muted-foreground">Initializing…</span>
+                </div>
+              )}
+              {buildLog.map((entry, i) => (
+                <div key={i} className="flex items-start gap-3 py-1.5 border-b border-border/40 last:border-0">
+                  <StepIcon status={entry.status} />
+                  <div className="flex-1 min-w-0">
+                    <span className={`text-sm ${entry.status === "error" ? "text-destructive" : entry.status === "pending" ? "text-muted-foreground" : "text-foreground"}`}>
+                      {entry.step}
+                    </span>
+                    {entry.detail && entry.status === "error" && (
+                      <p className="text-xs text-destructive/70 mt-0.5">{entry.detail}</p>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -535,128 +675,100 @@ export default function AppBuilderPage() {
         </div>
       )}
 
-      {/* ── PHASE: DONE ────────────────────────────────────────────────── */}
+      {/* ── PHASE: DONE ──────────────────────────────────────────────── */}
       {phase === "done" && buildResult && (
-        <div className="flex-1 flex flex-col items-center px-4 pt-16 pb-8">
+        <div className="flex-1 flex flex-col items-center px-4 pt-12 pb-8 overflow-y-auto">
           <div className="w-full max-w-2xl space-y-6 animate-in fade-in duration-300">
             <div className="text-center space-y-2">
               <div className="h-16 w-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <h2 className="text-2xl font-bold">App Built & Validated!</h2>
+              <h2 className="text-2xl font-bold">App Built &amp; Validated!</h2>
               <p className="text-muted-foreground text-sm">
-                <strong>{buildResult.app?.name}</strong> is ready — all agents, workflows, pages, and button bindings verified.
+                <strong>{buildResult.app?.name}</strong> is ready — agents, workflows, pages, and event bindings are all set up.
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-4">
+            {/* Stats */}
+            <div className="grid gap-3 sm:grid-cols-3">
               <div className="flex items-center gap-3 p-4 rounded-xl border border-blue-100 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/20">
                 <Bot className="h-5 w-5 text-blue-500 shrink-0" />
-                <div>
-                  <p className="text-xs text-muted-foreground">Agents</p>
-                  <p className="font-bold text-lg text-blue-700 dark:text-blue-300">{buildResult.agentIds?.length ?? 0}</p>
-                </div>
+                <div><p className="text-xs text-muted-foreground">Agents</p><p className="font-bold text-lg text-blue-700 dark:text-blue-300">{buildResult.agentIds?.length ?? 0}</p></div>
               </div>
               <div className="flex items-center gap-3 p-4 rounded-xl border border-violet-100 dark:border-violet-900 bg-violet-50/60 dark:bg-violet-950/20">
                 <GitBranch className="h-5 w-5 text-violet-500 shrink-0" />
-                <div>
-                  <p className="text-xs text-muted-foreground">Workflows</p>
-                  <p className="font-bold text-lg text-violet-700 dark:text-violet-300">{buildResult.workflowIds?.length ?? 0}</p>
-                </div>
+                <div><p className="text-xs text-muted-foreground">Workflows</p><p className="font-bold text-lg text-violet-700 dark:text-violet-300">{buildResult.workflowIds?.length ?? 0}</p></div>
               </div>
               <div className="flex items-center gap-3 p-4 rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20">
                 <FileText className="h-5 w-5 text-emerald-500 shrink-0" />
-                <div>
-                  <p className="text-xs text-muted-foreground">Pages</p>
-                  <p className="font-bold text-lg text-emerald-700 dark:text-emerald-300">{buildResult.pageIds?.length ?? 0}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3 p-4 rounded-xl border border-amber-100 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/20">
-                <ShieldCheck className="h-5 w-5 text-amber-500 shrink-0" />
-                <div>
-                  <p className="text-xs text-muted-foreground">Validated</p>
-                  <p className="font-bold text-lg text-amber-700 dark:text-amber-300">
-                    {(buildResult.buildLog ?? []).filter((l: any) => l.step?.startsWith("Validated")).length} pages
-                  </p>
-                </div>
+                <div><p className="text-xs text-muted-foreground">Pages</p><p className="font-bold text-lg text-emerald-700 dark:text-emerald-300">{buildResult.pageIds?.length ?? 0}</p></div>
               </div>
             </div>
 
-            {/* Validation summary from buildLog */}
+            {/* Build log summary */}
+            {buildLog.some(e => e.status === "error") && (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                <p className="font-medium text-sm text-amber-700 dark:text-amber-300 mb-1">Warnings during build:</p>
+                {buildLog.filter(e => e.status === "error").map((e, i) => (
+                  <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {e.step}: {e.detail}</p>
+                ))}
+              </div>
+            )}
+
+            {/* Pages with direct links */}
             {(() => {
-              const validationSteps = (buildResult.buildLog ?? []).filter((l: any) => l.step?.startsWith("Validated"));
-              const bindingSteps = validationSteps.filter((l: any) => l.step?.includes("linked"));
-              const errors = (buildResult.buildLog ?? []).filter((l: any) => l.status === "error");
+              const pageEntries = buildLog.filter(e => e.step.startsWith("Page:") && e.status === "done" && e.detail);
+              if (pageEntries.length === 0) return null;
               return (
                 <div className="space-y-2">
-                  {bindingSteps.length > 0 && (
-                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-sm">
-                      <p className="font-medium text-emerald-700 dark:text-emerald-300 mb-1 flex items-center gap-1.5">
-                        <ShieldCheck className="h-4 w-4" /> Button bindings auto-configured:
-                      </p>
-                      {bindingSteps.map((l: any, i: number) => (
-                        <p key={i} className="text-xs text-emerald-600 dark:text-emerald-400">✓ {l.step}</p>
-                      ))}
-                    </div>
-                  )}
-                  {errors.length > 0 && (
-                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm">
-                      <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Warnings:</p>
-                      {errors.map((l: any, i: number) => (
-                        <p key={i} className="text-xs text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
-                      ))}
-                    </div>
-                  )}
+                  <p className="text-sm font-semibold flex items-center gap-1.5"><FileText className="h-4 w-4 text-emerald-500" />Generated Pages</p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {pageEntries.map((e, i) => (
+                      <Link key={i} href={`/pages/${e.detail}`}>
+                        <div className="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 hover:border-emerald-400 transition-colors cursor-pointer group">
+                          <FileText className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <span className="text-sm font-medium text-emerald-800 dark:text-emerald-200 flex-1 truncate">
+                            {e.step.replace("Page: ", "")}
+                          </span>
+                          <ExternalLink className="h-3.5 w-3.5 text-emerald-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
                 </div>
               );
             })()}
 
+            {/* Actions */}
             <div className="flex gap-3 flex-wrap">
-              <Button onClick={reset} variant="outline" className="rounded-xl" data-testid="button-build-another">
-                <Plus className="h-4 w-4 mr-2" /> Build Another App
-              </Button>
-              <Button asChild className="rounded-xl" data-testid="button-view-pages">
-                <Link href="/ai-agents">
-                  <Eye className="h-4 w-4 mr-2" /> View AI Agents
-                </Link>
-              </Button>
               {buildResult.app?.id && (
-                <Button
-                  variant="outline"
-                  className="rounded-xl"
-                  data-testid="button-revalidate"
-                  onClick={async () => {
-                    const r = await fetch(`/api/custom-apps/${buildResult.app.id}/validate`, { method: "POST", credentials: "include" });
-                    const d = await r.json();
-                    if (r.ok) {
-                      const msg = d.totalFixed > 0
-                        ? `Fixed ${d.totalFixed} binding(s) across ${d.report.length} page(s)`
-                        : `All ${d.report.length} page(s) validated — no issues found`;
-                      alert(`Validation complete: ${msg}`);
-                    }
-                  }}
-                >
-                  <ShieldCheck className="h-4 w-4 mr-2" /> Re-validate
+                <Button className="rounded-xl" data-testid="button-open-built-app"
+                  onClick={() => navigate(`/apps/${buildResult.app.id}`)}>
+                  <ExternalLink className="h-4 w-4 mr-2" />Open App
                 </Button>
               )}
+              <Button onClick={reset} variant="outline" className="rounded-xl" data-testid="button-build-another">
+                <Plus className="h-4 w-4 mr-2" />Build Another App
+              </Button>
+              <Button asChild variant="outline" className="rounded-xl" data-testid="button-view-agents">
+                <Link href="/ai-agents"><Eye className="h-4 w-4 mr-2" />View AI Agents</Link>
+              </Button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── Enhance dialog ───────────────────────────────────────────── */}
+      {/* ── ENHANCE DIALOG ───────────────────────────────────────────── */}
       <Dialog open={!!enhanceApp} onOpenChange={o => { if (!o) closeEnhanceDialog(); }}>
         <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Wand2 className="h-4 w-4 text-primary" />
-              Enhance App — {enhanceApp?.name}
+              <Wand2 className="h-4 w-4 text-primary" />Enhance App — {enhanceApp?.name}
             </DialogTitle>
           </DialogHeader>
 
           <ScrollArea className="flex-1 overflow-y-auto pr-1">
             <div className="space-y-4 py-1">
-
               {/* Context strip */}
               {enhanceApp && (
                 <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-muted/40 border text-xs text-muted-foreground">
@@ -673,271 +785,174 @@ export default function AppBuilderPage() {
                 </div>
               )}
 
-              {/* ── Phase: PROMPT ── */}
+              {/* Prompt phase */}
               {(enhancePhase === "prompt" || enhancePhase === "planning") && (
                 <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="enhance-prompt" className="text-sm font-medium">
-                      What would you like to add or improve?
-                    </Label>
-                    <Textarea
-                      id="enhance-prompt"
-                      data-testid="input-enhance-prompt"
-                      placeholder="e.g. Add a reporting page with monthly trend charts, an email notification agent, and a workflow to auto-alert managers on SLA breaches…"
-                      className="min-h-[110px] resize-none text-sm"
-                      value={enhancePrompt}
-                      onChange={e => setEnhancePrompt(e.target.value)}
-                      disabled={enhancePhase === "planning"}
-                    />
-                  </div>
-
-                  {/* Example enhancement prompts */}
-                  <div className="space-y-1.5">
-                    <p className="text-xs text-muted-foreground font-medium">Quick ideas:</p>
-                    <div className="grid gap-1.5 sm:grid-cols-2">
-                      {[
-                        "Add a detailed analytics dashboard with monthly trend charts",
-                        "Add an email notification agent and auto-alert workflow",
-                        "Add a settings/configuration page for admin controls",
-                        "Add an audit log page showing all activity history",
-                        "Add a bulk import page with CSV upload and validation",
-                        "Add a mobile-friendly summary page with KPI cards",
-                      ].map((hint, i) => (
-                        <button
-                          key={i}
-                          data-testid={`button-enhance-hint-${i}`}
-                          onClick={() => setEnhancePrompt(hint)}
+                  <Label htmlFor="enhance-prompt" className="text-sm font-medium">What would you like to add or improve?</Label>
+                  <Textarea id="enhance-prompt" data-testid="input-enhance-prompt"
+                    placeholder="e.g. Add a reporting page with monthly trend charts, an email notification agent, and a workflow to auto-alert managers on SLA breaches…"
+                    className="min-h-[110px] resize-none text-sm"
+                    value={enhancePrompt} onChange={e => setEnhancePrompt(e.target.value)}
+                    disabled={enhancePhase === "planning"} />
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {["Add a detailed analytics dashboard with monthly trend charts", "Add an email notification agent and auto-alert workflow",
+                      "Add a settings/configuration page for admin controls", "Add an audit log page showing all activity history",
+                      "Add a bulk import page with CSV upload and validation", "Add a mobile-friendly summary page with KPI cards"]
+                      .map((hint, i) => (
+                        <button key={i} data-testid={`button-enhance-hint-${i}`} onClick={() => setEnhancePrompt(hint)}
                           disabled={enhancePhase === "planning"}
-                          className="text-left text-xs p-2.5 rounded-lg border bg-muted/30 hover:bg-muted/60 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50"
-                        >
+                          className="text-left text-xs p-2.5 rounded-lg border bg-muted/30 hover:bg-muted/60 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50">
                           {hint}
                         </button>
                       ))}
-                    </div>
                   </div>
-                </div>
-              )}
-
-              {/* ── Phase: PLANNING ── */}
-              {enhancePhase === "planning" && (
-                <div className="flex items-center gap-3 p-4 rounded-lg bg-primary/5 border border-primary/20">
-                  <Loader2 className="h-5 w-5 text-primary animate-spin shrink-0" />
-                  <div>
-                    <p className="text-sm font-medium text-primary">Planning enhancement…</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Analysing current app and generating additions</p>
-                  </div>
-                </div>
-              )}
-
-              {/* ── Phase: PLAN REVIEW ── */}
-              {enhancePhase === "plan" && enhancePlan && (
-                <div className="space-y-3">
-                  {/* Summary banner */}
-                  <div className="flex items-start gap-2.5 p-3 rounded-lg bg-primary/5 border border-primary/20">
-                    <Sparkles className="h-4 w-4 text-primary mt-0.5 shrink-0" />
-                    <p className="text-sm text-foreground">{enhancePlan.summary}</p>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {/* New Agents */}
-                    <div className="rounded-lg border bg-blue-50/50 dark:bg-blue-950/20 p-3">
-                      <p className="text-xs font-semibold text-blue-700 dark:text-blue-300 mb-2 flex items-center gap-1.5">
-                        <Bot className="h-3.5 w-3.5" />New Agents
-                        <span className="ml-auto bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-full px-1.5 py-0.5 text-[10px] font-bold">
-                          +{(enhancePlan.agents ?? []).length}
-                        </span>
-                      </p>
-                      {(enhancePlan.agents ?? []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground italic">None</p>
-                      ) : (enhancePlan.agents ?? []).map((a: any, i: number) => (
-                        <div key={i} className="text-xs font-medium text-blue-800 dark:text-blue-200 truncate mb-1">{a.name}</div>
-                      ))}
-                    </div>
-
-                    {/* New Workflows */}
-                    <div className="rounded-lg border bg-violet-50/50 dark:bg-violet-950/20 p-3">
-                      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300 mb-2 flex items-center gap-1.5">
-                        <GitBranch className="h-3.5 w-3.5" />New Workflows
-                        <span className="ml-auto bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300 rounded-full px-1.5 py-0.5 text-[10px] font-bold">
-                          +{(enhancePlan.workflows ?? []).length}
-                        </span>
-                      </p>
-                      {(enhancePlan.workflows ?? []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground italic">None</p>
-                      ) : (enhancePlan.workflows ?? []).map((w: any, i: number) => (
-                        <div key={i} className="text-xs font-medium text-violet-800 dark:text-violet-200 truncate mb-1">{w.name}</div>
-                      ))}
-                    </div>
-
-                    {/* New Pages */}
-                    <div className="rounded-lg border bg-emerald-50/50 dark:bg-emerald-950/20 p-3">
-                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-2 flex items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5" />New Pages
-                        <span className="ml-auto bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300 rounded-full px-1.5 py-0.5 text-[10px] font-bold">
-                          +{(enhancePlan.pages ?? []).length}
-                        </span>
-                      </p>
-                      {(enhancePlan.pages ?? []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground italic">None</p>
-                      ) : (enhancePlan.pages ?? []).map((pg: any, i: number) => (
-                        <div key={i} className="text-xs font-medium text-emerald-800 dark:text-emerald-200 truncate mb-1">{pg.name}</div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {(enhancePlan.agents ?? []).length + (enhancePlan.workflows ?? []).length + (enhancePlan.pages ?? []).length === 0 && (
-                    <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-300">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      No new artifacts planned — try rephrasing your prompt.
+                  {enhancePhase === "planning" && (
+                    <div className="flex items-center gap-3 p-3 rounded-lg bg-primary/5 border border-primary/20">
+                      <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />
+                      <p className="text-sm text-primary">Planning enhancement…</p>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* ── Phase: BUILDING ── */}
+              {/* Plan review */}
+              {enhancePhase === "plan" && enhancePlan && (
+                <div className="space-y-3">
+                  <div className="flex items-start gap-2.5 p-3 rounded-lg bg-primary/5 border border-primary/20">
+                    <Sparkles className="h-4 w-4 text-primary mt-0.5 shrink-0" />
+                    <p className="text-sm">{enhancePlan.summary}</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {[
+                      { key: "agents", label: "New Agents", color: "blue", Icon: Bot },
+                      { key: "workflows", label: "New Workflows", color: "violet", Icon: GitBranch },
+                      { key: "pages", label: "New Pages", color: "emerald", Icon: FileText },
+                    ].map(({ key, label, color, Icon }) => (
+                      <div key={key} className={`rounded-lg border bg-${color}-50/50 dark:bg-${color}-950/20 p-3`}>
+                        <p className={`text-xs font-semibold text-${color}-700 dark:text-${color}-300 mb-2 flex items-center gap-1.5`}>
+                          <Icon className="h-3.5 w-3.5" />{label}
+                          <span className={`ml-auto bg-${color}-100 dark:bg-${color}-900 text-${color}-700 dark:text-${color}-300 rounded-full px-1.5 py-0.5 text-[10px] font-bold`}>
+                            +{(enhancePlan[key] ?? []).length}
+                          </span>
+                        </p>
+                        {(enhancePlan[key] ?? []).length === 0
+                          ? <p className="text-xs text-muted-foreground italic">None</p>
+                          : (enhancePlan[key] ?? []).map((item: any, i: number) => (
+                            <div key={i} className={`text-xs font-medium text-${color}-800 dark:text-${color}-200 truncate mb-1`}>{item.name}</div>
+                          ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Building */}
               {enhancePhase === "building" && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 mb-3">
+                  <div className="flex items-center gap-2 mb-2">
                     <Loader2 className="h-4 w-4 text-primary animate-spin" />
                     <span className="text-sm font-medium text-primary">Building enhancements…</span>
                   </div>
-                  {enhanceSteps.map((step, i) => (
+                  {enhanceLog.map((entry, i) => (
                     <div key={i} className="flex items-center gap-3 py-1">
-                      {step.status === "done" && <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />}
-                      {step.status === "running" && <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0" />}
-                      {step.status === "pending" && <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30 shrink-0" />}
-                      {step.status === "error" && <XCircle className="h-4 w-4 text-destructive shrink-0" />}
-                      <span className={`text-sm ${step.status === "pending" ? "text-muted-foreground" : step.status === "error" ? "text-destructive" : "text-foreground"}`}>
-                        {step.label}
+                      <StepIcon status={entry.status} />
+                      <span className={`text-sm ${entry.status === "error" ? "text-destructive" : entry.status === "pending" ? "text-muted-foreground" : "text-foreground"}`}>
+                        {entry.step}
                       </span>
                     </div>
                   ))}
                 </div>
               )}
 
-              {/* ── Phase: DONE ── */}
+              {/* Done */}
               {enhancePhase === "done" && enhanceResult && (
                 <div className="space-y-4">
                   <div className="text-center py-4">
                     <div className="h-14 w-14 rounded-full bg-emerald-100 dark:bg-emerald-900/30 flex items-center justify-center mx-auto mb-3">
                       <CheckCircle2 className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
                     </div>
-                    <p className="font-semibold text-base">Enhancement Complete!</p>
-                    <p className="text-xs text-muted-foreground mt-1">New artifacts have been added to <strong>{enhanceApp?.name}</strong></p>
+                    <p className="font-semibold">Enhancement Complete!</p>
+                    <p className="text-xs text-muted-foreground mt-1">New artifacts added to <strong>{enhanceApp?.name}</strong></p>
                   </div>
-
                   <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="flex items-center gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900">
-                      <Bot className="h-4 w-4 text-blue-500" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">New agents</p>
-                        <p className="font-bold text-sm text-blue-700 dark:text-blue-300">+{enhanceResult.newAgentIds?.length ?? 0}</p>
+                    {[
+                      { count: enhanceResult.newAgentIds?.length ?? 0, label: "New agents", color: "blue", Icon: Bot },
+                      { count: enhanceResult.newWorkflowIds?.length ?? 0, label: "New workflows", color: "violet", Icon: GitBranch },
+                      { count: enhanceResult.newPageIds?.length ?? 0, label: "New pages", color: "emerald", Icon: FileText },
+                    ].map(({ count, label, color, Icon }) => (
+                      <div key={label} className={`flex items-center gap-2 p-3 rounded-lg bg-${color}-50 dark:bg-${color}-950/30 border border-${color}-100 dark:border-${color}-900`}>
+                        <Icon className={`h-4 w-4 text-${color}-500`} />
+                        <div><p className="text-[10px] text-muted-foreground">{label}</p><p className={`font-bold text-sm text-${color}-700 dark:text-${color}-300`}>+{count}</p></div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 p-3 rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900">
-                      <GitBranch className="h-4 w-4 text-violet-500" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">New workflows</p>
-                        <p className="font-bold text-sm text-violet-700 dark:text-violet-300">+{enhanceResult.newWorkflowIds?.length ?? 0}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900">
-                      <FileText className="h-4 w-4 text-emerald-500" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">New pages</p>
-                        <p className="font-bold text-sm text-emerald-700 dark:text-emerald-300">+{enhanceResult.newPageIds?.length ?? 0}</p>
-                      </div>
-                    </div>
+                    ))}
                   </div>
-
-                  {(enhanceResult.buildLog ?? []).some((l: any) => l.status === "error") && (
-                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs">
-                      <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Some steps had warnings:</p>
-                      {enhanceResult.buildLog.filter((l: any) => l.status === "error").map((l: any, i: number) => (
-                        <p key={i} className="text-amber-600 dark:text-amber-400">• {l.step}: {l.detail}</p>
-                      ))}
-                    </div>
-                  )}
+                  {/* New page links */}
+                  {(() => {
+                    const newPageEntries = enhanceLog.filter(e => e.step.startsWith("Page:") && e.status === "done" && e.detail);
+                    if (newPageEntries.length === 0) return null;
+                    return (
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-medium text-muted-foreground">New pages created:</p>
+                        {newPageEntries.map((e, i) => (
+                          <Link key={i} href={`/pages/${e.detail}`}>
+                            <div className="flex items-center gap-2 text-xs text-primary hover:underline py-0.5 cursor-pointer">
+                              <FileText className="h-3.5 w-3.5" />{e.step.replace("Page: ", "")}
+                              <ExternalLink className="h-3 w-3 ml-auto" />
+                            </div>
+                          </Link>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>
           </ScrollArea>
 
           <DialogFooter className="pt-3 border-t mt-2 shrink-0">
-            {/* PROMPT phase */}
             {enhancePhase === "prompt" && (
               <>
                 <Button variant="outline" onClick={closeEnhanceDialog} data-testid="button-enhance-cancel">Cancel</Button>
-                <Button
-                  data-testid="button-enhance-plan"
-                  disabled={!enhancePrompt.trim()}
-                  onClick={() => enhanceApp && enhancePlanMutation.mutate({ appId: enhanceApp.id, prompt: enhancePrompt })}
-                >
-                  <Sparkles className="h-4 w-4 mr-2" />
-                  Plan Enhancement
+                <Button data-testid="button-enhance-plan" disabled={!enhancePrompt.trim()}
+                  onClick={() => enhanceApp && enhancePlanMutation.mutate({ appId: enhanceApp.id, prompt: enhancePrompt })}>
+                  <Sparkles className="h-4 w-4 mr-2" />Plan Enhancement
                 </Button>
               </>
             )}
-
-            {/* PLANNING phase */}
-            {enhancePhase === "planning" && (
-              <Button disabled>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />Planning…
-              </Button>
-            )}
-
-            {/* PLAN phase */}
+            {enhancePhase === "planning" && <Button disabled><Loader2 className="h-4 w-4 mr-2 animate-spin" />Planning…</Button>}
             {enhancePhase === "plan" && (
               <>
-                <Button variant="outline" onClick={() => setEnhancePhase("prompt")} data-testid="button-enhance-revise">
-                  Revise Prompt
-                </Button>
-                <Button
-                  data-testid="button-enhance-build"
+                <Button variant="outline" onClick={() => setEnhancePhase("prompt")} data-testid="button-enhance-revise">Revise Prompt</Button>
+                <Button data-testid="button-enhance-build"
                   disabled={(enhancePlan?.agents ?? []).length + (enhancePlan?.workflows ?? []).length + (enhancePlan?.pages ?? []).length === 0}
-                  onClick={() => enhanceApp && enhanceBuildMutation.mutate({ appId: enhanceApp.id, plan: enhancePlan })}
-                >
-                  <Hammer className="h-4 w-4 mr-2" />
-                  Apply Enhancement
+                  onClick={() => enhanceApp && startEnhanceBuild(enhanceApp.id, enhancePlan)}>
+                  <Hammer className="h-4 w-4 mr-2" />Apply Enhancement
                 </Button>
               </>
             )}
-
-            {/* BUILDING phase */}
-            {enhancePhase === "building" && (
-              <Button disabled>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />Building…
-              </Button>
-            )}
-
-            {/* DONE phase */}
+            {enhancePhase === "building" && <Button disabled><Loader2 className="h-4 w-4 mr-2 animate-spin" />Building…</Button>}
             {enhancePhase === "done" && (
               <>
-                <Button variant="outline"
-                  data-testid="button-enhance-again"
-                  onClick={() => { setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceSteps([]); setEnhanceResult(null); }}
-                >
+                <Button variant="outline" data-testid="button-enhance-again"
+                  onClick={() => { setEnhancePhase("prompt"); setEnhancePrompt(""); setEnhancePlan(null); setEnhanceLog([]); setEnhanceResult(null); }}>
                   <Wand2 className="h-4 w-4 mr-2" />Enhance Again
                 </Button>
-                <Button onClick={closeEnhanceDialog} data-testid="button-enhance-done">Done</Button>
+                <Button onClick={() => { closeEnhanceDialog(); if (enhanceApp) navigate(`/apps/${enhanceApp.id}`); }} data-testid="button-enhance-done">
+                  <ExternalLink className="h-4 w-4 mr-2" />Open App
+                </Button>
               </>
             )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* ── Edit dialog ──────────────────────────────────────────────── */}
+      {/* ── EDIT DIALOG ──────────────────────────────────────────────── */}
       <Dialog open={!!editTarget} onOpenChange={o => { if (!o) setEditTarget(null); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Pencil className="h-4 w-4 text-primary" />
-              Edit App — {editTarget?.name}
-            </DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><Pencil className="h-4 w-4 text-primary" />Edit App — {editTarget?.name}</DialogTitle>
           </DialogHeader>
-
           <div className="space-y-4 py-2">
-            {/* Live icon preview */}
             <div className="flex items-center gap-4 p-3 rounded-lg bg-muted/40 border">
               <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
                 <AppIcon icon={editForm.icon} className="h-6 w-6 text-primary" />
@@ -950,64 +965,32 @@ export default function AppBuilderPage() {
                 {editForm.status === "active" ? "Active" : "Inactive"}
               </span>
             </div>
-
-            {/* Name */}
             <div className="space-y-1.5">
-              <Label htmlFor="edit-name">App Name</Label>
-              <Input
-                id="edit-name"
-                data-testid="input-edit-name"
-                value={editForm.name}
-                onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))}
-                placeholder="My Custom App"
-              />
+              <Label>App Name</Label>
+              <Input data-testid="input-edit-name" value={editForm.name} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} placeholder="My Custom App" />
             </div>
-
-            {/* Description */}
             <div className="space-y-1.5">
-              <Label htmlFor="edit-description">Description</Label>
-              <Textarea
-                id="edit-description"
-                data-testid="input-edit-description"
-                value={editForm.description}
-                onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
-                placeholder="What does this app do?"
-                className="resize-none min-h-[72px]"
-              />
+              <Label>Description</Label>
+              <Textarea data-testid="input-edit-description" value={editForm.description} onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))} className="resize-none min-h-[72px]" />
             </div>
-
-            {/* Icon + Status row */}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Icon</Label>
                 <Select value={editForm.icon} onValueChange={v => setEditForm(f => ({ ...f, icon: v }))}>
-                  <SelectTrigger data-testid="select-edit-icon">
-                    <SelectValue>
-                      <span className="flex items-center gap-2">
-                        <AppIcon icon={editForm.icon} className="h-3.5 w-3.5" />
-                        {ICON_OPTIONS.find(o => o.value === editForm.icon)?.label ?? editForm.icon}
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
+                  <SelectTrigger data-testid="select-edit-icon"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {ICON_OPTIONS.map(opt => (
                       <SelectItem key={opt.value} value={opt.value}>
-                        <span className="flex items-center gap-2">
-                          <AppIcon icon={opt.value} className="h-3.5 w-3.5 text-muted-foreground" />
-                          {opt.label}
-                        </span>
+                        <span className="flex items-center gap-2"><AppIcon icon={opt.value} className="h-3.5 w-3.5" />{opt.label}</span>
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-
               <div className="space-y-1.5">
                 <Label>Status</Label>
                 <Select value={editForm.status} onValueChange={v => setEditForm(f => ({ ...f, status: v }))}>
-                  <SelectTrigger data-testid="select-edit-status">
-                    <SelectValue />
-                  </SelectTrigger>
+                  <SelectTrigger data-testid="select-edit-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="active">Active</SelectItem>
                     <SelectItem value="inactive">Inactive</SelectItem>
@@ -1015,81 +998,40 @@ export default function AppBuilderPage() {
                 </Select>
               </div>
             </div>
-
-            {/* Read-only artifact summary */}
-            {editTarget && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
-                  <Bot className="h-3 w-3" /> {(editTarget.agentIds ?? []).length} agents
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
-                  <GitBranch className="h-3 w-3" /> {(editTarget.workflowIds ?? []).length} workflows
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded-md border">
-                  <FileText className="h-3 w-3" /> {(editTarget.pageIds ?? []).length} pages
-                </span>
-              </div>
-            )}
           </div>
-
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditTarget(null)} data-testid="button-cancel-edit">
-              Cancel
-            </Button>
-            <Button
-              data-testid="button-save-edit"
-              disabled={editMutation.isPending || !editForm.name.trim()}
-              onClick={() => editTarget && editMutation.mutate({ id: editTarget.id, data: editForm })}
-            >
-              {editMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
-              Save Changes
+            <Button variant="outline" onClick={() => setEditTarget(null)}>Cancel</Button>
+            <Button data-testid="button-save-edit" disabled={editMutation.isPending || !editForm.name.trim()}
+              onClick={() => editTarget && editMutation.mutate({ id: editTarget.id, data: editForm })}>
+              {editMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}Save Changes
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Share dialog */}
+      {/* ── SHARE DIALOG ─────────────────────────────────────────────── */}
       <Dialog open={!!shareDialogApp} onOpenChange={() => setShareDialogApp(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Share2 className="h-4 w-4 text-primary" />
-              Share Access — {shareDialogApp?.name}
-            </DialogTitle>
+            <DialogTitle className="flex items-center gap-2"><Share2 className="h-4 w-4 text-primary" />Share Access — {shareDialogApp?.name}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <Label htmlFor="share-users" className="text-sm">
-              Enter user email addresses or IDs (comma-separated)
-            </Label>
-            <Input
-              id="share-users"
-              data-testid="input-share-users"
-              placeholder="user@example.com, user2@example.com"
-              value={shareUsers}
-              onChange={e => setShareUsers(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              These users will see this app and its pages in their sidebar under Custom Apps.
-            </p>
+            <Label htmlFor="share-users" className="text-sm">User email addresses or IDs (comma-separated)</Label>
+            <Input id="share-users" data-testid="input-share-users" placeholder="user@example.com, user2@example.com"
+              value={shareUsers} onChange={e => setShareUsers(e.target.value)} />
+            <p className="text-xs text-muted-foreground">These users will see this app and its pages in their sidebar.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShareDialogApp(null)}>Cancel</Button>
-            <Button
-              data-testid="button-confirm-share"
-              disabled={shareMutation.isPending}
-              onClick={() => {
-                if (!shareDialogApp) return;
-                const users = shareUsers.split(",").map(s => s.trim()).filter(Boolean);
-                shareMutation.mutate({ id: shareDialogApp.id, users });
-              }}
-            >
+            <Button data-testid="button-confirm-share" disabled={shareMutation.isPending}
+              onClick={() => { if (!shareDialogApp) return; shareMutation.mutate({ id: shareDialogApp.id, users: shareUsers.split(",").map(s => s.trim()).filter(Boolean) }); }}>
               {shareMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Update Access"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Delete confirm */}
+      {/* ── DELETE CONFIRM ───────────────────────────────────────────── */}
       <ConfirmDeleteDialog
         open={!!deleteTarget}
         onOpenChange={o => { if (!o) setDeleteTarget(null); }}

@@ -60,6 +60,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import HomePage from "@/pages/home";
 import SetupPasswordPage from "@/pages/setup-password";
 import AppBuilderPage from "@/pages/app-builder";
+import AppDetailPage from "@/pages/app-detail";
 import PortalThemePage from "@/pages/portal-theme";
 
 const RESERVED_PATHS = [
@@ -72,7 +73,7 @@ const RESERVED_PATHS = [
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
   "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
-  "/app-builder", "/portal-theme",
+  "/app-builder", "/apps", "/portal-theme",
 ];
 
 function PlatformHeaderBar() {
@@ -254,6 +255,9 @@ function AuthenticatedLayout() {
               <Route path="/access-control" component={AccessControlPage} />
               <Route path="/biometric-capture" component={BiometricCapturePage} />
               <Route path="/app-builder" component={AppBuilderPage} />
+              <Route path="/apps/:id">
+                {(params: { id: string }) => <AppDetailPage id={params.id} />}
+              </Route>
               <Route path="/portal-theme" component={PortalThemePage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
