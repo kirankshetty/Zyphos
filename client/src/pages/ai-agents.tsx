@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X, Cable, Search, LayoutGrid, List, ArrowUpDown, Check } from "lucide-react";
+import { ModelSelector, getModelLabel } from "@/components/model-selector";
 
 const DEFAULT_FORM = {
   name: "",
@@ -513,7 +514,7 @@ export default function AIAgentsPage() {
                 <Badge variant={agent.isActive ? "default" : "secondary"} className="shrink-0" data-testid={`badge-agent-status-${agent.id}`}>
                   {agent.isActive ? "Active" : "Inactive"}
                 </Badge>
-                <Badge variant="outline" className="shrink-0 hidden sm:inline-flex" data-testid={`badge-agent-model-${agent.id}`}>{agent.model}</Badge>
+                <Badge variant="outline" className="shrink-0 hidden sm:inline-flex" data-testid={`badge-agent-model-${agent.id}`}>{getModelLabel(agent.model)}</Badge>
                 <div className="flex items-center gap-1 shrink-0">
                   {agent.isActive && (
                     <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openExecuteDialog(agent)} data-testid={`button-execute-agent-${agent.id}`}>
@@ -603,7 +604,7 @@ export default function AIAgentsPage() {
 
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
                     <Badge variant="outline" data-testid={`badge-agent-model-${agent.id}`}>
-                      {agent.model}
+                      {getModelLabel(agent.model)}
                     </Badge>
                     {(() => {
                       const tools: any[] = Array.isArray(agent.tools) ? agent.tools : [];
@@ -674,19 +675,11 @@ export default function AIAgentsPage() {
             </div>
             <div>
               <Label htmlFor="agent-model">Model</Label>
-              <Select
+              <ModelSelector
                 value={formData.model}
                 onValueChange={(v) => setFormData({ ...formData, model: v })}
-              >
-                <SelectTrigger data-testid="select-agent-model">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="gpt-4o-mini">gpt-4o-mini</SelectItem>
-                  <SelectItem value="gpt-4o">gpt-4o</SelectItem>
-                  <SelectItem value="gpt-4">gpt-4</SelectItem>
-                </SelectContent>
-              </Select>
+                data-testid="select-agent-model"
+              />
             </div>
             <div>
               <Label htmlFor="agent-system-prompt">System Prompt</Label>
@@ -920,7 +913,7 @@ export default function AIAgentsPage() {
                               <p className="text-xs text-muted-foreground line-clamp-2 mb-1">{agent.description}</p>
                             )}
                             <div className="flex items-center gap-2">
-                              <Badge variant="outline" className="text-[10px]">{agent.model}</Badge>
+                              <Badge variant="outline" className="text-[10px]">{getModelLabel(agent.model)}</Badge>
                               <Badge variant="default" className="text-[10px]">Active</Badge>
                             </div>
                           </div>

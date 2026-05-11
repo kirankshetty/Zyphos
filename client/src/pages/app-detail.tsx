@@ -21,6 +21,7 @@ import {
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { getModelLabel } from "@/components/model-selector";
 import type { CustomApp } from "@shared/schema";
 
 const ICON_MAP: Record<string, any> = {
@@ -431,7 +432,7 @@ export default function AppDetailPage({ id }: { id: string }) {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-semibold text-sm">{agent.name}</p>
-                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">{agent.model || "gpt-4o-mini"}</Badge>
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4">{getModelLabel(agent.model || "gpt-4o-mini")}</Badge>
                               {agent.isActive ? (
                                 <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300">
                                   <CheckCircle2 className="h-2.5 w-2.5" />Active

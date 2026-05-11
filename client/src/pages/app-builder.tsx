@@ -21,6 +21,7 @@ import { useToast } from "@/hooks/use-toast";
 import type { CustomApp, CustomPage } from "@shared/schema";
 import { Link, useLocation } from "wouter";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { ModelSelector, getModelLabel } from "@/components/model-selector";
 
 const ICON_MAP: Record<string, any> = {
   AppWindow, Users, BarChart3, Briefcase, Package, CalendarDays,
@@ -502,6 +503,14 @@ export default function AppBuilderPage() {
                       </div>
                       <Textarea value={agent.description} onChange={e => updateAgent(i, "description", e.target.value)}
                         className="text-xs resize-none min-h-[36px] bg-transparent" placeholder="What does this agent do?" />
+                      <div className="pt-0.5">
+                        <p className="text-[10px] text-muted-foreground mb-1 font-medium">Model</p>
+                        <ModelSelector
+                          value={agent.model || "gpt-4o-mini"}
+                          onValueChange={v => updateAgent(i, "model", v)}
+                          data-testid={`select-agent-model-${i}`}
+                        />
+                      </div>
                     </CardContent>
                   </Card>
                 ))}
