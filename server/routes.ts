@@ -760,25 +760,65 @@ export async function registerRoutes(
     }
   });
 
-  // --- AI: Generate prompt text helper ---
+  // --- AI: Generate prompt text helper (conversational, multi-turn) ---
   app.post("/api/ai/generate-prompt", requireAdmin, async (req, res) => {
-    const { type, instruction, context } = req.body as { type?: string; instruction?: string; context?: string };
+    const { type, instruction, context, history } = req.body as {
+      type?: string; instruction?: string; context?: string;
+      history?: Array<{ role: string; content: string }>;
+    };
     if (!instruction || !instruction.trim()) return res.status(400).json({ message: "Instruction is required" });
     const typeMap: Record<string, string> = {
-      "system-prompt": "You are an expert AI system prompt engineer. Generate a clear, detailed system prompt for an AI agent based on the user's description. The system prompt should define the agent's role, responsibilities, tone, constraints, and output format. Return ONLY the system prompt text — no explanation, no markdown wrapping, no extra commentary.",
-      "step-prompt": "You are an expert workflow designer. Generate a clear, actionable step prompt for an AI orchestration workflow based on the user's description. The prompt should describe exactly what the agent step should do, what data to process, what to produce, and how to handle edge cases. Return ONLY the step prompt text — no explanation, no markdown wrapping.",
-      "page-description": "You are an expert UI/UX designer for business applications. Generate a detailed, clear page description for an AI-powered page builder based on the user's description. Describe the page title, purpose, sections (forms, tables, stat cards, charts, action buttons), and any important behaviors or data requirements. Return ONLY the page description text — no explanation, no markdown wrapping.",
+      "system-prompt": `You are an expert AI system prompt engineer having a conversation to help the user build a great system prompt for an AI agent.
+
+Your job:
+- Ask clarifying questions if the request is vague (e.g. what data does it work with? what's the output format? what constraints?)
+- Once you have enough information, generate a complete, production-ready system prompt
+- If the user asks to refine or change something, update accordingly
+
+When generating a final system prompt, it should define: the agent's persona/role, core responsibilities, tone, input/output contract, constraints, and edge case handling.
+
+Reply in a conversational, helpful tone. When you produce a final system prompt (not just asking a question), output it directly as the main content of your reply — it will be placed into the system prompt field as-is.`,
+
+      "step-prompt": `You are an expert workflow designer having a conversation to help the user write a clear step prompt for an AI orchestration workflow.
+
+Your job:
+- Ask clarifying questions if needed (e.g. what data comes in? what should be produced? any filters or rules?)
+- Once you have enough information, generate a complete, actionable step prompt
+- If the user wants changes, update accordingly
+
+The step prompt should describe: what the agent does in this step, what inputs it works with, what to produce, and how to handle errors or edge cases. Context from previous steps is injected automatically so mention that where relevant.
+
+Reply conversationally. When you produce a final step prompt, output it directly — it will be placed into the step prompt field as-is.`,
+
+      "page-description": `You are an expert UI/UX designer for business applications, having a conversation to help the user describe a page for an AI page builder.
+
+Your job:
+- Ask clarifying questions if needed (e.g. who uses this page? what data is shown? any forms or actions?)
+- Once you have enough information, generate a detailed page description
+- If the user wants changes, update accordingly
+
+The description should cover: page title and purpose, sections (forms, tables, stat cards, charts, action buttons), data displayed, user interactions, and any important behaviors.
+
+Reply conversationally. When you produce a final page description, output it directly — it will be placed into the description field as-is.`,
     };
     const systemContent = typeMap[type || ""] || typeMap["system-prompt"];
     try {
       const openai = getOpenAIClient();
+      const priorMessages: Array<{ role: "user" | "assistant"; content: string }> =
+        Array.isArray(history)
+          ? history
+              .filter(m => m.role === "user" || m.role === "assistant")
+              .map(m => ({ role: m.role as "user" | "assistant", content: m.content }))
+          : [];
+      const userContent = context ? `Context: ${context}\n\n${instruction}` : instruction;
       const response = await openai.chat.completions.create({
         model: "gpt-4o",
         messages: [
           { role: "system", content: systemContent },
-          { role: "user", content: context ? `Context: ${context}\n\nDescription: ${instruction}` : instruction },
+          ...priorMessages,
+          { role: "user", content: userContent },
         ],
-        max_tokens: 800,
+        max_tokens: 900,
         temperature: 0.5,
       });
       const text = response.choices[0]?.message?.content?.trim() || "";

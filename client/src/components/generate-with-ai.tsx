@@ -1,10 +1,21 @@
 import { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Wand2, Loader2, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Wand2, Loader2, Send, Check } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 
 type GenerateType = "system-prompt" | "step-prompt" | "page-description";
+
+interface Message {
+  role: "assistant" | "user";
+  content: string;
+}
+
+const GREETINGS: Record<GenerateType, string> = {
+  "system-prompt": "What kind of agent would you like to build? I can help you write the agent goal, role, and instructions!",
+  "step-prompt": "What should this workflow step accomplish? Describe it briefly and I'll write a clear, actionable step prompt for you!",
+  "page-description": "What page would you like to create? Tell me what it should do and I'll write a detailed description for the AI page builder!",
+};
 
 interface GenerateWithAIProps {
   onGenerate: (text: string) => void;
@@ -13,48 +24,62 @@ interface GenerateWithAIProps {
   className?: string;
 }
 
-const PLACEHOLDERS: Record<GenerateType, string> = {
-  "system-prompt": "e.g. An HR specialist that screens resumes, checks candidate qualifications and shortlists top 5 candidates based on job requirements...",
-  "step-prompt": "e.g. Fetch all pending leave requests for the current month, validate against policy rules, and flag any exceptions...",
-  "page-description": "e.g. An employee onboarding form with personal details, emergency contact, bank information, and document upload sections...",
-};
-
-const LABELS: Record<GenerateType, string> = {
-  "system-prompt": "Describe what this agent should do",
-  "step-prompt": "Describe what this step should accomplish",
-  "page-description": "Describe the page you want to generate",
-};
-
 export function GenerateWithAI({ onGenerate, type, context, className }: GenerateWithAIProps) {
   const [open, setOpen] = useState(false);
-  const [instruction, setInstruction] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [lastGenerated, setLastGenerated] = useState<string | null>(null);
+  const [used, setUsed] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) setTimeout(() => textareaRef.current?.focus(), 80);
-  }, [open]);
+    if (open) {
+      setMessages([{ role: "assistant", content: GREETINGS[type] }]);
+      setLastGenerated(null);
+      setUsed(false);
+      setInput("");
+      setTimeout(() => inputRef.current?.focus(), 120);
+    }
+  }, [open, type]);
 
-  async function handleGenerate() {
-    if (!instruction.trim()) return;
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  async function handleSend() {
+    if (!input.trim() || loading) return;
+    const userMsg = input.trim();
+    setInput("");
+    const updatedMessages: Message[] = [...messages, { role: "user", content: userMsg }];
+    setMessages(updatedMessages);
     setLoading(true);
-    setError(null);
+    setUsed(false);
     try {
       const res = await apiRequest("POST", "/api/ai/generate-prompt", {
         type,
-        instruction: instruction.trim(),
+        instruction: userMsg,
         context: context || "",
+        history: updatedMessages.slice(0, -1),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Generation failed");
-      onGenerate(data.text);
-      setOpen(false);
-      setInstruction("");
+      setMessages(prev => [...prev, { role: "assistant", content: data.text }]);
+      setLastGenerated(data.text);
     } catch (err: any) {
-      setError(err.message || "Something went wrong");
+      setMessages(prev => [...prev, { role: "assistant", content: `Sorry, something went wrong: ${err.message}` }]);
     } finally {
       setLoading(false);
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  }
+
+  function handleUse() {
+    if (lastGenerated) {
+      onGenerate(lastGenerated);
+      setUsed(true);
+      setTimeout(() => setOpen(false), 600);
     }
   }
 
@@ -65,52 +90,88 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
         variant="ghost"
         size="sm"
         className="h-7 px-2.5 text-xs text-violet-600 dark:text-violet-400 hover:text-violet-700 dark:hover:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-950/40 gap-1.5"
-        onClick={() => { setOpen(v => !v); setError(null); }}
+        onClick={() => setOpen(true)}
         data-testid="button-generate-with-ai"
       >
         <Wand2 className="h-3 w-3" />
         Generate with AI
-        {open ? <ChevronUp className="h-3 w-3 opacity-60" /> : <ChevronDown className="h-3 w-3 opacity-60" />}
       </Button>
 
-      {open && (
-        <div className="mt-2 rounded-lg border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/20 p-3 space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-violet-700 dark:text-violet-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            {LABELS[type]}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-[560px] p-0 gap-0 flex flex-col overflow-hidden" style={{ height: "540px" }}>
+          <DialogHeader className="px-6 py-4 border-b shrink-0">
+            <DialogTitle className="text-base font-semibold">Prompt Builder</DialogTitle>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 bg-muted/20 min-h-0">
+            {messages.map((msg, i) => (
+              <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    msg.role === "assistant"
+                      ? "bg-card border border-border/60 text-foreground shadow-sm"
+                      : "bg-primary text-primary-foreground"
+                  }`}
+                >
+                  {msg.content}
+                </div>
+              </div>
+            ))}
+
+            {loading && (
+              <div className="flex justify-start">
+                <div className="bg-card border border-border/60 rounded-2xl px-4 py-3 shadow-sm flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                  <span className="text-xs text-muted-foreground">Writing…</span>
+                </div>
+              </div>
+            )}
+
+            {lastGenerated && !loading && (
+              <div className="flex justify-center pt-1 pb-1">
+                <Button
+                  size="sm"
+                  className={`gap-1.5 text-white transition-all ${used ? "bg-emerald-600 hover:bg-emerald-600" : "bg-violet-600 hover:bg-violet-700"}`}
+                  onClick={handleUse}
+                  disabled={used}
+                  data-testid="button-use-generated-prompt"
+                >
+                  {used ? <Check className="h-3.5 w-3.5" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {used ? "Applied!" : "Use this prompt"}
+                </Button>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
           </div>
-          <Textarea
-            ref={textareaRef}
-            value={instruction}
-            onChange={e => setInstruction(e.target.value)}
-            placeholder={PLACEHOLDERS[type]}
-            rows={3}
-            className="text-sm resize-none bg-white dark:bg-background border-violet-200 dark:border-violet-800 focus-visible:ring-violet-400"
-            onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !loading) handleGenerate(); }}
-            data-testid="input-generate-with-ai-instruction"
-          />
-          {error && <p className="text-xs text-destructive">{error}</p>}
-          <div className="flex items-center justify-between">
-            <p className="text-[10px] text-muted-foreground">⌘ Enter to generate</p>
-            <div className="flex gap-2">
-              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setOpen(false); setInstruction(""); setError(null); }}>
-                Cancel
-              </Button>
+
+          <div className="shrink-0 px-4 py-3 border-t bg-background">
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2 focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/50 transition-all shadow-sm">
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                placeholder="Type your query here..."
+                className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground min-w-0"
+                onKeyDown={e => { if (e.key === "Enter" && !loading) handleSend(); }}
+                data-testid="input-generate-with-ai-instruction"
+              />
               <Button
                 type="button"
-                size="sm"
-                className="h-7 text-xs bg-violet-600 hover:bg-violet-700 text-white gap-1.5"
-                onClick={handleGenerate}
-                disabled={!instruction.trim() || loading}
+                size="icon"
+                variant="secondary"
+                className="h-8 w-8 shrink-0 rounded-lg"
+                onClick={handleSend}
+                disabled={!input.trim() || loading}
                 data-testid="button-generate-with-ai-submit"
               >
-                {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
-                {loading ? "Generating…" : "Generate"}
+                {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
               </Button>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
