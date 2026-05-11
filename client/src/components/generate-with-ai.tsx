@@ -2,7 +2,6 @@ import { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Wand2, Loader2, Send, Check } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
 
 type GenerateType = "system-prompt" | "step-prompt" | "page-description";
 
@@ -30,7 +29,6 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [lastGenerated, setLastGenerated] = useState<string | null>(null);
-  const [used, setUsed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -38,7 +36,6 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
     if (open) {
       setMessages([{ role: "assistant", content: GREETINGS[type] }]);
       setLastGenerated(null);
-      setUsed(false);
       setInput("");
       setTimeout(() => inputRef.current?.focus(), 120);
     }
@@ -55,13 +52,20 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
     const updatedMessages: Message[] = [...messages, { role: "user", content: userMsg }];
     setMessages(updatedMessages);
     setLoading(true);
-    setUsed(false);
     try {
-      const res = await apiRequest("POST", "/api/ai/generate-prompt", {
-        type,
-        instruction: userMsg,
-        context: context || "",
-        history: updatedMessages.slice(0, -1),
+      // Skip the initial greeting (index 0) — it's UI-only, not a real AI response.
+      // Send only actual user↔AI exchanges that preceded the current user message.
+      const historyToSend = updatedMessages.slice(1, -1);
+      const res = await fetch("/api/ai/generate-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          type,
+          instruction: userMsg,
+          context: context || "",
+          history: historyToSend,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Generation failed");
@@ -76,11 +80,10 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
   }
 
   function handleUse() {
-    if (lastGenerated) {
-      onGenerate(lastGenerated);
-      setUsed(true);
-      setTimeout(() => setOpen(false), 600);
-    }
+    if (!lastGenerated) return;
+    // Call parent callback FIRST, then close — no async gap, no timeout
+    onGenerate(lastGenerated);
+    setOpen(false);
   }
 
   return (
@@ -130,14 +133,14 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
             {lastGenerated && !loading && (
               <div className="flex justify-center pt-1 pb-1">
                 <Button
+                  type="button"
                   size="sm"
-                  className={`gap-1.5 text-white transition-all ${used ? "bg-emerald-600 hover:bg-emerald-600" : "bg-violet-600 hover:bg-violet-700"}`}
+                  className="gap-1.5 text-white bg-violet-600 hover:bg-violet-700"
                   onClick={handleUse}
-                  disabled={used}
                   data-testid="button-use-generated-prompt"
                 >
-                  {used ? <Check className="h-3.5 w-3.5" /> : <Wand2 className="h-3.5 w-3.5" />}
-                  {used ? "Applied!" : "Use this prompt"}
+                  <Check className="h-3.5 w-3.5" />
+                  Use this prompt
                 </Button>
               </div>
             )}

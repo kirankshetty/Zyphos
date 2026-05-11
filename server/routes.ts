@@ -824,7 +824,7 @@ Reply conversationally. When you produce a final page description, output it dir
       const text = response.choices[0]?.message?.content?.trim() || "";
       return res.json({ text });
     } catch (err: any) {
-      return res.status(500).json({ message: "AI generation failed", error: err.message });
+      return res.status(500).json({ message: err.message || "AI generation failed" });
     }
   });
 
