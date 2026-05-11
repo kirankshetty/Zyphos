@@ -9,6 +9,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { CustomPage, AiAgent, AiOrchestratorWorkflow, PageSection, Integration } from "@shared/schema";
 import { Card, CardContent } from "@/components/ui/card";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { GenerateWithAI } from "@/components/generate-with-ai";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -2260,7 +2261,13 @@ export default function CustomPagesPage() {
 
               {sourceType === "prompt" && (
                 <div className="space-y-2">
-                  <Label>Describe the page you want to create</Label>
+                  <div className="flex items-center justify-between">
+                    <Label>Describe the page you want to create</Label>
+                    <GenerateWithAI
+                      type="page-description"
+                      onGenerate={(text) => setGeneratePrompt(text)}
+                    />
+                  </div>
                   <Textarea
                     value={generatePrompt}
                     onChange={(e) => setGeneratePrompt(e.target.value)}

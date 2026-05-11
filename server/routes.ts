@@ -760,6 +760,34 @@ export async function registerRoutes(
     }
   });
 
+  // --- AI: Generate prompt text helper ---
+  app.post("/api/ai/generate-prompt", requireAdmin, async (req, res) => {
+    const { type, instruction, context } = req.body as { type?: string; instruction?: string; context?: string };
+    if (!instruction || !instruction.trim()) return res.status(400).json({ message: "Instruction is required" });
+    const typeMap: Record<string, string> = {
+      "system-prompt": "You are an expert AI system prompt engineer. Generate a clear, detailed system prompt for an AI agent based on the user's description. The system prompt should define the agent's role, responsibilities, tone, constraints, and output format. Return ONLY the system prompt text — no explanation, no markdown wrapping, no extra commentary.",
+      "step-prompt": "You are an expert workflow designer. Generate a clear, actionable step prompt for an AI orchestration workflow based on the user's description. The prompt should describe exactly what the agent step should do, what data to process, what to produce, and how to handle edge cases. Return ONLY the step prompt text — no explanation, no markdown wrapping.",
+      "page-description": "You are an expert UI/UX designer for business applications. Generate a detailed, clear page description for an AI-powered page builder based on the user's description. Describe the page title, purpose, sections (forms, tables, stat cards, charts, action buttons), and any important behaviors or data requirements. Return ONLY the page description text — no explanation, no markdown wrapping.",
+    };
+    const systemContent = typeMap[type || ""] || typeMap["system-prompt"];
+    try {
+      const openai = getOpenAIClient();
+      const response = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: systemContent },
+          { role: "user", content: context ? `Context: ${context}\n\nDescription: ${instruction}` : instruction },
+        ],
+        max_tokens: 800,
+        temperature: 0.5,
+      });
+      const text = response.choices[0]?.message?.content?.trim() || "";
+      return res.json({ text });
+    } catch (err: any) {
+      return res.status(500).json({ message: "AI generation failed", error: err.message });
+    }
+  });
+
   // --- Public: AI FAQ assistant ---
   app.post("/api/faq-assistant", async (req, res) => {
     const { question } = req.body as { question?: string };

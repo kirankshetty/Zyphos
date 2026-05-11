@@ -32,6 +32,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { Bot, Plus, MoreVertical, Pencil, Trash2, Play, Cpu, Settings, Sparkles, Loader2, CheckCircle2, FolderPlus, ChevronDown, ChevronRight, X, Cable, Search, LayoutGrid, List, ArrowUpDown, Check } from "lucide-react";
 import { ModelSelector, getModelLabel } from "@/components/model-selector";
+import { GenerateWithAI } from "@/components/generate-with-ai";
 
 const DEFAULT_FORM = {
   name: "",
@@ -682,7 +683,14 @@ export default function AIAgentsPage() {
               />
             </div>
             <div>
-              <Label htmlFor="agent-system-prompt">System Prompt</Label>
+              <div className="flex items-center justify-between mb-1">
+                <Label htmlFor="agent-system-prompt">System Prompt</Label>
+                <GenerateWithAI
+                  type="system-prompt"
+                  context={formData.name ? `Agent name: ${formData.name}. Description: ${formData.description}` : ""}
+                  onGenerate={(text) => setFormData({ ...formData, systemPrompt: text })}
+                />
+              </div>
               <Textarea
                 id="agent-system-prompt"
                 data-testid="input-agent-system-prompt"

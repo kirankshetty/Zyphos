@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
+import { GenerateWithAI } from "@/components/generate-with-ai";
 import {
   GitBranch,
   Plus,
@@ -1397,7 +1398,14 @@ export default function OrchestratorPage() {
                           <Input value={step.action} onChange={(e) => updateStep(idx, "action", e.target.value)} placeholder="e.g. calculate_payroll, validate_attendance" data-testid={`input-step-action-${idx}`} />
                         </div>
                         <div className="space-y-1">
-                          <Label>Prompt</Label>
+                          <div className="flex items-center justify-between">
+                            <Label>Prompt</Label>
+                            <GenerateWithAI
+                              type="step-prompt"
+                              context={step.agentId ? `Step name: ${step.name}. Agent action: ${step.action}` : `Step name: ${step.name}`}
+                              onGenerate={(text) => updateStep(idx, "input", text)}
+                            />
+                          </div>
                           <Textarea value={step.input} onChange={(e) => updateStep(idx, "input", e.target.value)} placeholder="Describe what this agent step should do. Previous step outputs are injected automatically." className="text-sm" rows={3} data-testid={`input-step-prompt-${idx}`} />
                         </div>
                       </>
