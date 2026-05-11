@@ -802,6 +802,7 @@ The description should cover: page title and purpose, sections (forms, tables, s
 Reply conversationally. When you produce a final page description, output it directly — it will be placed into the description field as-is.`,
     };
     const systemContent = typeMap[type || ""] || typeMap["system-prompt"];
+    console.log("[generate-prompt] type:", type, "| instruction len:", instruction?.length, "| history items:", Array.isArray(history) ? history.length : 0);
     try {
       const openai = getOpenAIClient();
       const priorMessages: Array<{ role: "user" | "assistant"; content: string }> =
@@ -811,6 +812,7 @@ Reply conversationally. When you produce a final page description, output it dir
               .map(m => ({ role: m.role as "user" | "assistant", content: m.content }))
           : [];
       const userContent = context ? `Context: ${context}\n\n${instruction}` : instruction;
+      console.log("[generate-prompt] calling OpenAI with", priorMessages.length, "prior messages");
       const response = await openai.chat.completions.create({
         model: "gpt-4o",
         messages: [
@@ -822,8 +824,11 @@ Reply conversationally. When you produce a final page description, output it dir
         temperature: 0.5,
       });
       const text = response.choices[0]?.message?.content?.trim() || "";
+      console.log("[generate-prompt] success, response len:", text.length);
       return res.json({ text });
     } catch (err: any) {
+      console.error("[generate-prompt] ERROR:", err.name, "|", err.message);
+      if (err.stack) console.error("[generate-prompt] STACK:", err.stack.split("\n").slice(0, 6).join("\n"));
       return res.status(500).json({ message: err.message || "AI generation failed" });
     }
   });

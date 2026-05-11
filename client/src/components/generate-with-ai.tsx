@@ -56,22 +56,34 @@ export function GenerateWithAI({ onGenerate, type, context, className }: Generat
       // Skip the initial greeting (index 0) — it's UI-only, not a real AI response.
       // Send only actual user↔AI exchanges that preceded the current user message.
       const historyToSend = updatedMessages.slice(1, -1);
+      const payload = JSON.stringify({
+        type,
+        instruction: userMsg,
+        context: context || "",
+        history: historyToSend,
+      });
+      console.log("[GenerateWithAI] sending request, payload size:", payload.length);
       const res = await fetch("/api/ai/generate-prompt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          type,
-          instruction: userMsg,
-          context: context || "",
-          history: historyToSend,
-        }),
+        body: payload,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Generation failed");
+      console.log("[GenerateWithAI] response status:", res.status);
+      // Read as text first to avoid "string did not match" browser JSON parse errors
+      const rawText = await res.text();
+      console.log("[GenerateWithAI] raw response (first 200):", rawText.substring(0, 200));
+      let data: any;
+      try {
+        data = JSON.parse(rawText);
+      } catch (parseErr: any) {
+        console.error("[GenerateWithAI] JSON parse failed:", parseErr.message, "| raw:", rawText.substring(0, 300));
+        throw new Error(res.ok ? "Invalid response from server" : `Server error (${res.status})`);
+      }
+      if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
       setMessages(prev => [...prev, { role: "assistant", content: data.text }]);
       setLastGenerated(data.text);
     } catch (err: any) {
+      console.error("[GenerateWithAI] error:", err.name, err.message);
       setMessages(prev => [...prev, { role: "assistant", content: `Sorry, something went wrong: ${err.message}` }]);
     } finally {
       setLoading(false);
