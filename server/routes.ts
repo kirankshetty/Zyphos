@@ -3165,9 +3165,28 @@ Ticket Details:
     ]);
     let companyOwnedPages: any[];
 
+    const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
+
     if (sectionMappings.length === 0) {
-      // No section access control configured — all company pages are visible
-      companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+      // No section-level access control configured.
+      // Pages with NO explicit role/user mappings must still be hidden from non-admin users.
+      // Admins (those with roles/access-control permissions) see all pages.
+      const userPerms = await getPlatformUserPermissions(platformUser.id);
+      const isPlatformAdmin = userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:"));
+
+      if (isPlatformAdmin) {
+        companyOwnedPages = allCompanyPages;
+      } else {
+        companyOwnedPages = allCompanyPages.filter((p: any) => {
+          if ((p as any).sourceType === "app-builder") return true;
+          const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
+          if (pageMapEntries.length === 0) return false;
+          return pageMapEntries.some((m: any) =>
+            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+            (m.targetType === "user" && m.targetId === platformUser.id)
+          );
+        });
+      }
     } else {
       // Section access control is active — compute which sections this user may access
       const allowedSectionIds = new Set(
@@ -3178,7 +3197,6 @@ Ticket Details:
           )
           .map((m: any) => m.resourceId)
       );
-      const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
       companyOwnedPages = allCompanyPages.filter((p: any) => {
         // App-builder pages bypass section access control — their access is managed
         // at the custom-app level via customApps.accessibleTo
@@ -3239,8 +3257,27 @@ Ticket Details:
     ]);
     let companyOwnedPages: any[];
 
+    const allCompanyPagesForSections = await storage.getPublishedCustomPages(platformUser.companyId);
+
     if (sectionMappings.length === 0) {
-      companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+      // No section-level access control configured.
+      // Pages with NO explicit role/user mappings must still be hidden from non-admin users.
+      const userPerms = await getPlatformUserPermissions(platformUser.id);
+      const isPlatformAdmin = userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:"));
+
+      if (isPlatformAdmin) {
+        companyOwnedPages = allCompanyPagesForSections;
+      } else {
+        companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
+          if ((p as any).sourceType === "app-builder") return true;
+          const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
+          if (pageMapEntries.length === 0) return false;
+          return pageMapEntries.some((m: any) =>
+            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+            (m.targetType === "user" && m.targetId === platformUser.id)
+          );
+        });
+      }
     } else {
       const allowedSectionIds = new Set(
         sectionMappings
@@ -3250,8 +3287,7 @@ Ticket Details:
           )
           .map((m: any) => m.resourceId)
       );
-      const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
-      companyOwnedPages = allCompanyPages.filter((p: any) => {
+      companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
         // App-builder pages bypass section access control — access managed at custom-app level
         if ((p as any).sourceType === "app-builder") return true;
         if (p.sectionId) return allowedSectionIds.has(p.sectionId);
