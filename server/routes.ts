@@ -3178,7 +3178,6 @@ Ticket Details:
         companyOwnedPages = allCompanyPages;
       } else {
         companyOwnedPages = allCompanyPages.filter((p: any) => {
-          if ((p as any).sourceType === "app-builder") return true;
           const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
           if (pageMapEntries.length === 0) return false;
           return pageMapEntries.some((m: any) =>
@@ -3198,9 +3197,6 @@ Ticket Details:
           .map((m: any) => m.resourceId)
       );
       companyOwnedPages = allCompanyPages.filter((p: any) => {
-        // App-builder pages bypass section access control — their access is managed
-        // at the custom-app level via customApps.accessibleTo
-        if ((p as any).sourceType === "app-builder") return true;
         if (p.sectionId) {
           // Sectioned page — only visible if section is explicitly allowed for this user's roles
           return allowedSectionIds.has(p.sectionId);
@@ -3269,7 +3265,6 @@ Ticket Details:
         companyOwnedPages = allCompanyPagesForSections;
       } else {
         companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
-          if ((p as any).sourceType === "app-builder") return true;
           const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
           if (pageMapEntries.length === 0) return false;
           return pageMapEntries.some((m: any) =>
@@ -3288,8 +3283,6 @@ Ticket Details:
           .map((m: any) => m.resourceId)
       );
       companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
-        // App-builder pages bypass section access control — access managed at custom-app level
-        if ((p as any).sourceType === "app-builder") return true;
         if (p.sectionId) return allowedSectionIds.has(p.sectionId);
         const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
         if (pageMapEntries.length === 0) return false;
