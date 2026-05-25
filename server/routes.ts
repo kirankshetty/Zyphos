@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import multer from "multer";
 import path from "path";
-import { sql, eq } from "drizzle-orm";
+import { sql, eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
 import {
@@ -19,7 +19,7 @@ import {
   insertCustomPageSchema, insertPageSectionSchema, insertAiAgentModuleSchema, insertAiAgentSchema, insertAiOrchestratorWorkflowSchema, insertAiExecutionLogSchema,
   userRoles, creditNotes, documentTemplates, payItems, payTransactions,
   insertRegistrationRequestSchema, registrationRequests, companies,
-  users, resourceAccessMappings,
+  users, resourceAccessMappings, roles,
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
@@ -3153,41 +3153,48 @@ Ticket Details:
     const platformUser = await storage.getPlatformUser(req.session.userId);
     if (!platformUser || !platformUser.companyId) return res.json([]);
 
-    // Resolve user's role IDs (needed for both company and global page filtering)
+    // Resolve user's role IDs
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map((r: any) => r.roleId);
 
-    // ── Company-owned pages: apply section-level + page-level access control ──
-    // Fetch both section and page mappings upfront (needed for company page filtering)
+    // ── Administrator check (runs first — admins always see all company pages) ──
+    // Admin = has roles/access-control permissions OR holds the "Administrator" role
+    const [userPerms, adminRoleRows] = await Promise.all([
+      getPlatformUserPermissions(platformUser.id),
+      userRoleIds.length > 0
+        ? db.select({ id: roles.id }).from(roles)
+            .where(and(inArray(roles.id, userRoleIds), eq(roles.name, "Administrator")))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+    const isPlatformAdmin =
+      userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:")) ||
+      (adminRoleRows as any[]).length > 0;
+
+    if (isPlatformAdmin) {
+      return res.json(await storage.getPublishedCustomPages(platformUser.companyId));
+    }
+
+    // ── Non-admin: apply section-level + page-level access control ──
     const [sectionMappings, pageMappings] = await Promise.all([
       storage.getResourceAccessMappingsByType(platformUser.companyId, "section"),
       storage.getResourceAccessMappingsByType(platformUser.companyId, "page"),
     ]);
+    const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
     let companyOwnedPages: any[];
 
-    const allCompanyPages = await storage.getPublishedCustomPages(platformUser.companyId);
-
     if (sectionMappings.length === 0) {
-      // No section-level access control configured.
-      // Pages with NO explicit role/user mappings must still be hidden from non-admin users.
-      // Admins (those with roles/access-control permissions) see all pages.
-      const userPerms = await getPlatformUserPermissions(platformUser.id);
-      const isPlatformAdmin = userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:"));
-
-      if (isPlatformAdmin) {
-        companyOwnedPages = allCompanyPages;
-      } else {
-        companyOwnedPages = allCompanyPages.filter((p: any) => {
-          const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
-          if (pageMapEntries.length === 0) return false;
-          return pageMapEntries.some((m: any) =>
-            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
-            (m.targetType === "user" && m.targetId === platformUser.id)
-          );
-        });
-      }
+      // No section-level access control — only show pages with explicit user/role mappings
+      companyOwnedPages = allCompanyPages.filter((p: any) => {
+        const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
+        if (pageMapEntries.length === 0) return false;
+        return pageMapEntries.some((m: any) =>
+          (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+          (m.targetType === "user" && m.targetId === platformUser.id)
+        );
+      });
     } else {
-      // Section access control is active — compute which sections this user may access
+      // Section access control active — compute which sections this user may access
       const allowedSectionIds = new Set(
         sectionMappings
           .filter((m: any) =>
@@ -3197,13 +3204,7 @@ Ticket Details:
           .map((m: any) => m.resourceId)
       );
       companyOwnedPages = allCompanyPages.filter((p: any) => {
-        if (p.sectionId) {
-          // Sectioned page — only visible if section is explicitly allowed for this user's roles
-          return allowedSectionIds.has(p.sectionId);
-        }
-        // Unsectioned page — check page-level mappings.
-        // If the page has explicit role/user mappings, only show it if one matches.
-        // If it has NO mappings at all, hide it (section access control is active → least-privilege)
+        if (p.sectionId) return allowedSectionIds.has(p.sectionId);
         const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
         if (pageMapEntries.length === 0) return false;
         return pageMapEntries.some((m: any) =>
@@ -3214,8 +3215,7 @@ Ticket Details:
     }
 
     // ── Global super-admin pages (companyId=null) subscribed for this company ──
-    // pageMappings already fetched above
-    const allGlobalPublished = await storage.getPublishedCustomPages(); // all published (no filter)
+    const allGlobalPublished = await storage.getPublishedCustomPages();
     const globalPages = allGlobalPublished.filter((p: any) => !p.companyId);
     const subscribedGlobalPages = globalPages.filter((page: any) => {
       const mappingsForPage = pageMappings.filter((m: any) => m.resourceId === page.id);
@@ -3246,33 +3246,40 @@ Ticket Details:
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map((r: any) => r.roleId);
 
-    // ── Company-owned pages with section + page-level access control ─────
+    // ── Administrator check (runs first — admins always see all company sections) ──
+    const [userPerms, adminRoleRows] = await Promise.all([
+      getPlatformUserPermissions(platformUser.id),
+      userRoleIds.length > 0
+        ? db.select({ id: roles.id }).from(roles)
+            .where(and(inArray(roles.id, userRoleIds), eq(roles.name, "Administrator")))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+    const isPlatformAdmin =
+      userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:")) ||
+      (adminRoleRows as any[]).length > 0;
+
+    if (isPlatformAdmin) {
+      return res.json(await storage.getPageSections(platformUser.companyId));
+    }
+
+    // ── Non-admin: apply section-level + page-level access control ─────
     const [sectionMappings, pageMappings] = await Promise.all([
       storage.getResourceAccessMappingsByType(platformUser.companyId, "section"),
       storage.getResourceAccessMappingsByType(platformUser.companyId, "page"),
     ]);
+    const allCompanyPagesForSections = await storage.getPublishedCustomPages(platformUser.companyId);
     let companyOwnedPages: any[];
 
-    const allCompanyPagesForSections = await storage.getPublishedCustomPages(platformUser.companyId);
-
     if (sectionMappings.length === 0) {
-      // No section-level access control configured.
-      // Pages with NO explicit role/user mappings must still be hidden from non-admin users.
-      const userPerms = await getPlatformUserPermissions(platformUser.id);
-      const isPlatformAdmin = userPerms.some((p: string) => p.startsWith("roles:") || p.startsWith("access-control:"));
-
-      if (isPlatformAdmin) {
-        companyOwnedPages = allCompanyPagesForSections;
-      } else {
-        companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
-          const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
-          if (pageMapEntries.length === 0) return false;
-          return pageMapEntries.some((m: any) =>
-            (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
-            (m.targetType === "user" && m.targetId === platformUser.id)
-          );
-        });
-      }
+      companyOwnedPages = allCompanyPagesForSections.filter((p: any) => {
+        const pageMapEntries = pageMappings.filter((m: any) => m.resourceId === p.id);
+        if (pageMapEntries.length === 0) return false;
+        return pageMapEntries.some((m: any) =>
+          (m.targetType === "role" && userRoleIds.includes(m.targetId)) ||
+          (m.targetType === "user" && m.targetId === platformUser.id)
+        );
+      });
     } else {
       const allowedSectionIds = new Set(
         sectionMappings
