@@ -11,12 +11,13 @@ import {
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
   customApps,
-  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries,
+  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, dataSemanticEntities,
   type DataRepository, type InsertDataRepository,
   type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
   type DataLake, type InsertDataLake,
   type DataLakeSyncSchedule, type InsertDataLakeSyncSchedule,
   type DataInsightQuery, type InsertDataInsightQuery,
+  type DataSemanticEntity, type InsertDataSemanticEntity,
   type PricingConfig, type InsertPricingConfig,
   type CustomApp, type InsertCustomApp,
   integrationFolders, integrations, integrationLogs,
@@ -1512,6 +1513,21 @@ export class DatabaseStorage implements IStorage {
   async updateDataInsightQuery(id: string, data: Partial<InsertDataInsightQuery>): Promise<DataInsightQuery | undefined> {
     const [row] = await db.update(dataInsightQueries).set(data).where(eq(dataInsightQueries.id, id)).returning();
     return row;
+  }
+
+  // ── Data Semantic Entities ─────────────────────────────────────────────────
+
+  async getDataSemanticEntities(repositoryId: string): Promise<DataSemanticEntity[]> {
+    return db.select().from(dataSemanticEntities).where(eq(dataSemanticEntities.repositoryId, repositoryId)).orderBy(dataSemanticEntities.entityType, dataSemanticEntities.entityName);
+  }
+
+  async createDataSemanticEntity(data: InsertDataSemanticEntity): Promise<DataSemanticEntity> {
+    const [row] = await db.insert(dataSemanticEntities).values(data).returning();
+    return row;
+  }
+
+  async deleteDataSemanticEntities(repositoryId: string): Promise<void> {
+    await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.repositoryId, repositoryId));
   }
 }
 

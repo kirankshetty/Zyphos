@@ -1002,6 +1002,23 @@ export const insertDataInsightQuerySchema = createInsertSchema(dataInsightQuerie
 export type InsertDataInsightQuery = z.infer<typeof insertDataInsightQuerySchema>;
 export type DataInsightQuery = typeof dataInsightQueries.$inferSelect;
 
+export const dataSemanticEntities = pgTable("data_semantic_entities", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: varchar("repository_id").notNull(),
+  entityType: text("entity_type").notNull().default("business_entity"),
+  entityName: text("entity_name").notNull(),
+  businessName: text("business_name").notNull(),
+  description: text("description"),
+  sourceTables: jsonb("source_tables").$type<string[]>().default([]),
+  columns: jsonb("columns").$type<Array<{ name: string; sourceTable: string; sourceColumn: string; type: string; description: string }>>().default([]),
+  relationships: jsonb("relationships").$type<Array<{ relatedEntity: string; type: string; joinKeys: string[] }>>().default([]),
+  starSchemaRole: text("star_schema_role"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertDataSemanticEntitySchema = createInsertSchema(dataSemanticEntities).omit({ id: true, createdAt: true });
+export type InsertDataSemanticEntity = z.infer<typeof insertDataSemanticEntitySchema>;
+export type DataSemanticEntity = typeof dataSemanticEntities.$inferSelect;
+
 export const registrationRequests = pgTable("registration_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

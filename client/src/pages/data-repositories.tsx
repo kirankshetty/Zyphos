@@ -6,6 +6,7 @@ import {
   Database, Plus, RefreshCw, Trash2, CheckCircle2, AlertCircle, Clock, Loader2,
   ChevronRight, ChevronDown, ChevronUp, ArrowRight, Eye, EyeOff, Pencil, Play, Pause, Link2,
   Table2, GitMerge, Layers, CalendarClock, ShieldCheck, Wand2, Copy, Check, Brain, Network,
+  GitBranch, Star, Boxes, Link, Sparkles, Filter, BarChart3, Merge,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -79,6 +80,233 @@ function StatusIcon({ status }: { status: string }) {
 }
 
 // ── Semantic Layer Components ─────────────────────────────────────────────────
+
+function RelationshipView({ schemas }: { schemas: any[] }) {
+  const [filter, setFilter] = useState<"all" | "explicit" | "ai">("all");
+
+  const explicitFKs: any[] = [];
+  schemas.forEach(s => {
+    const cols = (s.columns || []) as any[];
+    cols.forEach(col => {
+      if (col.isForeignKey && col.references) {
+        explicitFKs.push({ fromTable: s.tableName, fromColumn: col.name, toTable: col.references, toColumn: "Id", type: "many-to-one", source: "explicit", confidence: 1.0 });
+      }
+    });
+  });
+
+  const aiRels: any[] = [];
+  schemas.forEach(s => {
+    const rels = (s.aiRelationships || []) as any[];
+    rels.forEach(r => {
+      aiRels.push({ fromTable: s.tableName, fromColumn: r.joinColumn, toTable: r.relatedTable, toColumn: r.relatedColumn, type: r.relationshipType, source: "ai", confidence: r.confidence || 0, reasoning: r.reasoning });
+    });
+  });
+
+  const all = [...explicitFKs, ...aiRels];
+  const displayed = filter === "explicit" ? explicitFKs : filter === "ai" ? aiRels : all;
+
+  if (!all.length) return (
+    <div className="text-center py-8 border border-dashed rounded-lg text-sm text-muted-foreground">
+      <GitBranch className="w-8 h-8 mx-auto mb-2 opacity-30" />
+      No relationships found. Run AI Scan then Generate Semantic Layer.
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        {(["all","explicit","ai"] as const).map(f => (
+          <button key={f} onClick={() => setFilter(f)}
+            className={`text-xs px-3 py-1 rounded-full border transition-colors ${filter === f ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+            data-testid={`filter-rel-${f}`}>
+            {f === "all" ? `All (${all.length})` : f === "explicit" ? `Explicit FK (${explicitFKs.length})` : `AI-Inferred (${aiRels.length})`}
+          </button>
+        ))}
+      </div>
+
+      <div className="rounded-lg border overflow-hidden">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b bg-muted/30">
+              <th className="text-left px-3 py-2 font-medium text-muted-foreground">From</th>
+              <th className="px-1 py-2 text-muted-foreground">→</th>
+              <th className="text-left px-3 py-2 font-medium text-muted-foreground">To</th>
+              <th className="text-left px-3 py-2 font-medium text-muted-foreground">Type</th>
+              <th className="text-left px-3 py-2 font-medium text-muted-foreground">Source</th>
+              <th className="text-left px-3 py-2 font-medium text-muted-foreground">Confidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            {displayed.map((r, i) => (
+              <tr key={i} className="border-b last:border-0 hover:bg-muted/10 transition-colors" data-testid={`rel-row-${i}`}>
+                <td className="px-3 py-2">
+                  <div className="font-mono font-medium text-foreground">{r.fromTable}</div>
+                  {r.fromColumn && <div className="text-muted-foreground/70">.{r.fromColumn}</div>}
+                </td>
+                <td className="px-1 py-2 text-center"><ArrowRight className="w-3 h-3 text-muted-foreground" /></td>
+                <td className="px-3 py-2">
+                  <div className="font-mono font-medium text-foreground">{r.toTable}</div>
+                  {r.toColumn && <div className="text-muted-foreground/70">.{r.toColumn}</div>}
+                </td>
+                <td className="px-3 py-2"><Badge variant="outline" className="text-[10px] py-0 capitalize">{r.type?.replace(/-/g, " ")}</Badge></td>
+                <td className="px-3 py-2">
+                  {r.source === "explicit"
+                    ? <Badge className="text-[10px] py-0 bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30">FK Constraint</Badge>
+                    : <Badge className="text-[10px] py-0 bg-purple-500/20 text-purple-700 dark:text-purple-300 border-purple-500/30">AI Inferred</Badge>}
+                </td>
+                <td className="px-3 py-2 text-muted-foreground">
+                  {r.confidence < 1 ? (
+                    <div title={r.reasoning} className="flex items-center gap-1">
+                      <div className="w-12 h-1.5 rounded-full bg-muted overflow-hidden">
+                        <div className="h-full bg-primary rounded-full" style={{ width: `${Math.round(r.confidence * 100)}%` }} />
+                      </div>
+                      <span className="text-[10px]">{Math.round(r.confidence * 100)}%</span>
+                    </div>
+                  ) : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function BusinessEntityCard({ entity }: { entity: any }) {
+  const [expanded, setExpanded] = useState(false);
+  const cols = (entity.columns || []) as any[];
+  const rels = (entity.relationships || []) as any[];
+  const sources = (entity.sourceTables || []) as string[];
+
+  return (
+    <div className="rounded-lg border bg-card" data-testid={`entity-card-${entity.entityName}`}>
+      <div className="flex items-start gap-3 p-3">
+        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+          <Boxes className="w-4 h-4 text-primary" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-semibold text-sm">{entity.businessName}</div>
+              <div className="text-[10px] font-mono text-muted-foreground">{entity.entityName}</div>
+            </div>
+            <button onClick={() => setExpanded(!expanded)} className="text-muted-foreground hover:text-foreground p-1 shrink-0" data-testid={`expand-entity-${entity.entityName}`}>
+              {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+          {entity.description && <div className="text-xs text-muted-foreground mt-1">{entity.description}</div>}
+          <div className="flex flex-wrap gap-1 mt-2">
+            {sources.map((t, i) => (
+              <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+            ))}
+            {rels.map((r, i) => (
+              <Badge key={i} variant="outline" className="text-[10px] py-0">
+                <ArrowRight className="w-2 h-2 mr-0.5" />{r.relatedEntity}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      </div>
+      {expanded && cols.length > 0 && (
+        <div className="border-t px-3 pb-3">
+          <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide pt-3 pb-2">Columns ({cols.length})</div>
+          <div className="space-y-1 max-h-48 overflow-y-auto">
+            {cols.map((col, i) => (
+              <div key={i} className="flex items-start gap-2 text-xs">
+                <span className="font-mono text-foreground w-32 shrink-0 truncate">{col.name}</span>
+                <span className="text-muted-foreground/50 w-16 shrink-0 truncate">{col.type}</span>
+                <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
+                {col.sourceTable && <span className="text-[10px] text-muted-foreground/40 shrink-0 font-mono">← {col.sourceTable}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StarSchemaView({ entities }: { entities: any[] }) {
+  const factTable = entities.find(e => e.starSchemaRole === "fact");
+  const dimTables = entities.filter(e => e.starSchemaRole === "dimension");
+
+  if (!factTable && !dimTables.length) return (
+    <div className="text-center py-8 border border-dashed rounded-lg text-sm text-muted-foreground">
+      <Star className="w-8 h-8 mx-auto mb-2 opacity-30" />
+      No star schema generated yet. Click "Generate Semantic Layer" to create one.
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {factTable && (
+        <div>
+          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 flex items-center gap-1.5">
+            <BarChart3 className="w-3.5 h-3.5" /> Fact Table
+          </div>
+          <div className="rounded-lg border bg-primary/5 border-primary/20 p-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center shrink-0">
+                <BarChart3 className="w-5 h-5 text-primary" />
+              </div>
+              <div className="flex-1">
+                <div className="font-semibold">{factTable.businessName}</div>
+                <div className="text-xs font-mono text-muted-foreground">{factTable.entityName}</div>
+                {factTable.description && <div className="text-xs text-muted-foreground mt-1">{factTable.description}</div>}
+                <div className="flex flex-wrap gap-1 mt-2">
+                  {(factTable.sourceTables || []).map((t: string, i: number) => (
+                    <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+                  ))}
+                </div>
+                {(factTable.columns || []).length > 0 && (
+                  <div className="mt-3 space-y-1 max-h-36 overflow-y-auto">
+                    {(factTable.columns || []).map((col: any, i: number) => (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <span className="font-mono text-foreground w-28 shrink-0 truncate">{col.name}</span>
+                        <span className="text-muted-foreground/50 w-14 shrink-0 truncate">{col.type}</span>
+                        <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dimTables.length > 0 && (
+        <div>
+          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5" /> Dimension Tables ({dimTables.length})
+          </div>
+          <div className="grid grid-cols-1 gap-3">
+            {dimTables.map((dim: any) => (
+              <div key={dim.id} className="rounded-lg border bg-card p-3" data-testid={`dim-${dim.entityName}`}>
+                <div className="flex items-start gap-2">
+                  <div className="w-7 h-7 rounded bg-muted flex items-center justify-center shrink-0">
+                    <Layers className="w-3.5 h-3.5 text-muted-foreground" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="font-medium text-sm">{dim.businessName}</div>
+                    <div className="text-[10px] font-mono text-muted-foreground">{dim.entityName}</div>
+                    {dim.description && <div className="text-xs text-muted-foreground mt-0.5">{dim.description}</div>}
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {(dim.sourceTables || []).map((t: string, i: number) => (
+                        <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function EntityCard({ schema, onSave }: {
   schema: DataRepositorySchemaItem & { tableDescription?: string; columnDescriptions?: Record<string, string> };
@@ -204,48 +432,31 @@ function EntityCard({ schema, onSave }: {
   );
 }
 
-function RelationshipMap({ schemas }: { schemas: any[] }) {
-  const relationships: Array<{ from: string; to: string; type: string; via: string }> = [];
-  schemas.forEach((s: any) => {
-    const rels = (s.confirmedRelationships?.length ? s.confirmedRelationships : s.aiRelationships) || [];
-    rels.forEach((r: any) => {
-      relationships.push({ from: s.tableName, to: r.relatedTable, type: r.relationshipType || "relates-to", via: r.joinColumn || "" });
-    });
-  });
-  if (!relationships.length) return null;
-
-  return (
-    <div className="rounded-lg border bg-muted/10 p-4 overflow-x-auto">
-      <div className="flex flex-wrap gap-3 min-w-max">
-        {schemas.map((s: any) => {
-          const outgoing = relationships.filter(r => r.from === s.tableName);
-          const incoming = relationships.filter(r => r.to === s.tableName);
-          return (
-            <div key={s.tableName} className="rounded-lg border bg-card px-3 py-2 min-w-[120px] text-center shadow-sm">
-              <div className="text-xs font-semibold text-foreground">{s.tableName}</div>
-              <div className="text-[10px] text-muted-foreground mt-0.5">{(s.columns || []).length} cols</div>
-              {outgoing.map((r, i) => (
-                <div key={i} className="text-[10px] text-primary flex items-center justify-center gap-0.5 mt-1">
-                  <ArrowRight className="w-2.5 h-2.5" /><span className="truncate max-w-[80px]">{r.to}</span>
-                </div>
-              ))}
-              {incoming.length > 0 && (
-                <div className="text-[10px] text-muted-foreground/60 mt-0.5">← {incoming.map(r => r.from).join(", ")}</div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function SemanticTab({ repo }: { repo: DataRepository }) {
   const { toast } = useToast();
   const [contextEdit, setContextEdit] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState("relationships");
 
-  const { data: schemas = [], refetch } = useQuery<DataRepositorySchemaItem[]>({
+  const { data: schemas = [], refetch: refetchSchemas } = useQuery<DataRepositorySchemaItem[]>({
     queryKey: ["/api/data-repositories", repo.id, "schemas"],
+  });
+
+  const { data: semanticEntities = [], refetch: refetchEntities } = useQuery<any[]>({
+    queryKey: ["/api/data-repositories", repo.id, "semantic-entities"],
+  });
+
+  const generateLayerMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/generate-semantic-layer`);
+      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      refetchEntities();
+      refetchSchemas();
+      toast({ title: "Semantic layer generated", description: `${data.entitiesCreated} entities created, ${data.inferredRelationships} relationships inferred.` });
+    },
+    onError: (err: any) => toast({ title: "Generation failed", description: err.message, variant: "destructive" }),
   });
 
   const enrichMutation = useMutation({
@@ -255,7 +466,7 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
       return res.json();
     },
     onSuccess: () => {
-      refetch();
+      refetchSchemas();
       queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
       toast({ title: "AI enrichment complete", description: "Descriptions generated for all tables and columns." });
     },
@@ -279,7 +490,7 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
       const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}/schemas/${id}`, { tableDescription, columnDescriptions });
       return res.json();
     },
-    onSuccess: () => refetch(),
+    onSuccess: () => refetchSchemas(),
   });
 
   const guardrailsMutation = useMutation({
@@ -295,110 +506,145 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
   const guardrails = (repo as any).queryGuardrails as { allowDestructive: boolean } | null ?? { allowDestructive: false };
   const semanticContext = (repo as any).semanticContext as string | null;
   const hasDescriptions = schemas.some((s: any) => s.tableDescription);
+  const businessEntities = semanticEntities.filter((e: any) => e.entityType === "business_entity");
+  const starEntities = semanticEntities.filter((e: any) => e.entityType === "fact_table" || e.entityType === "dimension_table");
+  const isReady = ["scanned","connected","error"].includes(repo.status) && schemas.length > 0;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <div className="font-semibold text-sm flex items-center gap-2">
             <Brain className="w-4 h-4 text-primary" />AI Semantic Layer
           </div>
           <div className="text-xs text-muted-foreground mt-0.5">
-            Business context and descriptions used when generating queries in Data Insights
+            Relationships, business entities, and star schema for Data Insights querying
           </div>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => enrichMutation.mutate()}
-          disabled={enrichMutation.isPending || !["scanned","connected"].includes(repo.status)}
-          data-testid="button-enrich-semantics"
-        >
-          {enrichMutation.isPending
-            ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-            : <Wand2 className="w-3.5 h-3.5 mr-1.5" />}
-          {hasDescriptions ? "Re-enrich" : "Generate AI Descriptions"}
-        </Button>
-      </div>
-
-      {/* Query Guardrails */}
-      <div className="rounded-lg border p-3 space-y-2">
-        <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Query Guardrails</div>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <div className="text-sm font-medium">Allow write queries</div>
-            <div className="text-xs text-muted-foreground">When off, only SELECT queries are permitted via Data Insights for this repository</div>
-          </div>
-          <Switch
-            checked={guardrails.allowDestructive}
-            onCheckedChange={v => guardrailsMutation.mutate(v)}
-            data-testid="switch-allow-destructive"
-          />
+        <div className="flex gap-2 shrink-0">
+          <Button size="sm" variant="outline" onClick={() => enrichMutation.mutate()}
+            disabled={enrichMutation.isPending || !isReady} data-testid="button-enrich-semantics">
+            {enrichMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Wand2 className="w-3.5 h-3.5 mr-1.5" />}
+            {hasDescriptions ? "Re-enrich" : "AI Descriptions"}
+          </Button>
+          <Button size="sm" onClick={() => generateLayerMutation.mutate()}
+            disabled={generateLayerMutation.isPending || !isReady} data-testid="button-generate-semantic-layer">
+            {generateLayerMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Sparkles className="w-3.5 h-3.5 mr-1.5" />}
+            {semanticEntities.length > 0 ? "Regenerate Layer" : "Generate Semantic Layer"}
+          </Button>
         </div>
       </div>
 
-      {/* Business Context */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Business Context</div>
-          {contextEdit === null && (
-            <button
-              className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
-              onClick={() => setContextEdit(semanticContext || "")}
-            >
-              <Pencil className="w-3 h-3" />Edit
-            </button>
-          )}
-        </div>
-        {contextEdit !== null ? (
-          <div className="space-y-2">
-            <Textarea
-              className="text-sm min-h-[80px]"
-              value={contextEdit}
-              onChange={e => setContextEdit(e.target.value)}
-              placeholder="Describe the business purpose of this database and the data it contains…"
-              data-testid="textarea-semantic-context"
-            />
-            <div className="flex gap-2">
-              <Button size="sm" className="h-7 text-xs" onClick={() => saveContextMutation.mutate(contextEdit)} disabled={saveContextMutation.isPending}>
-                {saveContextMutation.isPending && <Loader2 className="w-3 h-3 animate-spin mr-1" />}Save
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setContextEdit(null)}>Cancel</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="text-sm text-muted-foreground rounded-lg border bg-muted/20 p-3 min-h-[56px]">
-            {semanticContext || <span className="italic opacity-50">No business context yet. Run AI enrichment to auto-generate, or click Edit to add manually.</span>}
-          </div>
-        )}
-      </div>
-
-      {/* Entity Cards */}
       {schemas.length === 0 ? (
-        <div className="text-center text-sm text-muted-foreground py-8 border border-dashed rounded-lg">
+        <div className="text-center text-sm text-muted-foreground py-10 border border-dashed rounded-lg">
           <Network className="w-8 h-8 mx-auto mb-2 opacity-30" />
           No schema discovered yet. Run an AI Scan from the Schema tab first.
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{schemas.length} Entities</div>
-          {schemas.map((schema: any) => (
-            <EntityCard
-              key={schema.id}
-              schema={schema}
-              onSave={(desc, colDescs) => updateSchemaMutation.mutate({ id: schema.id, tableDescription: desc, columnDescriptions: colDescs })}
-            />
-          ))}
-        </div>
-      )}
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
+          <TabsList className="h-8 text-xs">
+            <TabsTrigger value="relationships" className="text-xs" data-testid="semtab-relationships">
+              <GitBranch className="w-3 h-3 mr-1" />Relationships
+            </TabsTrigger>
+            <TabsTrigger value="entities" className="text-xs" data-testid="semtab-entities">
+              <Boxes className="w-3 h-3 mr-1" />Business Entities
+              {businessEntities.length > 0 && <Badge className="ml-1 text-[9px] py-0 px-1 h-4">{businessEntities.length}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="star" className="text-xs" data-testid="semtab-star">
+              <Star className="w-3 h-3 mr-1" />Star Schema
+              {starEntities.length > 0 && <Badge className="ml-1 text-[9px] py-0 px-1 h-4">{starEntities.length}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="settings" className="text-xs" data-testid="semtab-settings">
+              <ShieldCheck className="w-3 h-3 mr-1" />Settings
+            </TabsTrigger>
+          </TabsList>
 
-      {/* Relationship Map */}
-      {schemas.length > 0 && (
-        <div className="space-y-2">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Relationship Map</div>
-          <RelationshipMap schemas={schemas} />
-        </div>
+          {/* ── Relationships Tab ── */}
+          <TabsContent value="relationships" className="mt-3">
+            <RelationshipView schemas={schemas} />
+          </TabsContent>
+
+          {/* ── Business Entities Tab ── */}
+          <TabsContent value="entities" className="mt-3 space-y-3">
+            {businessEntities.length === 0 ? (
+              <div className="text-center py-10 border border-dashed rounded-lg text-sm text-muted-foreground">
+                <Merge className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                <div className="font-medium">No business entities yet</div>
+                <div className="text-xs mt-1">Click "Generate Semantic Layer" to let AI combine technical tables into business-friendly entities like EmployeeInfo, PayrollReport etc.</div>
+              </div>
+            ) : (
+              <>
+                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <Boxes className="w-3 h-3" />{businessEntities.length} business entities generated by AI
+                </div>
+                {businessEntities.map((entity: any) => (
+                  <BusinessEntityCard key={entity.id} entity={entity} />
+                ))}
+              </>
+            )}
+            {/* Also show raw table entities with descriptions for editing */}
+            <div className="pt-2 border-t">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Source Tables ({schemas.length})</div>
+              <div className="space-y-2">
+                {schemas.map((schema: any) => (
+                  <EntityCard key={schema.id} schema={schema}
+                    onSave={(desc, colDescs) => updateSchemaMutation.mutate({ id: schema.id, tableDescription: desc, columnDescriptions: colDescs })} />
+                ))}
+              </div>
+            </div>
+          </TabsContent>
+
+          {/* ── Star Schema Tab ── */}
+          <TabsContent value="star" className="mt-3">
+            <StarSchemaView entities={semanticEntities} />
+          </TabsContent>
+
+          {/* ── Settings Tab ── */}
+          <TabsContent value="settings" className="mt-3 space-y-4">
+            {/* Query Guardrails */}
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Query Guardrails</div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium">Allow write queries</div>
+                  <div className="text-xs text-muted-foreground">When off, only SELECT queries are permitted via Data Insights</div>
+                </div>
+                <Switch checked={guardrails.allowDestructive} onCheckedChange={v => guardrailsMutation.mutate(v)} data-testid="switch-allow-destructive" />
+              </div>
+            </div>
+
+            {/* Business Context */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Business Context</div>
+                {contextEdit === null && (
+                  <button className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1" onClick={() => setContextEdit(semanticContext || "")}>
+                    <Pencil className="w-3 h-3" />Edit
+                  </button>
+                )}
+              </div>
+              {contextEdit !== null ? (
+                <div className="space-y-2">
+                  <Textarea className="text-sm min-h-[80px]" value={contextEdit}
+                    onChange={e => setContextEdit(e.target.value)}
+                    placeholder="Describe the business purpose of this database and the data it contains…"
+                    data-testid="textarea-semantic-context" />
+                  <div className="flex gap-2">
+                    <Button size="sm" className="h-7 text-xs" onClick={() => saveContextMutation.mutate(contextEdit)} disabled={saveContextMutation.isPending}>
+                      {saveContextMutation.isPending && <Loader2 className="w-3 h-3 animate-spin mr-1" />}Save
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setContextEdit(null)}>Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-sm text-muted-foreground rounded-lg border bg-muted/20 p-3 min-h-[56px]">
+                  {semanticContext || <span className="italic opacity-50">No business context yet. Run AI enrichment to auto-generate, or click Edit to add manually.</span>}
+                </div>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
       )}
     </div>
   );
