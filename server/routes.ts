@@ -9008,14 +9008,29 @@ Rules:
   app.post("/api/data-repositories/:id/test-connection", requireAdmin, async (req, res) => {
     const repo = await storage.getDataRepository(req.params.id);
     if (!repo) return res.status(404).json({ message: "Not found" });
-    if (repo.dbType !== "postgresql") {
-      return res.status(400).json({ message: `DB type '${repo.dbType}' is not yet supported for direct connection. Please use an Integrator.` });
-    }
     const cfg = repo.connectionConfig || {};
     try {
-      const rows = await queryExternalDb(cfg, "SELECT current_database() AS db, version() AS version");
-      await storage.updateDataRepository(repo.id, { status: "connected" });
-      res.json({ success: true, database: rows[0]?.db, version: rows[0]?.version });
+      if (repo.dbType === "mongodb") {
+        const info = await testMongoConnection(cfg);
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, ...info });
+      } else if (repo.dbType === "mysql") {
+        const rows = await queryMySqlDb(cfg, "SELECT DATABASE() AS db, VERSION() AS version");
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, database: (rows[0] as any)?.db, version: (rows[0] as any)?.version });
+      } else if (repo.dbType === "mssql") {
+        const rows = await queryMsSqlDb(cfg, "SELECT DB_NAME() AS db, @@VERSION AS version");
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, database: (rows[0] as any)?.db, version: (rows[0] as any)?.version });
+      } else if (repo.dbType === "oracle") {
+        return res.status(400).json({ success: false, message: "Oracle requires native Oracle Client libraries. Please configure this source via the Integrators module." });
+      } else if (repo.dbType === "bigquery" || repo.dbType === "snowflake") {
+        return res.status(400).json({ success: false, message: `${repo.dbType === "bigquery" ? "Google BigQuery" : "Snowflake"} uses service account / cloud credentials. Please configure via the Integrators module.` });
+      } else {
+        const rows = await queryExternalDb(cfg, "SELECT current_database() AS db, version() AS version");
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, database: rows[0]?.db, version: rows[0]?.version });
+      }
     } catch (err: any) {
       await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
       res.status(400).json({ success: false, message: err.message });
@@ -9051,9 +9066,92 @@ Rules:
   app.post("/api/data-repositories/:id/scan", requireAdmin, async (req, res) => {
     const repo = await storage.getDataRepository(req.params.id);
     if (!repo) return res.status(404).json({ message: "Not found" });
-    if (repo.dbType !== "postgresql") {
-      return res.status(400).json({ message: `Scanning not yet supported for '${repo.dbType}'.` });
+
+    // Route to appropriate scanner
+    if (repo.dbType === "mongodb") {
+      const cfg = repo.connectionConfig || {};
+      await storage.updateDataRepository(repo.id, { status: "scanning" });
+      try {
+        const tablesSummary = await scanMongoSchema(cfg);
+        const openai = getOpenAIClient();
+        const schemaSummaryText = tablesSummary.map((t: any) =>
+          `Collection: ${t.tableName}\nFields: ${(t.columns as any[]).map((c: any) => `${c.name} (${c.type})`).join(", ")}`
+        ).join("\n\n");
+        let aiRelationships: any = { tableRelationships: {} };
+        try {
+          const aiResp = await openai.chat.completions.create({
+            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: `Analyze MongoDB collections and infer logical relationships. Return JSON: {"tableRelationships":{"<collection>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<field>","relatedColumn":"<field>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
+              { role: "user", content: `Collections:\n\n${schemaSummaryText}` },
+            ],
+          });
+          aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
+        } catch {}
+        await Promise.all(tablesSummary.map(async (t: any) => {
+          await storage.upsertDataRepositorySchema({
+            repositoryId: repo.id,
+            tableName: t.tableName,
+            tableType: "collection",
+            schemaName: "default",
+            columns: t.columns,
+            relationships: aiRelationships.tableRelationships?.[t.tableName] || [],
+            rowEstimate: t.rowEstimate ?? null,
+            isApproved: false,
+          });
+        }));
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, tablesCount: tablesSummary.length, schemaItems: tablesSummary });
+      } catch (err: any) {
+        await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+        return res.status(400).json({ success: false, message: err.message });
+      }
     }
+
+    if (repo.dbType === "mysql") {
+      const cfg = repo.connectionConfig || {};
+      await storage.updateDataRepository(repo.id, { status: "scanning" });
+      try {
+        const tablesSummary = await scanMySqlSchema(cfg);
+        const openai = getOpenAIClient();
+        const schemaSummaryText = tablesSummary.map((t: any) =>
+          `Table: ${t.tableName}\nColumns: ${(t.columns as any[]).map((c: any) => `${c.name} (${c.type})${c.isPrimaryKey ? " PK" : ""}${c.isForeignKey ? ` FK→${c.references}` : ""}`).join(", ")}`
+        ).join("\n\n");
+        let aiRelationships: any = { tableRelationships: {} };
+        try {
+          const aiResp = await openai.chat.completions.create({
+            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: `Analyze the MySQL schema and identify relationships. Return JSON: {"tableRelationships":{"<tableName>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<col>","relatedColumn":"<col>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
+              { role: "user", content: `Tables:\n\n${schemaSummaryText}` },
+            ],
+          });
+          aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
+        } catch {}
+        await Promise.all(tablesSummary.map(async (t: any) => {
+          await storage.upsertDataRepositorySchema({
+            repositoryId: repo.id,
+            tableName: t.tableName,
+            tableType: "table",
+            schemaName: t.schemaName || cfg.database,
+            columns: t.columns,
+            relationships: aiRelationships.tableRelationships?.[t.tableName] || [],
+            rowEstimate: t.rowEstimate ?? null,
+            isApproved: false,
+          });
+        }));
+        await storage.updateDataRepository(repo.id, { status: "connected" });
+        return res.json({ success: true, tablesCount: tablesSummary.length, schemaItems: tablesSummary });
+      } catch (err: any) {
+        await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+        return res.status(400).json({ success: false, message: err.message });
+      }
+    }
+
+    if (repo.dbType !== "postgresql") {
+      return res.status(400).json({ message: `Schema scanning for '${repo.dbType}' requires configuration via the Integrators module.` });
+    }
+
     const cfg = repo.connectionConfig || {};
     await storage.updateDataRepository(repo.id, { status: "scanning" });
 
@@ -9632,5 +9730,159 @@ async function queryExternalDb(connectionConfig: Record<string, any>, query: str
     return result.rows;
   } finally {
     await client.end();
+  }
+}
+
+// ─── MongoDB helpers ─────────────────────────────────────────────────────────
+
+function buildMongoUri(cfg: Record<string, any>): string {
+  if (cfg.connectionString) return cfg.connectionString;
+  const user = cfg.user ? encodeURIComponent(cfg.user) : "";
+  const pass = cfg.password ? encodeURIComponent(cfg.password) : "";
+  const auth = user && pass ? `${user}:${pass}@` : user ? `${user}@` : "";
+  const host = cfg.host || "localhost";
+  const port = cfg.port ? `:${cfg.port}` : ":27017";
+  const db = cfg.database || "";
+  const ssl = cfg.ssl ? "?tls=true&tlsAllowInvalidCertificates=true" : "";
+  return `mongodb://${auth}${host}${port}/${db}${ssl}`;
+}
+
+async function testMongoConnection(cfg: Record<string, any>): Promise<{ database: string; version: string }> {
+  const { MongoClient } = await import("mongodb");
+  const uri = buildMongoUri(cfg);
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000 });
+  await client.connect();
+  try {
+    const admin = client.db("admin");
+    const info = await admin.command({ buildInfo: 1 });
+    const dbName = cfg.database || client.db().databaseName || "connected";
+    return { database: dbName, version: info.version || "unknown" };
+  } finally {
+    await client.close();
+  }
+}
+
+async function scanMongoSchema(cfg: Record<string, any>): Promise<any[]> {
+  const { MongoClient } = await import("mongodb");
+  const uri = buildMongoUri(cfg);
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000 });
+  await client.connect();
+  try {
+    const dbName = cfg.database;
+    if (!dbName) throw new Error("Database name is required for MongoDB schema scanning.");
+    const db = client.db(dbName);
+    const collections = await db.listCollections().toArray();
+    const results: any[] = [];
+    for (const col of collections) {
+      const coll = db.collection(col.name);
+      const count = await coll.estimatedDocumentCount();
+      const samples = await coll.find({}).limit(20).toArray();
+      const fieldTypes: Record<string, string> = {};
+      for (const doc of samples) {
+        for (const [key, val] of Object.entries(doc)) {
+          if (!fieldTypes[key]) {
+            if (val === null) fieldTypes[key] = "null";
+            else if (Array.isArray(val)) fieldTypes[key] = "array";
+            else if (val instanceof Date) fieldTypes[key] = "date";
+            else if (typeof val === "object") fieldTypes[key] = "object";
+            else fieldTypes[key] = typeof val;
+          }
+        }
+      }
+      const columns = Object.entries(fieldTypes).map(([name, type]) => ({
+        name,
+        type,
+        nullable: true,
+        isPrimaryKey: name === "_id",
+        isForeignKey: false,
+      }));
+      results.push({ tableName: col.name, columns, rowEstimate: count });
+    }
+    return results;
+  } finally {
+    await client.close();
+  }
+}
+
+// ─── MySQL helpers ────────────────────────────────────────────────────────────
+
+async function queryMySqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
+  const mysql2 = await import("mysql2/promise");
+  const conn = await mysql2.createConnection({
+    host: cfg.host || "localhost",
+    port: cfg.port ? Number(cfg.port) : 3306,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    ssl: cfg.ssl ? { rejectUnauthorized: false } : undefined,
+    connectTimeout: 10000,
+  });
+  try {
+    const [rows] = await conn.execute(query);
+    return rows as any[];
+  } finally {
+    await conn.end();
+  }
+}
+
+async function scanMySqlSchema(cfg: Record<string, any>): Promise<any[]> {
+  const dbName = cfg.database;
+  if (!dbName) throw new Error("Database name is required for MySQL schema scanning.");
+  const tablesRows = await queryMySqlDb(cfg, `
+    SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_SCHEMA AS table_schema,
+           TABLE_ROWS AS row_estimate
+    FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = '${dbName}'
+    ORDER BY TABLE_NAME
+  `);
+  const columnsRows = await queryMySqlDb(cfg, `
+    SELECT c.TABLE_NAME AS table_name, c.COLUMN_NAME AS column_name,
+           c.DATA_TYPE AS data_type, c.IS_NULLABLE AS is_nullable,
+           IF(c.COLUMN_KEY='PRI', 1, 0) AS is_primary_key,
+           IF(c.COLUMN_KEY='MUL', 1, 0) AS is_foreign_key,
+           NULL AS references
+    FROM information_schema.COLUMNS c
+    WHERE c.TABLE_SCHEMA = '${dbName}'
+    ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION
+  `);
+  const tableColumns: Record<string, any[]> = {};
+  for (const row of columnsRows) {
+    if (!tableColumns[row.table_name]) tableColumns[row.table_name] = [];
+    tableColumns[row.table_name].push({
+      name: row.column_name,
+      type: row.data_type,
+      nullable: row.is_nullable === "YES",
+      isPrimaryKey: Number(row.is_primary_key) === 1,
+      isForeignKey: Number(row.is_foreign_key) === 1,
+      references: row.references || undefined,
+    });
+  }
+  return tablesRows.map((t: any) => ({
+    tableName: t.table_name,
+    tableType: t.table_type === "VIEW" ? "view" : "table",
+    schemaName: t.table_schema,
+    columns: tableColumns[t.table_name] || [],
+    rowEstimate: Number(t.row_estimate) || 0,
+  }));
+}
+
+// ─── MSSQL helpers ────────────────────────────────────────────────────────────
+
+async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
+  const mssql = await import("mssql");
+  const pool = await mssql.connect({
+    server: cfg.host || "localhost",
+    port: cfg.port ? Number(cfg.port) : 1433,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    options: { encrypt: cfg.ssl ?? true, trustServerCertificate: true },
+    connectionTimeout: 10000,
+  });
+  try {
+    const result = await pool.request().query(query);
+    return result.recordset;
+  } finally {
+    await pool.close();
   }
 }
