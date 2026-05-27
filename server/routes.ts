@@ -9604,173 +9604,184 @@ Return JSON exactly:
   });
 
   app.post("/api/data-repositories/:id/generate-semantic-layer", requireAdmin, async (req, res) => {
-    const repo = await storage.getDataRepository(req.params.id);
-    if (!repo) return res.status(404).json({ message: "Not found" });
-    const schemas = await storage.getDataRepositorySchemas(repo.id);
-    if (!schemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
-
-    const openai = getOpenAIClient();
-
-    // Build full schema summary including explicit FK info
-    const schemaSummaryText = schemas.map(s => {
-      const cols = (s.columns as any[] || []);
-      const pkCols = cols.filter((c: any) => c.isPrimaryKey).map((c: any) => c.name);
-      const fkCols = cols.filter((c: any) => c.isForeignKey).map((c: any) => `${c.name} → ${c.references}`);
-      const colList = cols.map((c: any) => `${c.name}(${c.type}${c.isPrimaryKey ? ",PK" : ""}${c.isForeignKey ? ",FK" : ""})`).join(", ");
-      return `Table: ${s.tableName} [${s.tableType}]\n  PK: ${pkCols.join(", ") || "none"}\n  FK: ${fkCols.join(", ") || "none"}\n  Columns: ${colList}`;
-    }).join("\n\n");
-
-    let result: any;
     try {
+      const repo = await storage.getDataRepository(req.params.id);
+      if (!repo) return res.status(404).json({ message: "Not found" });
+
+      const allSchemas = await storage.getDataRepositorySchemas(repo.id);
+      if (!allSchemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
+
+      console.log(`[semantic-layer] Starting generation for ${repo.name} — ${allSchemas.length} tables total`);
+
+      // Smart table selection: prioritise tables with FK columns (relational), then by column count
+      // Limit to 60 tables to stay within token budget
+      const tablesOnly = allSchemas.filter(s => s.tableType === "table");
+      const scored = tablesOnly.map(s => {
+        const cols = (s.columns as any[] || []);
+        const fkCount = cols.filter((c: any) => c.isForeignKey).length;
+        const colCount = cols.length;
+        return { schema: s, score: fkCount * 3 + colCount };
+      }).sort((a, b) => b.score - a.score);
+
+      const selected = scored.slice(0, 60).map(x => x.schema);
+      // Always include at least a few view schemas too if under limit
+      const views = allSchemas.filter(s => s.tableType === "view").slice(0, 5);
+      const schemas = [...selected, ...views].slice(0, 65);
+
+      console.log(`[semantic-layer] Selected ${schemas.length} schemas for AI analysis`);
+
+      // Build compact schema summary
+      const schemaSummaryText = schemas.map(s => {
+        const cols = (s.columns as any[] || []);
+        const pkCols = cols.filter((c: any) => c.isPrimaryKey).map((c: any) => c.name);
+        const fkCols = cols.filter((c: any) => c.isForeignKey).map((c: any) => `${c.name}→${c.references || "?"}`);
+        const otherCols = cols.filter((c: any) => !c.isPrimaryKey && !c.isForeignKey).map((c: any) => `${c.name}:${c.type}`);
+        const parts = [
+          pkCols.length ? `PK:${pkCols.join(",")}` : "",
+          fkCols.length ? `FK:${fkCols.join(",")}` : "",
+          otherCols.join(","),
+        ].filter(Boolean).join(" | ");
+        return `${s.tableName}[${s.tableType}]: ${parts}`;
+      }).join("\n");
+
+      console.log(`[semantic-layer] Schema text length: ${schemaSummaryText.length} chars — sending to OpenAI`);
+
+      const openai = getOpenAIClient();
+      let result: any;
+
       const resp = await openai.chat.completions.create({
-        model: "gpt-4o", temperature: 0.2,
+        model: "gpt-4o",
+        temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
-            content: `You are a senior data architect specializing in semantic data modeling and business intelligence.
+            content: `You are a senior data architect. Analyze the database schema and return a JSON semantic layer with:
+- businessEntities: logical groupings of related tables (max 12)
+- factTable: the main transactional/measurable table for star schema
+- dimensionTables: descriptive dimension tables (max 8)
+- inferredRelationships: AI-detected relationships (max 20)
 
-Analyze the provided database schema and generate a complete semantic layer. Your job is to:
-1. Identify logical business entities by combining related technical tables (e.g., EmployeeDetails + EmploymentContract → EmployeeInfo)
-2. Generate a Star Schema with a fact table (for transactional/measurable data) and dimension tables (for descriptive attributes)
-3. Infer ALL possible relationships — both explicit FK-based and naming/pattern-based
-
-Return ONLY valid JSON in this exact format:
+JSON format:
 {
-  "businessEntities": [
-    {
-      "entityName": "PascalCase unique identifier",
-      "businessName": "Human Friendly Business Name",
-      "description": "What business concept this entity represents",
-      "sourceTables": ["TableA", "TableB"],
-      "columns": [
-        {"name": "colName", "sourceTable": "TableA", "sourceColumn": "OriginalCol", "type": "datatype", "description": "business meaning"}
-      ],
-      "relationships": [
-        {"relatedEntity": "OtherEntityName", "type": "one-to-many", "joinKeys": ["colA"]}
-      ]
-    }
-  ],
-  "factTable": {
-    "entityName": "FactXxx",
-    "businessName": "Xxx Fact Table",
-    "description": "Central measurable/transactional table",
-    "sourceTables": ["TableX"],
-    "columns": [{"name": "...", "sourceTable": "...", "sourceColumn": "...", "type": "...", "description": "..."}],
-    "relationships": []
-  },
-  "dimensionTables": [
-    {
-      "entityName": "DimXxx",
-      "businessName": "Xxx Dimension",
-      "description": "Dimension table for analysis",
-      "sourceTables": ["TableY"],
-      "columns": [{"name": "...", "sourceTable": "...", "sourceColumn": "...", "type": "...", "description": "..."}],
-      "relationships": []
-    }
-  ],
-  "inferredRelationships": [
-    {
-      "fromTable": "TableA",
-      "fromColumn": "ColA",
-      "toTable": "TableB",
-      "toColumn": "ColB",
-      "relationshipType": "one-to-many",
-      "confidence": 0.95,
-      "reasoning": "Brief explanation"
-    }
-  ]
+  "businessEntities": [{"entityName":"PascalCase","businessName":"Human Name","description":"...","sourceTables":["T1"],"columns":[{"name":"col","sourceTable":"T1","sourceColumn":"col","type":"type","description":"meaning"}],"relationships":[{"relatedEntity":"Entity","type":"one-to-many","joinKeys":["col"]}]}],
+  "factTable": {"entityName":"FactXxx","businessName":"Xxx Fact","description":"...","sourceTables":["T"],"columns":[],"relationships":[]},
+  "dimensionTables": [{"entityName":"DimXxx","businessName":"Xxx Dim","description":"...","sourceTables":["T"],"columns":[],"relationships":[]}],
+  "inferredRelationships": [{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"one-to-many","confidence":0.9,"reasoning":"..."}]
 }`,
           },
           {
             role: "user",
-            content: `Database: "${repo.name}" (${repo.dbType})\nContext: ${(repo as any).semanticContext || "No context provided"}\n\nSchema:\n\n${schemaSummaryText.slice(0, 12000)}`,
+            content: `Database: ${repo.name} (${repo.dbType})\nContext: ${(repo as any).semanticContext || "HR management system"}\n\nSchema (${schemas.length} of ${allSchemas.length} tables shown):\n${schemaSummaryText.slice(0, 14000)}`,
           },
         ],
       });
-      result = JSON.parse(resp.choices[0].message.content || "{}");
-    } catch (err: any) {
-      return res.status(500).json({ message: "AI generation failed: " + err.message });
-    }
 
-    // Delete existing semantic entities and re-create
-    await storage.deleteDataSemanticEntities(repo.id);
+      console.log(`[semantic-layer] OpenAI response received — finish_reason: ${resp.choices[0]?.finish_reason}`);
 
-    const created: any[] = [];
-
-    for (const entity of (result.businessEntities || [])) {
-      const e = await storage.createDataSemanticEntity({
-        repositoryId: repo.id,
-        entityType: "business_entity",
-        entityName: entity.entityName,
-        businessName: entity.businessName,
-        description: entity.description || null,
-        sourceTables: entity.sourceTables || [],
-        columns: entity.columns || [],
-        relationships: entity.relationships || [],
-        starSchemaRole: null,
-      });
-      created.push(e);
-    }
-
-    if (result.factTable) {
-      const e = await storage.createDataSemanticEntity({
-        repositoryId: repo.id,
-        entityType: "fact_table",
-        entityName: result.factTable.entityName,
-        businessName: result.factTable.businessName,
-        description: result.factTable.description || null,
-        sourceTables: result.factTable.sourceTables || [],
-        columns: result.factTable.columns || [],
-        relationships: result.factTable.relationships || [],
-        starSchemaRole: "fact",
-      });
-      created.push(e);
-    }
-
-    for (const dim of (result.dimensionTables || [])) {
-      const e = await storage.createDataSemanticEntity({
-        repositoryId: repo.id,
-        entityType: "dimension_table",
-        entityName: dim.entityName,
-        businessName: dim.businessName,
-        description: dim.description || null,
-        sourceTables: dim.sourceTables || [],
-        columns: dim.columns || [],
-        relationships: dim.relationships || [],
-        starSchemaRole: "dimension",
-      });
-      created.push(e);
-    }
-
-    // Store inferred relationships back onto schema items
-    if (result.inferredRelationships?.length) {
-      const grouped: Record<string, any[]> = {};
-      for (const rel of result.inferredRelationships) {
-        if (!grouped[rel.fromTable]) grouped[rel.fromTable] = [];
-        grouped[rel.fromTable].push({
-          relatedTable: rel.toTable,
-          relationshipType: rel.relationshipType,
-          joinColumn: rel.fromColumn,
-          relatedColumn: rel.toColumn,
-          confidence: rel.confidence,
-          reasoning: rel.reasoning,
-        });
+      const rawContent = resp.choices[0]?.message?.content || "{}";
+      try {
+        result = JSON.parse(rawContent);
+      } catch (parseErr: any) {
+        console.error(`[semantic-layer] JSON parse error:`, parseErr.message, `\nRaw (first 500):`, rawContent.slice(0, 500));
+        return res.status(500).json({ message: "AI returned invalid JSON: " + parseErr.message });
       }
-      for (const schema of schemas) {
-        if (grouped[schema.tableName]) {
-          const existing = (schema.aiRelationships as any[] || []);
-          const merged = [...existing];
-          for (const newRel of grouped[schema.tableName]) {
-            const dup = merged.find((r: any) => r.relatedTable === newRel.relatedTable && r.joinColumn === newRel.joinColumn);
-            if (!dup) merged.push(newRel);
+
+      console.log(`[semantic-layer] Parsed: ${result.businessEntities?.length ?? 0} entities, factTable=${!!result.factTable}, ${result.dimensionTables?.length ?? 0} dims, ${result.inferredRelationships?.length ?? 0} inferred rels`);
+
+      // Delete existing and re-create
+      await storage.deleteDataSemanticEntities(repo.id);
+      const created: any[] = [];
+
+      const safeStr = (v: any, fallback: string) => (typeof v === "string" && v.trim() ? v.trim() : fallback);
+
+      for (const entity of (result.businessEntities || [])) {
+        const entityName = safeStr(entity.entityName, "UnknownEntity");
+        const businessName = safeStr(entity.businessName, entityName);
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          entityType: "business_entity",
+          entityName,
+          businessName,
+          description: typeof entity.description === "string" ? entity.description : null,
+          sourceTables: Array.isArray(entity.sourceTables) ? entity.sourceTables : [],
+          columns: Array.isArray(entity.columns) ? entity.columns : [],
+          relationships: Array.isArray(entity.relationships) ? entity.relationships : [],
+          starSchemaRole: null,
+        });
+        created.push(e);
+      }
+
+      if (result.factTable && typeof result.factTable === "object") {
+        const entityName = safeStr(result.factTable.entityName, "FactTable");
+        const businessName = safeStr(result.factTable.businessName, entityName);
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          entityType: "fact_table",
+          entityName,
+          businessName,
+          description: typeof result.factTable.description === "string" ? result.factTable.description : null,
+          sourceTables: Array.isArray(result.factTable.sourceTables) ? result.factTable.sourceTables : [],
+          columns: Array.isArray(result.factTable.columns) ? result.factTable.columns : [],
+          relationships: Array.isArray(result.factTable.relationships) ? result.factTable.relationships : [],
+          starSchemaRole: "fact",
+        });
+        created.push(e);
+      }
+
+      for (const dim of (result.dimensionTables || [])) {
+        if (!dim || typeof dim !== "object") continue;
+        const entityName = safeStr(dim.entityName, "DimTable");
+        const businessName = safeStr(dim.businessName, entityName);
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          entityType: "dimension_table",
+          entityName,
+          businessName,
+          description: typeof dim.description === "string" ? dim.description : null,
+          sourceTables: Array.isArray(dim.sourceTables) ? dim.sourceTables : [],
+          columns: Array.isArray(dim.columns) ? dim.columns : [],
+          relationships: Array.isArray(dim.relationships) ? dim.relationships : [],
+          starSchemaRole: "dimension",
+        });
+        created.push(e);
+      }
+
+      // Store inferred relationships back onto schema items
+      const inferredRels = Array.isArray(result.inferredRelationships) ? result.inferredRelationships : [];
+      if (inferredRels.length) {
+        const grouped: Record<string, any[]> = {};
+        for (const rel of inferredRels) {
+          if (!rel?.fromTable) continue;
+          if (!grouped[rel.fromTable]) grouped[rel.fromTable] = [];
+          grouped[rel.fromTable].push({
+            relatedTable: rel.toTable,
+            relationshipType: rel.relationshipType || "unknown",
+            joinColumn: rel.fromColumn,
+            relatedColumn: rel.toColumn,
+            confidence: rel.confidence || 0,
+            reasoning: rel.reasoning || "",
+          });
+        }
+        for (const schema of allSchemas) {
+          if (grouped[schema.tableName]) {
+            const existing = (schema.aiRelationships as any[] || []);
+            const merged = [...existing];
+            for (const newRel of grouped[schema.tableName]) {
+              const dup = merged.find((r: any) => r.relatedTable === newRel.relatedTable && r.joinColumn === newRel.joinColumn);
+              if (!dup) merged.push(newRel);
+            }
+            await storage.updateDataRepositorySchemaItem(schema.id, { aiRelationships: merged } as any);
           }
-          await storage.updateDataRepositorySchemaItem(schema.id, { aiRelationships: merged } as any);
         }
       }
-    }
 
-    res.json({ success: true, entitiesCreated: created.length, inferredRelationships: result.inferredRelationships?.length || 0 });
+      console.log(`[semantic-layer] Done — created ${created.length} entities, ${inferredRels.length} inferred relationships`);
+      res.json({ success: true, entitiesCreated: created.length, inferredRelationships: inferredRels.length });
+    } catch (err: any) {
+      console.error(`[semantic-layer] Error:`, err.message, err.stack?.split("\n").slice(0, 5).join("\n"));
+      res.status(500).json({ message: err.message || "Generation failed" });
+    }
   });
 
   // ─── Data Insights ──────────────────────────────────────────────────────────

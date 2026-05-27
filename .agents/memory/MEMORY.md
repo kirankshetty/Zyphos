@@ -1,0 +1,1 @@
+- [Semantic Layer Generation](semantic-layer.md) — generate-semantic-layer must wrap entire handler in try-catch; limit to 60 FK-rich tables; safeStr guards prevent Zod failures on null AI fields
