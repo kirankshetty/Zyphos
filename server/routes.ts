@@ -9322,20 +9322,24 @@ Guidelines:
   // ─── Data Insights ──────────────────────────────────────────────────────────
 
   app.get("/api/data-insights/history", requireAdmin, async (req, res) => {
-    const user = (req.session as any).user;
-    const history = await storage.getDataInsightHistory(user.companyId, user.id, 3);
+    const companyId = await getSessionCompanyId(req);
+    const userId = req.session.userId;
+    if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
+    const history = await storage.getDataInsightHistory(companyId, userId, 3);
     res.json(history);
   });
 
   app.post("/api/data-insights/query", requireAdmin, async (req, res) => {
-    const user = (req.session as any).user;
+    const companyId = await getSessionCompanyId(req);
+    const userId = req.session.userId;
+    if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
     const { prompt } = req.body;
     if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
 
     const startTime = Date.now();
     const openai = getOpenAIClient();
 
-    const repos = await storage.getDataRepositories(user.companyId);
+    const repos = await storage.getDataRepositories(companyId!);
     const repoSchemasMap: Record<string, any[]> = {};
     for (const repo of repos) {
       repoSchemasMap[repo.id] = await storage.getDataRepositorySchemas(repo.id);
@@ -9402,8 +9406,8 @@ Rules:
 
     if (!plan.isInScope) {
       const record = await storage.createDataInsightQuery({
-        companyId: user.companyId,
-        userId: user.id,
+        companyId: companyId!,
+        userId: userId!,
         prompt,
         isInScope: false,
         scopeReason: plan.scopeReason,
@@ -9478,8 +9482,8 @@ Rules:
     const executionTimeMs = Date.now() - startTime;
 
     const record = await storage.createDataInsightQuery({
-      companyId: user.companyId,
-      userId: user.id,
+      companyId: companyId!,
+      userId: userId!,
       prompt,
       isInScope: true,
       scopeReason: plan.scopeReason || null,

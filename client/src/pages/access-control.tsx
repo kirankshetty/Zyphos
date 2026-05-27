@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   GitBranch, Bot, FileText, LayoutGrid, Users, ShieldCheck, Plus, Trash2, Search, Save, Lock, Info,
+  Database, Sparkles,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
@@ -91,7 +92,7 @@ const ALL_PERMISSIONS = MODULES.flatMap(mod =>
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-type ResourceType = "orchestrator" | "agent" | "page" | "section";
+type ResourceType = "orchestrator" | "agent" | "page" | "section" | "data-analytics";
 
 interface Mapping {
   id: string;
@@ -677,6 +678,15 @@ export default function AccessControlPage() {
               {tab.label}
             </TabsTrigger>
           ))}
+          <TabsTrigger
+            value="data-analytics"
+            data-testid="tab-data-analytics"
+            className="flex items-center gap-1.5"
+            onClick={() => setResourceTab("data-analytics")}
+          >
+            <Database className="w-4 h-4" />
+            Data Analytics
+          </TabsTrigger>
         </TabsList>
 
         {/* ── Module Permissions tab ─────────────────────────────────────── */}
@@ -891,6 +901,108 @@ export default function AccessControlPage() {
             )}
           </TabsContent>
         ))}
+        {/* ── Data Analytics tab ──────────────────────────────────────────── */}
+        <TabsContent value="data-analytics" className="mt-4">
+          <div className="mb-5">
+            <p className="text-sm text-muted-foreground">
+              Control which roles and users have access to the Data Analytics features — Data Repositories (connecting and managing database sources) and Data Insights (AI-powered analytics interface).
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {[
+              {
+                id: "data-repositories",
+                name: "Data Repositories",
+                description: "Connect and manage external database sources, scan schemas, build data lakes, and configure sync schedules.",
+                icon: Database,
+              },
+              {
+                id: "data-insights",
+                name: "Data Insights",
+                description: "Access the AI-powered analytics prompt interface to query HR and repository data and generate insights.",
+                icon: Sparkles,
+              },
+            ].map(resource => {
+              const resourceMappings = getMappingsForResource("data-analytics", resource.id);
+              const roleMappings = resourceMappings.filter(m => m.targetType === "role");
+              const userMappings = resourceMappings.filter(m => m.targetType === "user");
+              const ResourceIcon = resource.icon;
+              return (
+                <Card key={resource.id} className="relative" data-testid={`card-resource-${resource.id}`}>
+                  <CardHeader className="pb-3">
+                    <div className="flex items-start justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center">
+                          <ResourceIcon className="w-4 h-4 text-primary" />
+                        </div>
+                        <div>
+                          <CardTitle className="text-sm font-semibold">{resource.name}</CardTitle>
+                          <CardDescription className="text-xs mt-0.5 line-clamp-2">{resource.description}</CardDescription>
+                        </div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => { setEditResource({ id: resource.id, name: resource.name, description: resource.description }); setActiveTab("data-analytics"); setResourceTab("data-analytics"); }}
+                        data-testid={`button-edit-access-${resource.id}`}
+                      >
+                        <Plus className="w-3.5 h-3.5 mr-1" />
+                        Manage
+                      </Button>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="pt-0 space-y-3">
+                    {roleMappings.length > 0 && (
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5" /> Roles
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {roleMappings.map(m => (
+                            <Badge key={m.id} variant="secondary" className="text-xs gap-1" data-testid={`badge-role-${m.id}`}>
+                              {getTargetName("role", m.targetId)}
+                              <button
+                                onClick={() => deleteMutation.mutate(m.id)}
+                                className="ml-0.5 hover:text-destructive"
+                                data-testid={`button-remove-mapping-${m.id}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {userMappings.length > 0 && (
+                      <div>
+                        <p className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" /> Users
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {userMappings.map(m => (
+                            <Badge key={m.id} variant="outline" className="text-xs gap-1" data-testid={`badge-user-${m.id}`}>
+                              {getTargetName("user", m.targetId)}
+                              <button
+                                onClick={() => deleteMutation.mutate(m.id)}
+                                className="ml-0.5 hover:text-destructive"
+                                data-testid={`button-remove-mapping-${m.id}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {roleMappings.length === 0 && userMappings.length === 0 && (
+                      <p className="text-xs text-muted-foreground italic">No access rules configured — accessible to all.</p>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </TabsContent>
       </Tabs>
 
       {editResource && (
