@@ -912,6 +912,8 @@ export const dataRepositories = pgTable("data_repositories", {
   integratorId: varchar("integrator_id"),
   status: text("status").notNull().default("pending"),
   scanLog: text("scan_log"),
+  semanticContext: text("semantic_context"),
+  queryGuardrails: jsonb("query_guardrails").$type<{ allowDestructive: boolean; allowedOps: string[] }>().default({ allowDestructive: false, allowedOps: ["SELECT"] }),
   createdBy: varchar("created_by"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -932,6 +934,8 @@ export const dataRepositorySchemas = pgTable("data_repository_schemas", {
   isConfirmed: boolean("is_confirmed").default(false),
   isIncludedInLake: boolean("is_included_in_lake").default(true),
   rowEstimate: integer("row_estimate"),
+  tableDescription: text("table_description"),
+  columnDescriptions: jsonb("column_descriptions").$type<Record<string, string>>().default({}),
   createdAt: timestamp("created_at").defaultNow(),
 });
 export const insertDataRepositorySchemaItemSchema = createInsertSchema(dataRepositorySchemas).omit({ id: true, createdAt: true });

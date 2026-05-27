@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -6,8 +6,12 @@ import {
   Sparkles, Send, Clock, Download, TrendingUp, TrendingDown, Minus,
   AlertTriangle, CheckCircle2, Info, Loader2, BarChart2, Table2,
   FileSpreadsheet, FileText, Image, ChevronDown, ChevronUp, History,
-  Database, Lightbulb, X,
+  Database, Lightbulb, X, Code2, ShieldAlert, ShieldCheck,
 } from "lucide-react";
+import {
+  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from "recharts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -25,6 +29,7 @@ import {
 interface InsightCard { title: string; value: string; detail?: string; trend?: "up" | "down" | "neutral" }
 interface InsightItem  { heading: string; body: string; importance: "high" | "medium" | "low" }
 interface QueryResult  { label: string; rows: any[] }
+interface GeneratedQuery { repoId: string; label: string; sql: string; blocked?: boolean; blockReason?: string }
 
 interface InsightResponse {
   id: string;
@@ -36,6 +41,8 @@ interface InsightResponse {
   tableLabel?: string;
   tableData?: any[];
   rawQueryResults?: QueryResult[];
+  generatedSQL?: GeneratedQuery[];
+  vizType?: "bar" | "line" | "pie" | "table" | "cards";
   executionTimeMs?: number;
 }
 
@@ -173,6 +180,120 @@ function exportPDF(summary: string, cards: InsightCard[], data: any[], filename:
   const a = document.createElement("a");
   a.href = url; a.download = filename + ".txt"; a.click();
   URL.revokeObjectURL(url);
+}
+
+// ── Inline Chart ───────────────────────────────────────────────────────────────
+const CHART_COLORS = ["hsl(var(--primary))", "#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#a855f7"];
+
+function InlineChart({ data, vizType }: { data: any[]; vizType?: string }) {
+  if (!data.length || !vizType || vizType === "table" || vizType === "cards") return null;
+  const keys = Object.keys(data[0]);
+  const categoryKey = keys.find(k => typeof data[0][k] === "string") || keys[0];
+  const valueKeys = keys.filter(k => k !== categoryKey && (typeof data[0][k] === "number" || !isNaN(Number(data[0][k])) && data[0][k] !== null));
+  if (!valueKeys.length) return null;
+
+  const chartData = data.slice(0, 20).map(row => {
+    const r: Record<string, any> = { name: String(row[categoryKey] ?? "").slice(0, 24) };
+    valueKeys.forEach(k => { r[k] = typeof row[k] === "number" ? row[k] : Number(row[k]) || 0; });
+    return r;
+  });
+
+  const vizLabel: Record<string, string> = { bar: "Bar Chart", line: "Line Chart", pie: "Pie Chart" };
+
+  return (
+    <div className="space-y-2" data-testid="panel-inline-chart">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
+        <BarChart2 className="w-3.5 h-3.5" />
+        {vizLabel[vizType] || "Chart"} — {valueKeys[0]}
+      </div>
+      <div className="w-full h-56 rounded-lg border bg-muted/20 p-2">
+        <ResponsiveContainer width="100%" height="100%">
+          {vizType === "pie" ? (
+            <PieChart>
+              <Pie
+                data={chartData.map(r => ({ name: r.name, value: r[valueKeys[0]] }))}
+                dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80}
+                label={({ name, percent }) => `${String(name).slice(0, 12)} (${(percent * 100).toFixed(0)}%)`}
+                labelLine={false}
+              >
+                {chartData.map((_, i) => <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />)}
+              </Pie>
+              <Tooltip />
+            </PieChart>
+          ) : vizType === "line" ? (
+            <LineChart data={chartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+              <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+              <YAxis tick={{ fontSize: 10 }} />
+              <Tooltip />
+              {valueKeys.slice(0, 4).map((k, i) => (
+                <Line key={k} type="monotone" dataKey={k} stroke={CHART_COLORS[i % CHART_COLORS.length]} dot={false} strokeWidth={2} />
+              ))}
+            </LineChart>
+          ) : (
+            <BarChart data={chartData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+              <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+              <YAxis tick={{ fontSize: 10 }} />
+              <Tooltip />
+              {valueKeys.slice(0, 3).map((k, i) => (
+                <Bar key={k} dataKey={k} fill={CHART_COLORS[i % CHART_COLORS.length]} radius={[3, 3, 0, 0]} />
+              ))}
+            </BarChart>
+          )}
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+// ── Generated SQL Panel ─────────────────────────────────────────────────────────
+function GeneratedSQLPanel({ queries }: { queries?: GeneratedQuery[] }) {
+  const [open, setOpen] = useState(false);
+  if (!queries?.length) return null;
+  const blockedCount = queries.filter(q => q.blocked).length;
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger asChild>
+        <button
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          data-testid="toggle-generated-sql"
+        >
+          {blockedCount > 0
+            ? <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+            : <ShieldCheck className="w-3.5 h-3.5 text-green-500" />
+          }
+          <Code2 className="w-3.5 h-3.5" />
+          Generated SQL ({queries.length} {queries.length === 1 ? "query" : "queries"}{blockedCount > 0 ? `, ${blockedCount} blocked` : ""})
+          {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2 space-y-2">
+        {queries.map((q, i) => (
+          <div key={i} className={`rounded-lg border text-xs ${q.blocked ? "border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30" : "bg-muted/30"}`}>
+            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b">
+              <div className="flex items-center gap-2">
+                {q.blocked
+                  ? <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  : <ShieldCheck className="w-3.5 h-3.5 text-green-500 shrink-0" />
+                }
+                <span className="font-medium">{q.label}</span>
+                <Badge variant="outline" className="text-[10px] py-0">{q.repoId === "builtin" ? "Built-in HR DB" : q.repoId.slice(0, 8)}</Badge>
+              </div>
+              {q.blocked && <Badge variant="outline" className="text-amber-600 text-[10px] py-0">Blocked</Badge>}
+            </div>
+            {q.blocked && q.blockReason && (
+              <div className="px-3 py-1.5 text-amber-700 dark:text-amber-400 border-b">{q.blockReason}</div>
+            )}
+            <pre className="px-3 py-2 overflow-x-auto text-[11px] font-mono text-muted-foreground leading-relaxed whitespace-pre-wrap">
+              {q.sql}
+            </pre>
+          </div>
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 // ── Metric Cards ───────────────────────────────────────────────────────────────
@@ -369,6 +490,11 @@ function ResultPanel({ result, onDismiss }: { result: InsightResponse; onDismiss
           <InsightList insights={result.insights} />
         )}
 
+        {/* Inline chart (AI-recommended visualization) */}
+        {result.tableData && result.tableData.length > 0 && result.vizType && result.vizType !== "table" && (
+          <InlineChart data={result.tableData} vizType={result.vizType} />
+        )}
+
         {/* Raw query results (collapsed) */}
         {result.rawQueryResults && result.rawQueryResults.some(r => r.rows.length > 0) && (
           <Collapsible open={rawOpen} onOpenChange={setRawOpen}>
@@ -388,6 +514,9 @@ function ResultPanel({ result, onDismiss }: { result: InsightResponse; onDismiss
             </CollapsibleContent>
           </Collapsible>
         )}
+
+        {/* Generated SQL transparency */}
+        <GeneratedSQLPanel queries={result.generatedSQL} />
       </CardContent>
     </Card>
   );

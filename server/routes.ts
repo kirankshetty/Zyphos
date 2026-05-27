@@ -9417,6 +9417,81 @@ Guidelines:
     res.json(updated);
   });
 
+  // ─── AI Semantic Enrichment ──────────────────────────────────────────────────
+
+  app.post("/api/data-repositories/:id/enrich-semantics", requireAdmin, async (req, res) => {
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    const schemas = await storage.getDataRepositorySchemas(repo.id);
+    if (!schemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
+
+    const openai = getOpenAIClient();
+    const schemaSummary = schemas.map(s => ({
+      table: s.tableName,
+      type: s.tableType,
+      columns: (s.columns as any[] || []).map((c: any) =>
+        `${c.name} (${c.type}${c.isPrimaryKey ? ", PK" : ""}${c.isForeignKey ? ", FK" : ""})`
+      ).join(", "),
+      relationships: ((s.confirmedRelationships as any[] || []).length
+        ? s.confirmedRelationships as any[]
+        : s.aiRelationships as any[] || []
+      ).map((r: any) => `${r.relatedTable} (${r.relationshipType})`).join(", ") || "none",
+    }));
+
+    let enrichment: any;
+    try {
+      const resp = await openai.chat.completions.create({
+        model: "gpt-4o", temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: `You are a business data modeling expert. Analyze the database schema and generate:
+1. A 1-2 sentence business purpose description for each table (plain English, no technical jargon)
+2. A concise plain-English description for each column (what business concept it represents)
+3. An overall summary of what this database is used for
+
+Return JSON exactly:
+{
+  "semanticContext": "<2-3 sentence overview of the database purpose>",
+  "tables": {
+    "<tableName>": {
+      "description": "<1-2 sentence business purpose of this table>",
+      "columns": {
+        "<colName>": "<brief business meaning of this column>"
+      }
+    }
+  }
+}`,
+          },
+          {
+            role: "user",
+            content: `Database: "${repo.name}" (${repo.dbType})\n\nTables:\n${JSON.stringify(schemaSummary, null, 2)}`,
+          },
+        ],
+      });
+      enrichment = JSON.parse(resp.choices[0].message.content || "{}");
+    } catch (err: any) {
+      return res.status(500).json({ message: "AI enrichment failed: " + err.message });
+    }
+
+    for (const schema of schemas) {
+      const te = enrichment.tables?.[schema.tableName];
+      if (te) {
+        await storage.updateDataRepositorySchemaItem(schema.id, {
+          tableDescription: te.description || null,
+          columnDescriptions: te.columns || {},
+        } as any);
+      }
+    }
+
+    if (enrichment.semanticContext) {
+      await storage.updateDataRepository(repo.id, { semanticContext: enrichment.semanticContext } as any);
+    }
+
+    res.json({ success: true, tablesEnriched: schemas.length });
+  });
+
   // ─── Data Insights ──────────────────────────────────────────────────────────
 
   app.get("/api/data-insights/history", requireAdmin, async (req, res) => {
@@ -9443,6 +9518,18 @@ Guidelines:
       repoSchemasMap[repo.id] = await storage.getDataRepositorySchemas(repo.id);
     }
 
+    // ── SQL safety validator ───────────────────────────────────────────────────
+    function checkQuerySafety(sql: string, guardrails: { allowDestructive: boolean }): string | null {
+      if (guardrails.allowDestructive) return null;
+      const upper = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "").trim().toUpperCase();
+      const blocked = ["DROP ", "DELETE ", "UPDATE ", "INSERT ", "TRUNCATE ", "ALTER ", "CREATE TABLE", "GRANT ", "REVOKE "];
+      for (const kw of blocked) {
+        if (upper.includes(kw)) return `Blocked: query contains ${kw.trim()} (not allowed by repository guardrails — toggle in Semantic tab)`;
+      }
+      return null;
+    }
+
+    // ── Build rich semantic context ──────────────────────────────────────────
     const builtinTables = [
       { label: "employees", description: "Employee master: id, first_name, last_name, department, designation, status, hire_date, salary, location, employee_code" },
       { label: "job_postings", description: "Recruitment mandates: id, title, department, location, status, created_at, closed_at, required_skills (jsonb array)" },
@@ -9453,19 +9540,32 @@ Guidelines:
 
     const externalRepoContext = repos.map(r => {
       const schemas = repoSchemasMap[r.id] || [];
-      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, status: ${r.status}): tables — ${schemas.map((s: any) => s.tableName).join(", ") || "no schema scanned yet"}`;
-    }).join("\n");
+      const guardrails = (r as any).queryGuardrails || { allowDestructive: false };
+      const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
+      const schemaText = schemas.map((s: any) => {
+        const cols = (s.columns as any[] || []).map((c: any) =>
+          `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? "(FK)" : ""}`
+        ).join(", ");
+        const desc = s.tableDescription ? ` — ${s.tableDescription}` : "";
+        const colMeanings = Object.entries(s.columnDescriptions || {}).slice(0, 8).map(([k, v]) => `${k}="${v}"`).join(", ");
+        const rels = ((s.confirmedRelationships as any[] || []).length ? s.confirmedRelationships : s.aiRelationships as any[] || [])
+          .map((rel: any) => `JOIN ${rel.relatedTable} ON ${s.tableName}.${rel.joinColumn}=${rel.relatedTable}.${rel.relatedColumn}`)
+          .join("; ");
+        return `  ${s.tableName}${desc}\n    columns: [${cols}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
+      }).join("\n");
+      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
+    }).join("\n\n");
 
     const dataContext = [
       "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
       builtinTables.map(t => `- ${t.label}: ${t.description}`).join("\n"),
       "",
-      "EXTERNAL DATA REPOSITORIES:",
+      "CONNECTED EXTERNAL REPOSITORIES:",
       externalRepoContext || "None connected yet.",
     ].join("\n");
 
     const planSystemPrompt = `You are an AI data analyst embedded in an HRMS platform called Zyphos.
-Your ONLY knowledge source is the data repositories listed below. REFUSE any prompt unrelated to HR operations, recruitment, payroll, attendance, employee management, or the connected repositories.
+Your ONLY knowledge sources are listed below. REFUSE any prompt unrelated to HR operations, recruitment, payroll, attendance, employee management, or the connected repositories.
 
 ${dataContext}
 
@@ -9473,18 +9573,18 @@ Respond ONLY with valid JSON:
 {
   "isInScope": boolean,
   "scopeReason": "why in or out of scope",
-  "queries": [{ "repoId": "builtin"|"<repo-id>", "label": "human label", "sql": "SELECT ...", "purpose": "why" }],
+  "queries": [{ "repoId": "builtin"|"<repo-id>", "label": "human label", "sql": "SELECT ...", "purpose": "why this query" }],
   "expectedOutputType": "table"|"cards"|"mixed",
   "summaryPlan": "what the analysis will produce"
 }
 
 Rules:
 - isInScope=false for anything unrelated to HR/recruitment/payroll/employees/connected repos.
-- repoId="builtin" for built-in HR tables. Write PostgreSQL SELECT only (read-only).
-- For external repos, only include if they have scanned tables.
+- repoId="builtin" for built-in HR tables. Write standard PostgreSQL SELECT.
+- For external repos: only query if they have scanned tables. Use the correct SQL dialect for that repo type.
 - Generate 1-3 targeted SELECT queries that best answer the prompt.
-- For closability/mandate analysis: query job_postings, use status and historical patterns.
-- For recruiter recommendations: use job_postings history, employees as recruiters.`;
+- Use table descriptions and column meanings from the semantic context to write better queries.
+- Leverage the join hints to write multi-table queries when needed.`;
 
     let plan: any;
     try {
@@ -9495,7 +9595,7 @@ Rules:
           { role: "user", content: prompt },
         ],
         response_format: { type: "json_object" },
-        max_tokens: 1500,
+        max_tokens: 1800,
       });
       plan = JSON.parse(planResp.choices[0].message.content || "{}");
     } catch (e: any) {
@@ -9520,20 +9620,32 @@ Rules:
       return res.json({ id: record.id, isInScope: false, scopeReason: plan.scopeReason });
     }
 
+    // ── Execute queries (with safety gate) ────────────────────────────────────
     const queryResults: Array<{ label: string; repoId: string; rows: any[]; error?: string }> = [];
+    const generatedSQL: Array<{ repoId: string; label: string; sql: string; blocked?: boolean; blockReason?: string }> = [];
     const reposQueried: string[] = [];
 
     for (const q of (plan.queries || [])) {
+      const repo = repos.find((r: any) => r.id === q.repoId);
+      const guardrails = q.repoId === "builtin"
+        ? { allowDestructive: false }
+        : ((repo as any)?.queryGuardrails || { allowDestructive: false });
+      const safetyViolation = checkQuerySafety(q.sql, guardrails);
+
+      generatedSQL.push({ repoId: q.repoId, label: q.label, sql: q.sql, blocked: !!safetyViolation, blockReason: safetyViolation || undefined });
+
+      if (safetyViolation) {
+        queryResults.push({ label: q.label, repoId: q.repoId, rows: [], error: safetyViolation });
+        continue;
+      }
+
       try {
         let rows: any[] = [];
         if (q.repoId === "builtin") {
           const result = await pool.query(q.sql);
           rows = result.rows;
-        } else {
-          const repo = repos.find((r: any) => r.id === q.repoId);
-          if (repo?.connectionConfig) {
-            rows = await queryExternalDb(repo.connectionConfig as any, q.sql);
-          }
+        } else if (repo?.connectionConfig) {
+          rows = await queryExternalDb(repo.connectionConfig as any, q.sql);
         }
         queryResults.push({ label: q.label, repoId: q.repoId, rows });
         if (!reposQueried.includes(q.repoId)) reposQueried.push(q.repoId);
@@ -9553,15 +9665,15 @@ Provide a comprehensive, actionable analysis. Respond ONLY with valid JSON:
   "cards": [{ "title": string, "value": string, "detail": string, "trend": "up"|"down"|"neutral" }],
   "insights": [{ "heading": string, "body": string, "importance": "high"|"medium"|"low" }],
   "tableLabel": string,
-  "tableData": [array of objects, max 50 rows]
+  "tableData": [array of objects, max 50 rows],
+  "vizType": "bar"|"line"|"pie"|"table"|"cards"
 }
 
 Rules:
 - Be specific — name people, roles, locations, skills from the data.
-- Closability: classify High/Medium/Low with data-backed reasons (historical close rate, skill availability, market demand signals).
-- Recruiter recommendations: name specific people with evidence (e.g. "3 similar roles closed in 4 months", "referral channel worked").
 - cards: 3-5 key metrics with values and trend direction.
 - insights: concrete next actions ranked by importance.
+- vizType: choose the chart type that best represents tableData (bar for comparisons, line for trends over time, pie for proportions, table for detailed records, cards when only metrics matter).
 - If data is empty, honestly acknowledge and suggest what data would help.`;
 
     let analysis: any = {};
@@ -9574,7 +9686,7 @@ Rules:
       });
       analysis = JSON.parse(analysisResp.choices[0].message.content || "{}");
     } catch (e: any) {
-      analysis = { summary: "Analysis generation failed: " + e.message, cards: [], insights: [], tableData: [] };
+      analysis = { summary: "Analysis generation failed: " + e.message, cards: [], insights: [], tableData: [], vizType: "table" };
     }
 
     const executionTimeMs = Date.now() - startTime;
@@ -9586,7 +9698,7 @@ Rules:
       isInScope: true,
       scopeReason: plan.scopeReason || null,
       reposQueried,
-      sqlGenerated: (plan.queries || []).map((q: any) => ({ repoId: q.repoId, label: q.label, sql: q.sql })),
+      sqlGenerated: generatedSQL.map(q => ({ repoId: q.repoId, label: q.label, sql: q.sql })),
       resultSummary: analysis.summary || null,
       resultData: { queryResults: queryResults.map(r => ({ ...r, rows: r.rows.slice(0, 100) })), analysis },
       resultCards: analysis.cards || [],
@@ -9603,6 +9715,8 @@ Rules:
       tableLabel: analysis.tableLabel,
       tableData: analysis.tableData || [],
       rawQueryResults: queryResults.map(r => ({ label: r.label, rows: r.rows })),
+      generatedSQL,
+      vizType: analysis.vizType || "table",
       executionTimeMs,
     });
   });
