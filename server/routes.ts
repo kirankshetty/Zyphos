@@ -10019,7 +10019,7 @@ async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<an
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
-    options: { encrypt: cfg.ssl ?? true, trustServerCertificate: true },
+    options: { encrypt: true, trustServerCertificate: true },
     connectionTimeout: 15000,
     requestTimeout: 30000,
   };
