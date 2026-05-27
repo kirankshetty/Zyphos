@@ -900,6 +900,84 @@ export const insertCustomAppSchema = createInsertSchema(customApps).omit({ id: t
 export type InsertCustomApp = z.infer<typeof insertCustomAppSchema>;
 export type CustomApp = typeof customApps.$inferSelect;
 
+// ─── Data Analytics ──────────────────────────────────────────────────────────
+export const dataRepositories = pgTable("data_repositories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  dbType: text("db_type").notNull().default("postgresql"),
+  connectionType: text("connection_type").notNull().default("connection_string"),
+  connectionConfig: jsonb("connection_config").$type<Record<string, any>>(),
+  integratorId: varchar("integrator_id"),
+  status: text("status").notNull().default("pending"),
+  scanLog: text("scan_log"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertDataRepositorySchema = createInsertSchema(dataRepositories).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertDataRepository = z.infer<typeof insertDataRepositorySchema>;
+export type DataRepository = typeof dataRepositories.$inferSelect;
+
+export const dataRepositorySchemas = pgTable("data_repository_schemas", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: varchar("repository_id").notNull(),
+  schemaName: text("schema_name").default("public"),
+  tableName: text("table_name").notNull(),
+  tableType: text("table_type").notNull().default("table"),
+  columns: jsonb("columns").$type<Array<{ name: string; type: string; nullable: boolean; isPrimaryKey: boolean; isForeignKey: boolean; references?: string }>>().default([]),
+  aiRelationships: jsonb("ai_relationships").$type<Array<{ relatedTable: string; relationshipType: string; joinColumn: string; relatedColumn: string; confidence: number; reasoning: string }>>().default([]),
+  confirmedRelationships: jsonb("confirmed_relationships").$type<Array<{ relatedTable: string; relationshipType: string; joinColumn: string; relatedColumn: string }>>().default([]),
+  isConfirmed: boolean("is_confirmed").default(false),
+  isIncludedInLake: boolean("is_included_in_lake").default(true),
+  rowEstimate: integer("row_estimate"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertDataRepositorySchemaItemSchema = createInsertSchema(dataRepositorySchemas).omit({ id: true, createdAt: true });
+export type InsertDataRepositorySchemaItem = z.infer<typeof insertDataRepositorySchemaItemSchema>;
+export type DataRepositorySchemaItem = typeof dataRepositorySchemas.$inferSelect;
+
+export const dataLakes = pgTable("data_lakes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: varchar("repository_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  constructionPrompt: text("construction_prompt"),
+  destinationDbType: text("destination_db_type").notNull().default("postgresql"),
+  destinationConfig: jsonb("destination_config").$type<Record<string, any>>(),
+  ddlScript: text("ddl_script"),
+  tableMapping: jsonb("table_mapping").$type<Array<{ sourceTable: string; destinationTable: string; columns: string[] }>>().default([]),
+  status: text("status").notNull().default("draft"),
+  errorMessage: text("error_message"),
+  createdBy: varchar("created_by"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertDataLakeSchema = createInsertSchema(dataLakes).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertDataLake = z.infer<typeof insertDataLakeSchema>;
+export type DataLake = typeof dataLakes.$inferSelect;
+
+export const dataLakeSyncSchedules = pgTable("data_lake_sync_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  lakeId: varchar("lake_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  frequency: text("frequency").notNull().default("daily"),
+  cronExpression: text("cron_expression"),
+  syncMode: text("sync_mode").notNull().default("incremental"),
+  isActive: boolean("is_active").notNull().default(false),
+  lastRunAt: timestamp("last_run_at"),
+  lastRunStatus: text("last_run_status"),
+  lastRunLog: text("last_run_log"),
+  nextRunAt: timestamp("next_run_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertDataLakeSyncScheduleSchema = createInsertSchema(dataLakeSyncSchedules).omit({ id: true, createdAt: true, updatedAt: true, lastRunAt: true, nextRunAt: true });
+export type InsertDataLakeSyncSchedule = z.infer<typeof insertDataLakeSyncScheduleSchema>;
+export type DataLakeSyncSchedule = typeof dataLakeSyncSchedules.$inferSelect;
+
 export const registrationRequests = pgTable("registration_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

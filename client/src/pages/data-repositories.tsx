@@ -1,0 +1,1010 @@
+import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Database, Plus, RefreshCw, Trash2, CheckCircle2, AlertCircle, Clock, Loader2,
+  ChevronRight, ArrowRight, Eye, EyeOff, Pencil, Play, Pause, Link2,
+  Table2, GitMerge, Layers, CalendarClock, ShieldCheck, Wand2, Copy, Check,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription,
+} from "@/components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Separator } from "@/components/ui/separator";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Accordion, AccordionContent, AccordionItem, AccordionTrigger,
+} from "@/components/ui/accordion";
+import type { DataRepository, DataRepositorySchemaItem, DataLake, DataLakeSyncSchedule } from "@shared/schema";
+
+const DB_TYPES = [
+  { value: "postgresql", label: "PostgreSQL" },
+  { value: "mysql", label: "MySQL" },
+  { value: "mssql", label: "SQL Server" },
+  { value: "bigquery", label: "Google BigQuery" },
+  { value: "snowflake", label: "Snowflake" },
+];
+
+const FREQ_OPTIONS = [
+  { value: "hourly", label: "Every Hour" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+];
+
+function statusBadge(status: string) {
+  const map: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
+    pending:    { label: "Pending",    variant: "outline" },
+    connected:  { label: "Connected",  variant: "default" },
+    scanning:   { label: "Scanning…",  variant: "secondary" },
+    scanned:    { label: "Scanned",    variant: "default" },
+    error:      { label: "Error",      variant: "destructive" },
+  };
+  const s = map[status] ?? { label: status, variant: "outline" };
+  return <Badge variant={s.variant} data-testid={`badge-status-${status}`}>{s.label}</Badge>;
+}
+
+function StatusIcon({ status }: { status: string }) {
+  if (status === "connected" || status === "scanned") return <CheckCircle2 className="w-4 h-4 text-green-500" />;
+  if (status === "error") return <AlertCircle className="w-4 h-4 text-destructive" />;
+  if (status === "scanning") return <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />;
+  return <Clock className="w-4 h-4 text-muted-foreground" />;
+}
+
+// ── Add Repository Dialog ──────────────────────────────────────────────────────
+function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { toast } = useToast();
+  const [form, setForm] = useState({
+    name: "", description: "", dbType: "postgresql",
+    connectionType: "connection_string",
+    host: "", port: "5432", database: "", user: "", password: "", ssl: false,
+    aiPrompt: "",
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [aiMode, setAiMode] = useState(false);
+  const [parsingAi, setParsingAi] = useState(false);
+
+  const createMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", "/api/data-repositories", data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Repository created", description: "Configure and test the connection." });
+      onClose();
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const parseWithAI = async () => {
+    setParsingAi(true);
+    try {
+      const res = await apiRequest("POST", "/api/data-repositories/parse-connection", { prompt: form.aiPrompt });
+      const data = await res.json();
+      if (data.config) {
+        setForm(prev => ({
+          ...prev,
+          host: data.config.host || prev.host,
+          port: data.config.port ? String(data.config.port) : prev.port,
+          database: data.config.database || prev.database,
+          user: data.config.user || prev.user,
+          password: data.config.password || prev.password,
+          ssl: data.config.ssl ?? prev.ssl,
+        }));
+        setAiMode(false);
+        toast({ title: "Connection parsed", description: "Review and confirm the extracted details." });
+      }
+    } catch (e: any) {
+      toast({ title: "AI parse failed", description: e.message, variant: "destructive" });
+    } finally {
+      setParsingAi(false);
+    }
+  };
+
+  const handleSubmit = () => {
+    if (!form.name) return toast({ title: "Name is required", variant: "destructive" });
+    createMutation.mutate({
+      name: form.name,
+      description: form.description,
+      dbType: form.dbType,
+      connectionType: "connection_string",
+      connectionConfig: {
+        host: form.host, port: form.port, database: form.database,
+        user: form.user, password: form.password, ssl: form.ssl,
+      },
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-lg" data-testid="dialog-add-repository">
+        <DialogHeader>
+          <DialogTitle>Connect Data Source</DialogTitle>
+          <DialogDescription>Add a database connection to start building a data lake.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 py-2">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Repository Name</Label>
+              <Input
+                data-testid="input-repo-name"
+                placeholder="e.g. Production CRM"
+                value={form.name}
+                onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Database Type</Label>
+              <Select value={form.dbType} onValueChange={v => setForm(p => ({ ...p, dbType: v }))}>
+                <SelectTrigger data-testid="select-db-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DB_TYPES.map(t => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Description (optional)</Label>
+            <Input
+              data-testid="input-repo-description"
+              placeholder="What data does this source contain?"
+              value={form.description}
+              onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
+            />
+          </div>
+          <Separator />
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Connection Details</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setAiMode(!aiMode)}
+              data-testid="button-toggle-ai-mode"
+            >
+              <Wand2 className="w-3.5 h-3.5 mr-1.5" />
+              {aiMode ? "Manual entry" : "Generate with AI"}
+            </Button>
+          </div>
+          {aiMode ? (
+            <div className="space-y-2">
+              <Textarea
+                data-testid="textarea-ai-connection-prompt"
+                placeholder='e.g. "Connect to PostgreSQL at db.example.com:5432, database analytics_db, user admin, password secret123"'
+                rows={3}
+                value={form.aiPrompt}
+                onChange={e => setForm(p => ({ ...p, aiPrompt: e.target.value }))}
+              />
+              <Button
+                size="sm"
+                onClick={parseWithAI}
+                disabled={!form.aiPrompt || parsingAi}
+                data-testid="button-parse-ai-connection"
+              >
+                {parsingAi ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Parsing…</> : <><Wand2 className="w-3.5 h-3.5 mr-1.5" />Parse Connection</>}
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5 col-span-2">
+                <Label>Host</Label>
+                <Input data-testid="input-db-host" placeholder="db.example.com" value={form.host} onChange={e => setForm(p => ({ ...p, host: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Port</Label>
+                <Input data-testid="input-db-port" placeholder="5432" value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Database</Label>
+                <Input data-testid="input-db-name" placeholder="mydb" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Username</Label>
+                <Input data-testid="input-db-user" placeholder="postgres" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Password</Label>
+                <div className="relative">
+                  <Input
+                    data-testid="input-db-password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="••••••••"
+                    value={form.password}
+                    onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+                  />
+                  <button type="button" className="absolute right-2.5 top-2.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 col-span-2">
+                <Switch
+                  id="ssl-toggle"
+                  data-testid="switch-ssl"
+                  checked={form.ssl}
+                  onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
+                />
+                <Label htmlFor="ssl-toggle">Enable SSL</Label>
+              </div>
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={handleSubmit} disabled={createMutation.isPending} data-testid="button-create-repository">
+            {createMutation.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Creating…</> : "Create Repository"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Schema Viewer & HITL Relationship Editor ───────────────────────────────────
+function SchemaTab({ repo }: { repo: DataRepository }) {
+  const { toast } = useToast();
+  const { data: schemas = [], isLoading } = useQuery<DataRepositorySchemaItem[]>({
+    queryKey: ["/api/data-repositories", repo.id, "schemas"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-repositories/${repo.id}/schemas`, { credentials: "include" });
+      return res.json();
+    },
+    enabled: !!repo.id,
+  });
+
+  const scanMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/scan`, {});
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "schemas"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Scan complete", description: `Discovered ${data.tableCount} tables/views.` });
+    },
+    onError: (err: any) => toast({ title: "Scan failed", description: err.message, variant: "destructive" }),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/test-connection`, {});
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Connection successful", description: `Connected to ${data.database}` });
+    },
+    onError: (err: any) => toast({ title: "Connection failed", description: err.message, variant: "destructive" }),
+  });
+
+  const updateSchemaMutation = useMutation({
+    mutationFn: async ({ schemaId, data }: { schemaId: string; data: any }) => {
+      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}/schemas/${schemaId}`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "schemas"] });
+      toast({ title: "Schema updated" });
+    },
+  });
+
+  const canScan = repo.status === "connected" || repo.status === "scanned";
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-muted-foreground">
+          {schemas.length > 0
+            ? `${schemas.length} tables/views discovered`
+            : "No schema discovered yet. Test connection then run a scan."}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => testMutation.mutate()}
+            disabled={testMutation.isPending}
+            data-testid="button-test-connection"
+          >
+            {testMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Link2 className="w-3.5 h-3.5 mr-1.5" />}
+            Test Connection
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => scanMutation.mutate()}
+            disabled={!canScan || scanMutation.isPending || repo.status === "scanning"}
+            data-testid="button-run-scan"
+          >
+            {scanMutation.isPending || repo.status === "scanning"
+              ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Scanning…</>
+              : <><RefreshCw className="w-3.5 h-3.5 mr-1.5" />Run AI Scan</>}
+          </Button>
+        </div>
+      </div>
+
+      {repo.scanLog && (
+        <div className="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground font-mono">{repo.scanLog}</div>
+      )}
+
+      {isLoading ? (
+        <div className="flex items-center justify-center h-32">
+          <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+        </div>
+      ) : schemas.length === 0 ? (
+        <div className="rounded-lg border border-dashed flex items-center justify-center h-40 text-muted-foreground text-sm">
+          Run an AI scan to discover tables and relationships
+        </div>
+      ) : (
+        <Accordion type="multiple" className="space-y-1">
+          {schemas.map((schema) => (
+            <AccordionItem key={schema.id} value={schema.id} className="border rounded-lg px-3" data-testid={`schema-table-${schema.tableName}`}>
+              <AccordionTrigger className="hover:no-underline py-2.5">
+                <div className="flex items-center gap-2 text-sm">
+                  <Table2 className="w-3.5 h-3.5 text-muted-foreground" />
+                  <span className="font-medium">{schema.tableName}</span>
+                  <Badge variant="outline" className="text-xs py-0 px-1.5">{schema.tableType}</Badge>
+                  {schema.rowEstimate != null && (
+                    <span className="text-xs text-muted-foreground">{schema.rowEstimate.toLocaleString()} rows</span>
+                  )}
+                  <div className="ml-auto flex items-center gap-2 mr-2">
+                    {schema.isConfirmed && <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />}
+                    <span className="text-xs text-muted-foreground">
+                      {(schema.columns as any[]).length} cols
+                    </span>
+                  </div>
+                </div>
+              </AccordionTrigger>
+              <AccordionContent className="pb-3">
+                <div className="space-y-3">
+                  {/* Columns */}
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground mb-1.5">Columns</div>
+                    <div className="grid grid-cols-1 gap-0.5">
+                      {(schema.columns as any[]).map((col) => (
+                        <div key={col.name} className="flex items-center gap-2 text-xs py-0.5 px-1.5 rounded hover:bg-muted/50">
+                          <span className="font-mono font-medium w-32 truncate">{col.name}</span>
+                          <span className="text-muted-foreground">{col.type}</span>
+                          <div className="flex items-center gap-1 ml-auto">
+                            {col.isPrimaryKey && <Badge variant="outline" className="text-[10px] py-0 px-1">PK</Badge>}
+                            {col.isForeignKey && <Badge variant="outline" className="text-[10px] py-0 px-1">FK</Badge>}
+                            {!col.nullable && <span className="text-[10px] text-muted-foreground">NOT NULL</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* AI Relationships */}
+                  {(schema.aiRelationships as any[]).length > 0 && (
+                    <div>
+                      <div className="text-xs font-medium text-muted-foreground mb-1.5 flex items-center gap-1.5">
+                        <GitMerge className="w-3 h-3" />
+                        AI-Identified Relationships
+                      </div>
+                      <div className="space-y-1">
+                        {(schema.aiRelationships as any[]).map((rel, i) => (
+                          <div key={i} className="flex items-center gap-2 text-xs bg-muted/40 rounded px-2 py-1.5">
+                            <span className="font-mono">{schema.tableName}.{rel.joinColumn}</span>
+                            <ArrowRight className="w-3 h-3 text-muted-foreground shrink-0" />
+                            <span className="font-mono">{rel.relatedTable}.{rel.relatedColumn}</span>
+                            <Badge variant="secondary" className="text-[10px] py-0 px-1 ml-auto">{rel.relationshipType}</Badge>
+                            <span className="text-muted-foreground">{Math.round(rel.confidence * 100)}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* HITL Actions */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <Switch
+                        id={`include-${schema.id}`}
+                        data-testid={`switch-include-${schema.id}`}
+                        checked={schema.isIncludedInLake ?? true}
+                        onCheckedChange={(v) => updateSchemaMutation.mutate({ schemaId: schema.id, data: { isIncludedInLake: v } })}
+                      />
+                      <Label htmlFor={`include-${schema.id}`} className="text-xs cursor-pointer">Include in Data Lake</Label>
+                    </div>
+                    <div className="ml-auto">
+                      <Button
+                        size="sm"
+                        variant={schema.isConfirmed ? "outline" : "default"}
+                        className="h-7 text-xs"
+                        onClick={() => updateSchemaMutation.mutate({ schemaId: schema.id, data: { isConfirmed: !schema.isConfirmed, confirmedRelationships: schema.aiRelationships } })}
+                        data-testid={`button-confirm-schema-${schema.id}`}
+                      >
+                        {schema.isConfirmed ? <><CheckCircle2 className="w-3 h-3 mr-1" />Confirmed</> : <><CheckCircle2 className="w-3 h-3 mr-1" />Confirm Schema</>}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          ))}
+        </Accordion>
+      )}
+    </div>
+  );
+}
+
+// ── Data Lake Tab ──────────────────────────────────────────────────────────────
+function DataLakeTab({ repo }: { repo: DataRepository }) {
+  const { toast } = useToast();
+  const [showAddLake, setShowAddLake] = useState(false);
+  const [lakeForm, setLakeForm] = useState({
+    name: "", description: "", constructionPrompt: "",
+    destinationDbType: "postgresql",
+    host: "", port: "5432", database: "", user: "", password: "", ssl: false,
+  });
+  const [showPassword, setShowPassword] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const { data: lakes = [], isLoading } = useQuery<DataLake[]>({
+    queryKey: ["/api/data-repositories", repo.id, "data-lakes"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-repositories/${repo.id}/data-lakes`, { credentials: "include" });
+      return res.json();
+    },
+  });
+
+  const createLakeMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/data-lakes`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "data-lakes"] });
+      toast({ title: "Data Lake created" });
+      setShowAddLake(false);
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const generateDDLMutation = useMutation({
+    mutationFn: async (lakeId: string) => {
+      const res = await apiRequest("POST", `/api/data-lakes/${lakeId}/generate-ddl`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "data-lakes"] });
+      toast({ title: "DDL Generated", description: "Review and deploy the data lake." });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const constructMutation = useMutation({
+    mutationFn: async (lakeId: string) => {
+      const res = await apiRequest("POST", `/api/data-lakes/${lakeId}/construct`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "data-lakes"] });
+      toast({ title: "Data Lake deployed", description: "Tables created on destination." });
+    },
+    onError: (err: any) => toast({ title: "Deployment failed", description: err.message, variant: "destructive" }),
+  });
+
+  const copyDDL = (ddl: string, id: string) => {
+    navigator.clipboard.writeText(ddl);
+    setCopied(id);
+    setTimeout(() => setCopied(null), 2000);
+  };
+
+  const handleCreateLake = () => {
+    if (!lakeForm.name) return toast({ title: "Name is required", variant: "destructive" });
+    createLakeMutation.mutate({
+      name: lakeForm.name,
+      description: lakeForm.description,
+      constructionPrompt: lakeForm.constructionPrompt,
+      destinationDbType: lakeForm.destinationDbType,
+      destinationConfig: {
+        host: lakeForm.host, port: lakeForm.port, database: lakeForm.database,
+        user: lakeForm.user, password: lakeForm.password, ssl: lakeForm.ssl,
+      },
+    });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-muted-foreground">
+          {lakes.length > 0 ? `${lakes.length} data lake(s)` : "No data lakes configured yet."}
+        </div>
+        <Button size="sm" onClick={() => setShowAddLake(true)} data-testid="button-add-data-lake">
+          <Plus className="w-3.5 h-3.5 mr-1.5" />
+          New Data Lake
+        </Button>
+      </div>
+
+      {showAddLake && (
+        <Card className="border-primary/30">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm">Configure Data Lake</CardTitle>
+            <CardDescription className="text-xs">Define where the data lake will be built and what it should contain.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">Lake Name</Label>
+                <Input data-testid="input-lake-name" placeholder="e.g. Analytics Lake" className="h-8 text-sm" value={lakeForm.name} onChange={e => setLakeForm(p => ({ ...p, name: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Destination DB Type</Label>
+                <Select value={lakeForm.destinationDbType} onValueChange={v => setLakeForm(p => ({ ...p, destinationDbType: v }))}>
+                  <SelectTrigger className="h-8 text-sm" data-testid="select-destination-db-type"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {DB_TYPES.map(t => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">AI Construction Prompt (optional)</Label>
+              <Textarea
+                data-testid="textarea-lake-prompt"
+                className="text-sm"
+                rows={2}
+                placeholder='e.g. "Build a data lake optimized for customer behaviour analytics, with daily partitioning."'
+                value={lakeForm.constructionPrompt}
+                onChange={e => setLakeForm(p => ({ ...p, constructionPrompt: e.target.value }))}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5 col-span-2">
+                <Label className="text-xs">Destination Host</Label>
+                <Input data-testid="input-dest-host" className="h-8 text-sm" placeholder="dest-db.example.com" value={lakeForm.host} onChange={e => setLakeForm(p => ({ ...p, host: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Port</Label>
+                <Input data-testid="input-dest-port" className="h-8 text-sm" placeholder="5432" value={lakeForm.port} onChange={e => setLakeForm(p => ({ ...p, port: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Database</Label>
+                <Input data-testid="input-dest-database" className="h-8 text-sm" placeholder="analytics_lake" value={lakeForm.database} onChange={e => setLakeForm(p => ({ ...p, database: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Username</Label>
+                <Input data-testid="input-dest-user" className="h-8 text-sm" placeholder="postgres" value={lakeForm.user} onChange={e => setLakeForm(p => ({ ...p, user: e.target.value }))} />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Password</Label>
+                <div className="relative">
+                  <Input
+                    data-testid="input-dest-password"
+                    className="h-8 text-sm"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="••••••••"
+                    value={lakeForm.password}
+                    onChange={e => setLakeForm(p => ({ ...p, password: e.target.value }))}
+                  />
+                  <button type="button" className="absolute right-2 top-1.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
+                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button size="sm" onClick={handleCreateLake} disabled={createLakeMutation.isPending} data-testid="button-save-lake">
+                {createLakeMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
+                Save Lake
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setShowAddLake(false)}>Cancel</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {isLoading ? (
+        <div className="flex items-center justify-center h-24"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>
+      ) : (
+        <div className="space-y-3">
+          {lakes.map((lake) => (
+            <Card key={lake.id} data-testid={`card-lake-${lake.id}`}>
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-muted-foreground" />
+                    <CardTitle className="text-sm">{lake.name}</CardTitle>
+                    {statusBadge(lake.status)}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {!lake.ddlScript && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => generateDDLMutation.mutate(lake.id)}
+                        disabled={generateDDLMutation.isPending}
+                        data-testid={`button-generate-ddl-${lake.id}`}
+                      >
+                        {generateDDLMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Wand2 className="w-3 h-3 mr-1" />}
+                        Generate DDL
+                      </Button>
+                    )}
+                    {lake.ddlScript && lake.status !== "active" && (
+                      <Button
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => constructMutation.mutate(lake.id)}
+                        disabled={constructMutation.isPending}
+                        data-testid={`button-deploy-lake-${lake.id}`}
+                      >
+                        {constructMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+                        Deploy
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+              {lake.ddlScript && (
+                <CardContent className="pb-3">
+                  <div className="relative">
+                    <pre className="text-xs bg-muted/50 rounded p-3 overflow-x-auto max-h-40 font-mono whitespace-pre-wrap">
+                      {lake.ddlScript}
+                    </pre>
+                    <button
+                      className="absolute top-2 right-2 p-1 rounded bg-background border"
+                      onClick={() => copyDDL(lake.ddlScript!, lake.id)}
+                      data-testid={`button-copy-ddl-${lake.id}`}
+                    >
+                      {copied === lake.id ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
+                    </button>
+                  </div>
+                  {lake.errorMessage && (
+                    <div className="mt-2 text-xs text-destructive bg-destructive/10 rounded p-2">{lake.errorMessage}</div>
+                  )}
+                </CardContent>
+              )}
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Sync Scheduler Tab ─────────────────────────────────────────────────────────
+function SyncTab({ repo }: { repo: DataRepository }) {
+  const { toast } = useToast();
+  const { data: lakes = [] } = useQuery<DataLake[]>({
+    queryKey: ["/api/data-repositories", repo.id, "data-lakes"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-repositories/${repo.id}/data-lakes`, { credentials: "include" });
+      return res.json();
+    },
+  });
+
+  const [selectedLake, setSelectedLake] = useState<string>("");
+  const [scheduleForm, setScheduleForm] = useState({ frequency: "daily", syncMode: "incremental", isActive: false });
+
+  const activeLakes = lakes.filter(l => l.status === "active");
+
+  const { data: schedules = [] } = useQuery<DataLakeSyncSchedule[]>({
+    queryKey: ["/api/data-lakes", selectedLake, "sync-schedules"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-lakes/${selectedLake}/sync-schedules`, { credentials: "include" });
+      return res.json();
+    },
+    enabled: !!selectedLake,
+  });
+
+  const createScheduleMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const res = await apiRequest("POST", `/api/data-lakes/${selectedLake}/sync-schedules`, data);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-lakes", selectedLake, "sync-schedules"] });
+      toast({ title: "Sync schedule created" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const toggleScheduleMutation = useMutation({
+    mutationFn: async ({ lakeId, scheduleId, isActive }: { lakeId: string; scheduleId: string; isActive: boolean }) => {
+      const res = await apiRequest("PUT", `/api/data-lakes/${lakeId}/sync-schedules/${scheduleId}`, { isActive });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-lakes", selectedLake, "sync-schedules"] });
+    },
+  });
+
+  if (activeLakes.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed flex items-center justify-center h-40 text-muted-foreground text-sm text-center p-6">
+        No active data lakes. Deploy a data lake first to configure sync scheduling.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <Label>Select Data Lake</Label>
+        <Select value={selectedLake} onValueChange={setSelectedLake}>
+          <SelectTrigger data-testid="select-sync-lake"><SelectValue placeholder="Choose a data lake…" /></SelectTrigger>
+          <SelectContent>
+            {activeLakes.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {selectedLake && (
+        <>
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">New Sync Schedule</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Frequency</Label>
+                  <Select value={scheduleForm.frequency} onValueChange={v => setScheduleForm(p => ({ ...p, frequency: v }))}>
+                    <SelectTrigger className="h-8 text-sm" data-testid="select-frequency"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {FREQ_OPTIONS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Sync Mode</Label>
+                  <Select value={scheduleForm.syncMode} onValueChange={v => setScheduleForm(p => ({ ...p, syncMode: v }))}>
+                    <SelectTrigger className="h-8 text-sm" data-testid="select-sync-mode"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="full">Full Replace</SelectItem>
+                      <SelectItem value="incremental">Incremental</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="schedule-active"
+                  data-testid="switch-schedule-active"
+                  checked={scheduleForm.isActive}
+                  onCheckedChange={v => setScheduleForm(p => ({ ...p, isActive: v }))}
+                />
+                <Label htmlFor="schedule-active" className="text-xs cursor-pointer">Activate immediately</Label>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => createScheduleMutation.mutate(scheduleForm)}
+                disabled={createScheduleMutation.isPending}
+                data-testid="button-create-schedule"
+              >
+                {createScheduleMutation.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <CalendarClock className="w-3.5 h-3.5 mr-1" />}
+                Create Schedule
+              </Button>
+            </CardContent>
+          </Card>
+
+          {schedules.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">Active Schedules</div>
+              {schedules.map((sch) => (
+                <div key={sch.id} className="flex items-center justify-between rounded-lg border px-3 py-2.5" data-testid={`row-schedule-${sch.id}`}>
+                  <div className="flex items-center gap-3">
+                    <CalendarClock className="w-4 h-4 text-muted-foreground" />
+                    <div>
+                      <div className="text-sm font-medium capitalize">{sch.frequency} • {sch.syncMode}</div>
+                      {sch.lastRunAt && (
+                        <div className="text-xs text-muted-foreground">
+                          Last run: {new Date(sch.lastRunAt).toLocaleString()} — {sch.lastRunStatus}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <Switch
+                    data-testid={`switch-toggle-schedule-${sch.id}`}
+                    checked={sch.isActive}
+                    onCheckedChange={(v) => toggleScheduleMutation.mutate({ lakeId: selectedLake, scheduleId: sch.id, isActive: v })}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Access Management Tab ──────────────────────────────────────────────────────
+function AccessTab({ repo }: { repo: DataRepository }) {
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-40 text-muted-foreground text-sm text-center gap-2">
+        <ShieldCheck className="w-6 h-6" />
+        <p>Table-level access control is managed via <strong>Access Control</strong> in the Administration menu.</p>
+        <p className="text-xs">Use Resource Access Mappings with resource type "data-table" and the repository ID.</p>
+      </div>
+    </div>
+  );
+}
+
+// ── Repository Detail Sheet ────────────────────────────────────────────────────
+function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () => void }) {
+  const [activeTab, setActiveTab] = useState("schema");
+
+  return (
+    <Sheet open onOpenChange={onClose}>
+      <SheetContent className="w-full sm:max-w-2xl overflow-hidden flex flex-col" data-testid="sheet-repository-detail">
+        <SheetHeader className="pb-4">
+          <div className="flex items-center gap-2">
+            <StatusIcon status={repo.status} />
+            <SheetTitle>{repo.name}</SheetTitle>
+            {statusBadge(repo.status)}
+          </div>
+          <SheetDescription>{repo.description || `${repo.dbType} data source`}</SheetDescription>
+        </SheetHeader>
+        <ScrollArea className="flex-1">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full">
+            <TabsList className="mb-4" data-testid="tabs-repo-detail">
+              <TabsTrigger value="schema" data-testid="tab-schema">
+                <Table2 className="w-3.5 h-3.5 mr-1.5" />Schema
+              </TabsTrigger>
+              <TabsTrigger value="lake" data-testid="tab-lake">
+                <Layers className="w-3.5 h-3.5 mr-1.5" />Data Lake
+              </TabsTrigger>
+              <TabsTrigger value="sync" data-testid="tab-sync">
+                <CalendarClock className="w-3.5 h-3.5 mr-1.5" />Sync
+              </TabsTrigger>
+              <TabsTrigger value="access" data-testid="tab-access">
+                <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />Access
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="schema" className="pr-4">
+              <SchemaTab repo={repo} />
+            </TabsContent>
+            <TabsContent value="lake" className="pr-4">
+              <DataLakeTab repo={repo} />
+            </TabsContent>
+            <TabsContent value="sync" className="pr-4">
+              <SyncTab repo={repo} />
+            </TabsContent>
+            <TabsContent value="access" className="pr-4">
+              <AccessTab repo={repo} />
+            </TabsContent>
+          </Tabs>
+        </ScrollArea>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// ── Main Page ──────────────────────────────────────────────────────────────────
+export default function DataRepositoriesPage() {
+  const { toast } = useToast();
+  const [showAdd, setShowAdd] = useState(false);
+  const [selectedRepo, setSelectedRepo] = useState<DataRepository | null>(null);
+
+  const { data: repos = [], isLoading } = useQuery<DataRepository[]>({
+    queryKey: ["/api/data-repositories"],
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/data-repositories/${id}`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      if (selectedRepo) setSelectedRepo(null);
+      toast({ title: "Repository removed" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Data Repositories</h1>
+          <p className="text-muted-foreground mt-1">
+            Connect database sources, discover schemas with AI, and build data lakes.
+          </p>
+        </div>
+        <Button onClick={() => setShowAdd(true)} data-testid="button-add-repository">
+          <Plus className="w-4 h-4 mr-2" />
+          Connect Source
+        </Button>
+      </div>
+
+      {/* Workflow steps banner */}
+      <div className="flex items-center gap-1 text-xs text-muted-foreground overflow-x-auto pb-1">
+        {["Connect Source", "Test Connection", "AI Schema Scan", "Review Relationships", "Build Data Lake", "Configure Sync", "Manage Access"].map((step, i) => (
+          <div key={step} className="flex items-center gap-1 shrink-0">
+            <span className="flex items-center gap-1 bg-muted/60 rounded px-2 py-1">
+              <span className="font-medium text-foreground/70">{i + 1}.</span> {step}
+            </span>
+            {i < 6 && <ChevronRight className="w-3 h-3 shrink-0" />}
+          </div>
+        ))}
+      </div>
+
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map(i => (
+            <div key={i} className="h-32 rounded-lg bg-muted/40 animate-pulse" />
+          ))}
+        </div>
+      ) : repos.length === 0 ? (
+        <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-64 gap-4 text-center">
+          <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
+            <Database className="w-7 h-7 text-muted-foreground" />
+          </div>
+          <div>
+            <h3 className="font-semibold">No repositories connected</h3>
+            <p className="text-sm text-muted-foreground mt-1">
+              Connect a database source to start building your data lake.
+            </p>
+          </div>
+          <Button onClick={() => setShowAdd(true)} data-testid="button-first-repository">
+            <Plus className="w-4 h-4 mr-2" />
+            Connect First Source
+          </Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {repos.map((repo) => (
+            <Card
+              key={repo.id}
+              className="cursor-pointer hover:border-primary/40 transition-colors"
+              onClick={() => setSelectedRepo(repo)}
+              data-testid={`card-repo-${repo.id}`}
+            >
+              <CardHeader className="pb-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <StatusIcon status={repo.status} />
+                    <CardTitle className="text-sm truncate">{repo.name}</CardTitle>
+                  </div>
+                  {statusBadge(repo.status)}
+                </div>
+                {repo.description && (
+                  <CardDescription className="text-xs line-clamp-2">{repo.description}</CardDescription>
+                )}
+              </CardHeader>
+              <CardContent className="pt-0">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Database className="w-3 h-3" />
+                    <span className="capitalize">{repo.dbType}</span>
+                    <span>·</span>
+                    <span>{repo.connectionType === "connection_string" ? "Direct" : "Integrator"}</span>
+                  </div>
+                  <button
+                    className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
+                    onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(repo.id); }}
+                    data-testid={`button-delete-repo-${repo.id}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <AddRepositoryDialog open={showAdd} onClose={() => setShowAdd(false)} />
+      {selectedRepo && <RepositorySheet repo={selectedRepo} onClose={() => setSelectedRepo(null)} />}
+    </div>
+  );
+}

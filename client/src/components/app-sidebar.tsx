@@ -37,6 +37,7 @@ import {
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
   Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers, Palette,
+  Database, LineChart,
 } from "lucide-react";
 import type { CustomApp, Company } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
@@ -406,6 +407,44 @@ export function AppSidebar() {
                   </SidebarMenuItem>
                 );
               })}
+              {/* Data Analytics sub-section */}
+              <Collapsible
+                defaultOpen={location.startsWith("/data-repositories") || location.startsWith("/data-insights")}
+                className="group/collapsible"
+              >
+                <SidebarMenuItem>
+                  <CollapsibleTrigger asChild>
+                    <SidebarMenuButton
+                      isActive={location.startsWith("/data-repositories") || location.startsWith("/data-insights")}
+                      data-testid="nav-data-analytics"
+                    >
+                      <Database className="w-4 h-4" />
+                      <span>Data Analytics</span>
+                      <ChevronRight className="ml-auto w-4 h-4 transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                    </SidebarMenuButton>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <SidebarMenuSub>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton asChild isActive={location.startsWith("/data-repositories")} data-testid="nav-data-repositories">
+                          <Link href="/data-repositories">
+                            <Database className="w-3 h-3" />
+                            <span>Data Repositories</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton asChild isActive={location.startsWith("/data-insights")} data-testid="nav-data-insights">
+                          <Link href="/data-insights">
+                            <LineChart className="w-3 h-3" />
+                            <span>Data Insights</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    </SidebarMenuSub>
+                  </CollapsibleContent>
+                </SidebarMenuItem>
+              </Collapsible>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

@@ -11,6 +11,11 @@ import {
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
   customApps,
+  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules,
+  type DataRepository, type InsertDataRepository,
+  type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
+  type DataLake, type InsertDataLake,
+  type DataLakeSyncSchedule, type InsertDataLakeSyncSchedule,
   type PricingConfig, type InsertPricingConfig,
   type CustomApp, type InsertCustomApp,
   integrationFolders, integrations, integrationLogs,
@@ -1404,6 +1409,89 @@ export class DatabaseStorage implements IStorage {
 
   async deleteCustomApp(id: string): Promise<void> {
     await db.delete(customApps).where(eq(customApps.id, id));
+  }
+
+  // ── Data Repositories ─────────────────────────────────────────────────────
+
+  async getDataRepositories(companyId: string): Promise<DataRepository[]> {
+    return db.select().from(dataRepositories).where(eq(dataRepositories.companyId, companyId)).orderBy(desc(dataRepositories.createdAt));
+  }
+
+  async getDataRepository(id: string): Promise<DataRepository | undefined> {
+    const [row] = await db.select().from(dataRepositories).where(eq(dataRepositories.id, id));
+    return row;
+  }
+
+  async createDataRepository(data: InsertDataRepository): Promise<DataRepository> {
+    const [row] = await db.insert(dataRepositories).values(data).returning();
+    return row;
+  }
+
+  async updateDataRepository(id: string, data: Partial<InsertDataRepository>): Promise<DataRepository | undefined> {
+    const [row] = await db.update(dataRepositories).set({ ...data, updatedAt: new Date() }).where(eq(dataRepositories.id, id)).returning();
+    return row;
+  }
+
+  async deleteDataRepository(id: string): Promise<void> {
+    await db.delete(dataRepositorySchemas).where(eq(dataRepositorySchemas.repositoryId, id));
+    await db.delete(dataRepositories).where(eq(dataRepositories.id, id));
+  }
+
+  // ── Data Repository Schemas ───────────────────────────────────────────────
+
+  async getDataRepositorySchemas(repositoryId: string): Promise<DataRepositorySchemaItem[]> {
+    return db.select().from(dataRepositorySchemas).where(eq(dataRepositorySchemas.repositoryId, repositoryId)).orderBy(dataRepositorySchemas.tableName);
+  }
+
+  async upsertDataRepositorySchemaItem(data: InsertDataRepositorySchemaItem): Promise<DataRepositorySchemaItem> {
+    const [row] = await db.insert(dataRepositorySchemas).values(data).returning();
+    return row;
+  }
+
+  async updateDataRepositorySchemaItem(id: string, data: Partial<InsertDataRepositorySchemaItem>): Promise<DataRepositorySchemaItem | undefined> {
+    const [row] = await db.update(dataRepositorySchemas).set(data).where(eq(dataRepositorySchemas.id, id)).returning();
+    return row;
+  }
+
+  async deleteDataRepositorySchemas(repositoryId: string): Promise<void> {
+    await db.delete(dataRepositorySchemas).where(eq(dataRepositorySchemas.repositoryId, repositoryId));
+  }
+
+  // ── Data Lakes ────────────────────────────────────────────────────────────
+
+  async getDataLakes(repositoryId: string): Promise<DataLake[]> {
+    return db.select().from(dataLakes).where(eq(dataLakes.repositoryId, repositoryId)).orderBy(desc(dataLakes.createdAt));
+  }
+
+  async getDataLake(id: string): Promise<DataLake | undefined> {
+    const [row] = await db.select().from(dataLakes).where(eq(dataLakes.id, id));
+    return row;
+  }
+
+  async createDataLake(data: InsertDataLake): Promise<DataLake> {
+    const [row] = await db.insert(dataLakes).values(data).returning();
+    return row;
+  }
+
+  async updateDataLake(id: string, data: Partial<InsertDataLake>): Promise<DataLake | undefined> {
+    const [row] = await db.update(dataLakes).set({ ...data, updatedAt: new Date() }).where(eq(dataLakes.id, id)).returning();
+    return row;
+  }
+
+  // ── Data Lake Sync Schedules ──────────────────────────────────────────────
+
+  async getDataLakeSyncSchedules(lakeId: string): Promise<DataLakeSyncSchedule[]> {
+    return db.select().from(dataLakeSyncSchedules).where(eq(dataLakeSyncSchedules.lakeId, lakeId)).orderBy(desc(dataLakeSyncSchedules.createdAt));
+  }
+
+  async createDataLakeSyncSchedule(data: InsertDataLakeSyncSchedule): Promise<DataLakeSyncSchedule> {
+    const [row] = await db.insert(dataLakeSyncSchedules).values(data).returning();
+    return row;
+  }
+
+  async updateDataLakeSyncSchedule(id: string, data: Partial<InsertDataLakeSyncSchedule>): Promise<DataLakeSyncSchedule | undefined> {
+    const [row] = await db.update(dataLakeSyncSchedules).set({ ...data, updatedAt: new Date() }).where(eq(dataLakeSyncSchedules.id, id)).returning();
+    return row;
   }
 }
 

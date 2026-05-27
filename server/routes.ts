@@ -8968,6 +8968,357 @@ Rules:
     }
   });
 
+  // ── Data Analytics: Repositories ─────────────────────────────────────────
+
+  app.get("/api/data-repositories", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const repos = await storage.getDataRepositories(companyId!);
+    res.json(repos);
+  });
+
+  app.post("/api/data-repositories", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const platformUser = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
+    const repo = await storage.createDataRepository({
+      ...req.body,
+      companyId: companyId!,
+      createdBy: platformUser?.id,
+      status: "pending",
+    });
+    res.json(repo);
+  });
+
+  app.get("/api/data-repositories/:id", requireAdmin, async (req, res) => {
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    res.json(repo);
+  });
+
+  app.put("/api/data-repositories/:id", requireAdmin, async (req, res) => {
+    const repo = await storage.updateDataRepository(req.params.id, req.body);
+    res.json(repo);
+  });
+
+  app.delete("/api/data-repositories/:id", requireAdmin, async (req, res) => {
+    await storage.deleteDataRepository(req.params.id);
+    res.json({ success: true });
+  });
+
+  // Test connection
+  app.post("/api/data-repositories/:id/test-connection", requireAdmin, async (req, res) => {
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    if (repo.dbType !== "postgresql") {
+      return res.status(400).json({ message: `DB type '${repo.dbType}' is not yet supported for direct connection. Please use an Integrator.` });
+    }
+    const cfg = repo.connectionConfig || {};
+    try {
+      const rows = await queryExternalDb(cfg, "SELECT current_database() AS db, version() AS version");
+      await storage.updateDataRepository(repo.id, { status: "connected" });
+      res.json({ success: true, database: rows[0]?.db, version: rows[0]?.version });
+    } catch (err: any) {
+      await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+      res.status(400).json({ success: false, message: err.message });
+    }
+  });
+
+  // AI prompt → parse connection config
+  app.post("/api/data-repositories/parse-connection", requireAdmin, async (req, res) => {
+    const { prompt } = req.body;
+    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+    const openai = getOpenAIClient();
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o",
+      temperature: 0.1,
+      messages: [
+        {
+          role: "system",
+          content: `You are a database connection string parser. Extract connection details from natural language and return a JSON object with fields: host, port, database, user, password, ssl (boolean). If a field is not mentioned, omit it. Return ONLY valid JSON.`,
+        },
+        { role: "user", content: prompt },
+      ],
+    });
+    const raw = completion.choices[0]?.message?.content || "{}";
+    try {
+      const parsed = JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim());
+      res.json({ config: parsed });
+    } catch {
+      res.json({ config: {}, raw });
+    }
+  });
+
+  // Scan schemas from external DB
+  app.post("/api/data-repositories/:id/scan", requireAdmin, async (req, res) => {
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    if (repo.dbType !== "postgresql") {
+      return res.status(400).json({ message: `Scanning not yet supported for '${repo.dbType}'.` });
+    }
+    const cfg = repo.connectionConfig || {};
+    await storage.updateDataRepository(repo.id, { status: "scanning" });
+
+    try {
+      // 1. Fetch tables + views
+      const tablesRows = await queryExternalDb(cfg, `
+        SELECT table_name, table_type, table_schema
+        FROM information_schema.tables
+        WHERE table_schema NOT IN ('pg_catalog','information_schema')
+        ORDER BY table_schema, table_name
+      `);
+
+      // 2. Fetch columns
+      const columnsRows = await queryExternalDb(cfg, `
+        SELECT c.table_name, c.column_name, c.data_type, c.is_nullable,
+               CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END as is_primary_key,
+               CASE WHEN fk.column_name IS NOT NULL THEN true ELSE false END as is_foreign_key,
+               fk.foreign_table_name as references
+        FROM information_schema.columns c
+        LEFT JOIN (
+          SELECT ku.table_name, ku.column_name
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage ku ON tc.constraint_name = ku.constraint_name
+          WHERE tc.constraint_type = 'PRIMARY KEY'
+        ) pk ON c.table_name = pk.table_name AND c.column_name = pk.column_name
+        LEFT JOIN (
+          SELECT ku.table_name, ku.column_name, ccu.table_name AS foreign_table_name
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage ku ON tc.constraint_name = ku.constraint_name
+          JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name
+          WHERE tc.constraint_type = 'FOREIGN KEY'
+        ) fk ON c.table_name = fk.table_name AND c.column_name = fk.column_name
+        WHERE c.table_schema NOT IN ('pg_catalog','information_schema')
+        ORDER BY c.table_name, c.ordinal_position
+      `);
+
+      // 3. Row estimates
+      const rowEstimates = await queryExternalDb(cfg, `
+        SELECT relname as table_name, n_live_tup as row_estimate
+        FROM pg_stat_user_tables
+      `);
+      const rowEstMap: Record<string, number> = {};
+      for (const r of rowEstimates) rowEstMap[r.table_name] = Number(r.row_estimate);
+
+      // 4. Group columns by table
+      const tableColumns: Record<string, any[]> = {};
+      for (const row of columnsRows) {
+        if (!tableColumns[row.table_name]) tableColumns[row.table_name] = [];
+        tableColumns[row.table_name].push({
+          name: row.column_name,
+          type: row.data_type,
+          nullable: row.is_nullable === "YES",
+          isPrimaryKey: row.is_primary_key === true,
+          isForeignKey: row.is_foreign_key === true,
+          references: row.references || undefined,
+        });
+      }
+
+      // 5. Build schema summary for AI
+      const tablesSummary = tablesRows.map((t: any) => ({
+        tableName: t.table_name,
+        tableType: t.table_type === "VIEW" ? "view" : "table",
+        schemaName: t.table_schema,
+        columns: tableColumns[t.table_name] || [],
+      }));
+
+      const schemaSummaryText = tablesSummary.map((t: any) =>
+        `Table: ${t.tableName} (${t.tableType})\nColumns: ${(t.columns as any[]).map((c: any) => `${c.name} (${c.type})${c.isPrimaryKey ? " PK" : ""}${c.isForeignKey ? ` FK→${c.references}` : ""}`).join(", ")}`
+      ).join("\n\n");
+
+      // 6. Ask AI to identify relationships
+      const openai = getOpenAIClient();
+      const aiCompletion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: `You are a database schema analyst. Analyze the given database schema and identify logical master-detail/parent-child relationships between tables, including both explicit foreign keys and implied relationships based on naming conventions and column semantics.
+
+For each table, return an array of relationships it has with other tables.
+
+Return JSON in this exact format:
+{
+  "tableRelationships": {
+    "<tableName>": [
+      {
+        "relatedTable": "<tableName>",
+        "relationshipType": "one-to-many|many-to-one|many-to-many|one-to-one",
+        "joinColumn": "<column in this table>",
+        "relatedColumn": "<column in related table>",
+        "confidence": 0.0-1.0,
+        "reasoning": "<brief explanation>"
+      }
+    ]
+  }
+}`,
+          },
+          { role: "user", content: `Analyze these database tables and identify their relationships:\n\n${schemaSummaryText}` },
+        ],
+      });
+
+      let aiRelationships: Record<string, any[]> = {};
+      try {
+        const parsed = JSON.parse(aiCompletion.choices[0]?.message?.content || "{}");
+        aiRelationships = parsed.tableRelationships || {};
+      } catch { /* ignore parse errors */ }
+
+      // 7. Clear old schema entries and save new ones
+      await storage.deleteDataRepositorySchemas(repo.id);
+      for (const t of tablesSummary) {
+        await storage.upsertDataRepositorySchemaItem({
+          repositoryId: repo.id,
+          schemaName: t.schemaName,
+          tableName: t.tableName,
+          tableType: t.tableType,
+          columns: t.columns,
+          aiRelationships: aiRelationships[t.tableName] || [],
+          confirmedRelationships: [],
+          isConfirmed: false,
+          isIncludedInLake: true,
+          rowEstimate: rowEstMap[t.tableName] || null,
+        });
+      }
+
+      await storage.updateDataRepository(repo.id, {
+        status: "scanned",
+        scanLog: `Scanned ${tablesSummary.length} tables/views. AI identified relationships.`,
+      });
+
+      res.json({ success: true, tableCount: tablesSummary.length });
+    } catch (err: any) {
+      await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // Get schemas for a repository
+  app.get("/api/data-repositories/:id/schemas", requireAdmin, async (req, res) => {
+    const schemas = await storage.getDataRepositorySchemas(req.params.id);
+    res.json(schemas);
+  });
+
+  // Update a single schema item (HITL relationship confirmation)
+  app.put("/api/data-repositories/:repoId/schemas/:schemaId", requireAdmin, async (req, res) => {
+    const updated = await storage.updateDataRepositorySchemaItem(req.params.schemaId, req.body);
+    res.json(updated);
+  });
+
+  // ── Data Analytics: Data Lakes ────────────────────────────────────────────
+
+  app.get("/api/data-repositories/:id/data-lakes", requireAdmin, async (req, res) => {
+    const lakes = await storage.getDataLakes(req.params.id);
+    res.json(lakes);
+  });
+
+  app.post("/api/data-repositories/:id/data-lakes", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const platformUser = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
+    const lake = await storage.createDataLake({
+      ...req.body,
+      repositoryId: req.params.id,
+      companyId: companyId!,
+      createdBy: platformUser?.id,
+      status: "draft",
+    });
+    res.json(lake);
+  });
+
+  app.put("/api/data-lakes/:id", requireAdmin, async (req, res) => {
+    const lake = await storage.updateDataLake(req.params.id, req.body);
+    res.json(lake);
+  });
+
+  // Generate DDL for data lake using AI
+  app.post("/api/data-lakes/:id/generate-ddl", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Not found" });
+
+    const schemas = await storage.getDataRepositorySchemas(lake.repositoryId);
+    const includedSchemas = schemas.filter((s: any) => s.isIncludedInLake);
+
+    const schemaText = includedSchemas.map((s: any) =>
+      `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) => `${c.name} ${c.type}${c.isPrimaryKey ? " PRIMARY KEY" : ""}${c.nullable ? "" : " NOT NULL"}`).join(", ")}`
+    ).join("\n\n");
+
+    const prompt = lake.constructionPrompt || "Create a data lake with all selected tables, optimized for analytics.";
+
+    const openai = getOpenAIClient();
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o",
+      temperature: 0.1,
+      messages: [
+        {
+          role: "system",
+          content: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema based on the source tables provided. Use the destination DB type: ${lake.destinationDbType}.
+
+Guidelines:
+- Prefix all destination tables with "dl_" unless the prompt specifies otherwise
+- Add analytics-friendly columns (inserted_at timestamp, source_system text, etc.)
+- Use appropriate data types for the destination DB
+- Include CREATE TABLE IF NOT EXISTS statements
+- Add useful indexes for common analytics queries
+- Return ONLY the SQL DDL script, no explanation`,
+        },
+        { role: "user", content: `${prompt}\n\nSource tables:\n${schemaText}` },
+      ],
+    });
+
+    const ddl = completion.choices[0]?.message?.content || "";
+    const tableMapping = includedSchemas.map((s: any) => ({
+      sourceTable: s.tableName,
+      destinationTable: `dl_${s.tableName}`,
+      columns: (s.columns as any[]).map((c: any) => c.name),
+    }));
+
+    const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft" });
+    res.json({ lake: updated, ddl });
+  });
+
+  // Execute DDL on destination DB (PostgreSQL only)
+  app.post("/api/data-lakes/:id/construct", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Not found" });
+    if (!lake.ddlScript) return res.status(400).json({ message: "No DDL script. Generate DDL first." });
+    if (lake.destinationDbType !== "postgresql") {
+      return res.status(400).json({ message: "Direct construction only supported for PostgreSQL." });
+    }
+    const cfg = lake.destinationConfig || {};
+    try {
+      await storage.updateDataLake(lake.id, { status: "constructing" });
+      await queryExternalDb(cfg, lake.ddlScript);
+      await storage.updateDataLake(lake.id, { status: "active" });
+      res.json({ success: true });
+    } catch (err: any) {
+      await storage.updateDataLake(lake.id, { status: "error", errorMessage: err.message });
+      res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // ── Data Analytics: Sync Schedules ────────────────────────────────────────
+
+  app.get("/api/data-lakes/:id/sync-schedules", requireAdmin, async (req, res) => {
+    const schedules = await storage.getDataLakeSyncSchedules(req.params.id);
+    res.json(schedules);
+  });
+
+  app.post("/api/data-lakes/:id/sync-schedules", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Lake not found" });
+    const schedule = await storage.createDataLakeSyncSchedule({
+      ...req.body,
+      lakeId: req.params.id,
+      companyId: companyId!,
+    });
+    res.json(schedule);
+  });
+
+  app.put("/api/data-lakes/:lakeId/sync-schedules/:scheduleId", requireAdmin, async (req, res) => {
+    const updated = await storage.updateDataLakeSyncSchedule(req.params.scheduleId, req.body);
+    res.json(updated);
+  });
+
   return httpServer;
 }
 
@@ -9070,5 +9421,26 @@ async function executeIntegration(
       response: { status: 0, body: {}, error: err.message || "Request failed" },
       execution_time_ms: Date.now() - startTime,
     };
+  }
+}
+
+// ─── Data Analytics helper: connect to external postgres ──────────────────────
+async function queryExternalDb(connectionConfig: Record<string, any>, query: string, params: any[] = []): Promise<any[]> {
+  const { Client } = await import("pg");
+  const client = new Client({
+    host: connectionConfig.host,
+    port: connectionConfig.port ? Number(connectionConfig.port) : 5432,
+    database: connectionConfig.database,
+    user: connectionConfig.user,
+    password: connectionConfig.password,
+    ssl: connectionConfig.ssl ? { rejectUnauthorized: false } : false,
+    connectionTimeoutMillis: 10000,
+  });
+  await client.connect();
+  try {
+    const result = await client.query(query, params);
+    return result.rows;
+  } finally {
+    await client.end();
   }
 }
