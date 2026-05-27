@@ -9149,6 +9149,106 @@ Rules:
       }
     }
 
+    if (repo.dbType === "mssql") {
+      const cfg = repo.connectionConfig || {};
+      await storage.updateDataRepository(repo.id, { status: "scanning" });
+      try {
+        // 1. Fetch tables + views (INFORMATION_SCHEMA only — no elevated perms needed)
+        const tablesRows = await queryMsSqlDb(cfg, `
+          SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_SCHEMA AS table_schema
+          FROM INFORMATION_SCHEMA.TABLES
+          WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA','guest','db_owner','db_accessadmin','db_securityadmin','db_ddladmin','db_backupoperator','db_datareader','db_datawriter','db_denydatareader','db_denydatawriter')
+          ORDER BY TABLE_SCHEMA, TABLE_NAME
+        `);
+
+        // 2. Fetch columns (INFORMATION_SCHEMA only)
+        const columnsRows = await queryMsSqlDb(cfg, `
+          SELECT c.TABLE_NAME AS table_name, c.COLUMN_NAME AS column_name,
+                 c.DATA_TYPE AS data_type, c.IS_NULLABLE AS is_nullable,
+                 CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS is_primary_key,
+                 CASE WHEN fk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS is_foreign_key,
+                 fk.FK_TABLE AS references_table
+          FROM INFORMATION_SCHEMA.COLUMNS c
+          LEFT JOIN (
+            SELECT ku.TABLE_NAME, ku.COLUMN_NAME
+            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+            JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
+              ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME AND tc.TABLE_NAME = ku.TABLE_NAME AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
+            WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+          ) pk ON c.TABLE_NAME = pk.TABLE_NAME AND c.COLUMN_NAME = pk.COLUMN_NAME
+          LEFT JOIN (
+            SELECT ku.TABLE_NAME, ku.COLUMN_NAME, ccu.TABLE_NAME AS FK_TABLE
+            FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+            JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
+              ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME AND tc.TABLE_NAME = ku.TABLE_NAME AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA
+            JOIN INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE ccu
+              ON tc.CONSTRAINT_NAME = ccu.CONSTRAINT_NAME AND tc.TABLE_SCHEMA = ccu.TABLE_SCHEMA
+            WHERE tc.CONSTRAINT_TYPE = 'FOREIGN KEY'
+          ) fk ON c.TABLE_NAME = fk.TABLE_NAME AND c.COLUMN_NAME = fk.COLUMN_NAME
+          WHERE c.TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA','guest')
+          ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION
+        `);
+
+        // Group columns by table
+        const tableColumns: Record<string, any[]> = {};
+        for (const row of columnsRows) {
+          const tname = row.table_name;
+          if (!tableColumns[tname]) tableColumns[tname] = [];
+          tableColumns[tname].push({
+            name: row.column_name,
+            type: row.data_type,
+            nullable: row.is_nullable === "YES",
+            isPrimaryKey: Number(row.is_primary_key) === 1,
+            isForeignKey: Number(row.is_foreign_key) === 1,
+            references: row.references_table || undefined,
+          });
+        }
+
+        const tablesSummary = tablesRows.map((t: any) => ({
+          tableName: t.table_name,
+          tableType: (t.table_type || "").includes("VIEW") ? "view" : "table",
+          schemaName: t.table_schema,
+          columns: tableColumns[t.table_name] || [],
+          rowEstimate: Number(t.row_estimate) || 0,
+        }));
+
+        // AI relationship inference
+        const openai = getOpenAIClient();
+        const schemaSummaryText = tablesSummary.map((t: any) =>
+          `Table: ${t.tableName}\nColumns: ${(t.columns as any[]).map((c: any) => `${c.name} (${c.type})${c.isPrimaryKey ? " PK" : ""}${c.isForeignKey ? ` FK→${c.references}` : ""}`).join(", ")}`
+        ).join("\n\n");
+        let aiRelationships: any = { tableRelationships: {} };
+        try {
+          const aiResp = await openai.chat.completions.create({
+            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: `Analyze the SQL Server schema and identify relationships. Return JSON: {"tableRelationships":{"<tableName>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<col>","relatedColumn":"<col>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
+              { role: "user", content: `Tables:\n\n${schemaSummaryText.slice(0, 8000)}` },
+            ],
+          });
+          aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
+        } catch {}
+
+        await Promise.all(tablesSummary.map(async (t: any) => {
+          await storage.upsertDataRepositorySchema({
+            repositoryId: repo.id,
+            tableName: t.tableName,
+            tableType: t.tableType,
+            schemaName: t.schemaName || cfg.database,
+            columns: t.columns,
+            relationships: aiRelationships.tableRelationships?.[t.tableName] || [],
+            rowEstimate: t.rowEstimate ?? null,
+            isApproved: false,
+          });
+        }));
+        await storage.updateDataRepository(repo.id, { status: "scanned" });
+        return res.json({ success: true, tablesCount: tablesSummary.length, schemaItems: tablesSummary });
+      } catch (err: any) {
+        await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+        return res.status(400).json({ success: false, message: err.message });
+      }
+    }
+
     if (repo.dbType !== "postgresql") {
       return res.status(400).json({ message: `Schema scanning for '${repo.dbType}' requires configuration via the Integrators module.` });
     }
