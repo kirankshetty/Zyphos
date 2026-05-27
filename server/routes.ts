@@ -9090,7 +9090,7 @@ Rules:
           aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
         } catch {}
         await Promise.all(tablesSummary.map(async (t: any) => {
-          await storage.upsertDataRepositorySchema({
+          await storage.upsertDataRepositorySchemaItem({
             repositoryId: repo.id,
             tableName: t.tableName,
             tableType: "collection",
@@ -9130,7 +9130,7 @@ Rules:
           aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
         } catch {}
         await Promise.all(tablesSummary.map(async (t: any) => {
-          await storage.upsertDataRepositorySchema({
+          await storage.upsertDataRepositorySchemaItem({
             repositoryId: repo.id,
             tableName: t.tableName,
             tableType: "table",
@@ -9230,7 +9230,7 @@ Rules:
         } catch {}
 
         await Promise.all(tablesSummary.map(async (t: any) => {
-          await storage.upsertDataRepositorySchema({
+          await storage.upsertDataRepositorySchemaItem({
             repositoryId: repo.id,
             tableName: t.tableName,
             tableType: t.tableType,
