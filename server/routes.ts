@@ -1,4 +1,5 @@
 import type { Express, Request, Response, NextFunction } from "express";
+import mssqlLib from "mssql";
 import { createServer, type Server } from "http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
@@ -10010,9 +10011,7 @@ function parseMssqlHost(rawHost: string, rawPort: number | string | undefined): 
 }
 
 async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
-  // Use require() — mssql is a CJS module; dynamic import() has ESM interop issues in tsx
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mssql = require("mssql") as typeof import("mssql");
+  const mssql = mssqlLib;
   const { server, port } = parseMssqlHost(cfg.host || "localhost", cfg.port);
   const config: import("mssql").config = {
     server,
