@@ -9244,6 +9244,7 @@ Rules:
         await storage.updateDataRepository(repo.id, { status: "scanned" });
         return res.json({ success: true, tablesCount: tablesSummary.length, schemaItems: tablesSummary });
       } catch (err: any) {
+        console.error("[MSSQL SCAN ERROR]", err?.message, err?.stack);
         await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
         return res.status(400).json({ success: false, message: err.message });
       }
