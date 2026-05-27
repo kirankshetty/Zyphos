@@ -9993,17 +9993,39 @@ async function scanMySqlSchema(cfg: Record<string, any>): Promise<any[]> {
 
 // ─── MSSQL helpers ────────────────────────────────────────────────────────────
 
+function parseMssqlHost(rawHost: string, rawPort: number | string | undefined): { server: string; port: number } {
+  // Strip tcp: prefix (Azure SQL format: "tcp:hostname.database.windows.net,1433")
+  let host = rawHost.replace(/^tcp:/i, "").trim();
+  let port = rawPort ? Number(rawPort) : 1433;
+  // Handle comma-separated port embedded in host: "hostname,1433"
+  const commaIdx = host.lastIndexOf(",");
+  if (commaIdx !== -1) {
+    const embeddedPort = Number(host.slice(commaIdx + 1).trim());
+    if (!isNaN(embeddedPort) && embeddedPort > 0) {
+      port = embeddedPort;
+    }
+    host = host.slice(0, commaIdx).trim();
+  }
+  return { server: host, port };
+}
+
 async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
-  const mssql = await import("mssql");
-  const pool = await mssql.connect({
-    server: cfg.host || "localhost",
-    port: cfg.port ? Number(cfg.port) : 1433,
+  const mod = await import("mssql");
+  // Dynamic import may wrap CJS exports under .default in ESM interop
+  const mssql: any = (mod as any).default ?? mod;
+  const { server, port } = parseMssqlHost(cfg.host || "localhost", cfg.port);
+  const config = {
+    server,
+    port,
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
     options: { encrypt: cfg.ssl ?? true, trustServerCertificate: true },
-    connectionTimeout: 10000,
-  });
+    connectionTimeout: 15000,
+    requestTimeout: 30000,
+  };
+  const pool = new mssql.ConnectionPool(config);
+  await pool.connect();
   try {
     const result = await pool.request().query(query);
     return result.recordset;
