@@ -10012,13 +10012,13 @@ function parseMssqlHost(rawHost: string, rawPort: number | string | undefined): 
 
 async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
   const { server, port } = parseMssqlHost(cfg.host || "localhost", cfg.port);
-  // Build a plain object — do NOT use TS type annotation, it can interfere with mssql v12 config merging
-  const config = {
+  // Always use new ConnectionPool() — mssqlLib.connect() uses a global singleton that caches bad config
+  const pool = new mssqlLib.ConnectionPool({
     server,
     port,
-    database: cfg.database as string,
-    user: cfg.user as string,
-    password: cfg.password as string,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
     options: {
       encrypt: true,
       trustServerCertificate: true,
@@ -10026,13 +10026,12 @@ async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<an
     },
     connectionTimeout: 20000,
     requestTimeout: 30000,
-  };
-  // Use mssql.connect() shorthand — simpler than ConnectionPool for one-shot queries
-  const pool = await mssqlLib.connect(config as any);
+  } as any);
+  await pool.connect();
   try {
     const result = await pool.request().query(query);
     return result.recordset;
   } finally {
-    await pool.close();
+    try { await pool.close(); } catch (_) { /* ignore close errors */ }
   }
 }
