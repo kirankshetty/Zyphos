@@ -252,7 +252,20 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5 col-span-2">
                     <Label>Host</Label>
-                    <Input data-testid="input-db-host" placeholder="db.example.com" value={form.host} onChange={e => setForm(p => ({ ...p, host: e.target.value }))} />
+                    <Input
+                      data-testid="input-db-host"
+                      placeholder="db.example.com"
+                      value={form.host}
+                      onChange={e => {
+                        const val = e.target.value;
+                        if (USES_CONN_STRING.includes(form.dbType) && (val.startsWith("mongodb://") || val.startsWith("mongodb+srv://"))) {
+                          setUseConnString(true);
+                          setForm(p => ({ ...p, host: "", connectionString: val }));
+                        } else {
+                          setForm(p => ({ ...p, host: val }));
+                        }
+                      }}
+                    />
                   </div>
                   <div className="space-y-1.5">
                     <Label>Port</Label>
@@ -977,8 +990,19 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
               data-testid="input-edit-host"
               placeholder="db.example.com"
               value={form.host}
-              onChange={e => setForm(p => ({ ...p, host: e.target.value }))}
+              onChange={e => {
+                const val = e.target.value;
+                if (isNoSql && (val.startsWith("mongodb://") || val.startsWith("mongodb+srv://"))) {
+                  setUseConnStr(true);
+                  setForm(p => ({ ...p, host: "", connectionString: val }));
+                } else {
+                  setForm(p => ({ ...p, host: val }));
+                }
+              }}
             />
+            {isNoSql && !useConnStr && (
+              <p className="text-xs text-amber-500">Tip: for Atlas clusters paste the full mongodb+srv:// URI and use the URI toggle above.</p>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label>Port</Label>

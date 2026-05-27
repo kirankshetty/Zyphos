@@ -9736,7 +9736,18 @@ async function queryExternalDb(connectionConfig: Record<string, any>, query: str
 // ─── MongoDB helpers ─────────────────────────────────────────────────────────
 
 function buildMongoUri(cfg: Record<string, any>): string {
-  if (cfg.connectionString) return cfg.connectionString;
+  const asUri = cfg.connectionString || cfg.host || "";
+  // Full URI — use it directly
+  if (asUri.startsWith("mongodb://") || asUri.startsWith("mongodb+srv://")) {
+    return asUri;
+  }
+  // Detect common mistake: user pasted the scheme prefix into the Host field
+  if (/^mongodb(\+srv)?:?$/i.test(asUri) || asUri.includes("mongodb+srv") || asUri.includes("mongodb://")) {
+    throw new Error(
+      "The Host field contains a URI prefix instead of a hostname. " +
+      "Open the Connection tab, enable 'Use connection URI', and paste your full mongodb+srv:// or mongodb:// URI there."
+    );
+  }
   const user = cfg.user ? encodeURIComponent(cfg.user) : "";
   const pass = cfg.password ? encodeURIComponent(cfg.password) : "";
   const auth = user && pass ? `${user}:${pass}@` : user ? `${user}@` : "";
