@@ -39,6 +39,19 @@ const DB_TYPES = [
   { value: "snowflake", label: "Snowflake" },
 ];
 
+const DEFAULT_PORTS: Record<string, string> = {
+  postgresql: "5432",
+  mysql: "3306",
+  mssql: "1433",
+  mongodb: "27017",
+  oracle: "1521",
+  bigquery: "",
+  snowflake: "",
+};
+
+const USES_URI = ["bigquery", "snowflake"];
+const USES_CONN_STRING = ["mongodb"];
+
 const FREQ_OPTIONS = [
   { value: "hourly", label: "Every Hour" },
   { value: "daily", label: "Daily" },
@@ -72,10 +85,12 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
     name: "", description: "", dbType: "postgresql",
     connectionType: "connection_string",
     host: "", port: "5432", database: "", user: "", password: "", ssl: false,
+    connectionString: "",
     aiPrompt: "",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [aiMode, setAiMode] = useState(false);
+  const [useConnString, setUseConnString] = useState(false);
   const [parsingAi, setParsingAi] = useState(false);
 
   const createMutation = useMutation({
@@ -118,15 +133,19 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const handleSubmit = () => {
     if (!form.name) return toast({ title: "Name is required", variant: "destructive" });
+    const isMongoUri = USES_CONN_STRING.includes(form.dbType) && useConnString;
+    if (isMongoUri && !form.connectionString.trim()) {
+      return toast({ title: "Connection URI is required", variant: "destructive" });
+    }
+    const connectionConfig = isMongoUri
+      ? { connectionString: form.connectionString.trim() }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
     createMutation.mutate({
       name: form.name,
       description: form.description,
       dbType: form.dbType,
       connectionType: "connection_string",
-      connectionConfig: {
-        host: form.host, port: form.port, database: form.database,
-        user: form.user, password: form.password, ssl: form.ssl,
-      },
+      connectionConfig,
     });
   };
 
@@ -150,7 +169,13 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
             </div>
             <div className="space-y-1.5">
               <Label>Database Type</Label>
-              <Select value={form.dbType} onValueChange={v => setForm(p => ({ ...p, dbType: v }))}>
+              <Select
+                value={form.dbType}
+                onValueChange={v => {
+                  setForm(p => ({ ...p, dbType: v, port: DEFAULT_PORTS[v] ?? p.port }));
+                  setUseConnString(false);
+                }}
+              >
                 <SelectTrigger data-testid="select-db-type">
                   <SelectValue />
                 </SelectTrigger>
@@ -201,47 +226,74 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
               </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5 col-span-2">
-                <Label>Host</Label>
-                <Input data-testid="input-db-host" placeholder="db.example.com" value={form.host} onChange={e => setForm(p => ({ ...p, host: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Port</Label>
-                <Input data-testid="input-db-port" placeholder="5432" value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Database</Label>
-                <Input data-testid="input-db-name" placeholder="mydb" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Username</Label>
-                <Input data-testid="input-db-user" placeholder="postgres" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Password</Label>
-                <div className="relative">
-                  <Input
-                    data-testid="input-db-password"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="••••••••"
-                    value={form.password}
-                    onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+            <div className="space-y-3">
+              {USES_CONN_STRING.includes(form.dbType) && (
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">Use connection URI instead of individual fields</span>
+                  <Switch
+                    data-testid="switch-use-conn-string"
+                    checked={useConnString}
+                    onCheckedChange={setUseConnString}
                   />
-                  <button type="button" className="absolute right-2.5 top-2.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
                 </div>
-              </div>
-              <div className="flex items-center gap-2 col-span-2">
-                <Switch
-                  id="ssl-toggle"
-                  data-testid="switch-ssl"
-                  checked={form.ssl}
-                  onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
-                />
-                <Label htmlFor="ssl-toggle">Enable SSL</Label>
-              </div>
+              )}
+              {USES_CONN_STRING.includes(form.dbType) && useConnString ? (
+                <div className="space-y-1.5">
+                  <Label>Connection URI</Label>
+                  <Input
+                    data-testid="input-connection-string"
+                    placeholder="mongodb+srv://user:pass@cluster.mongodb.net/mydb"
+                    value={form.connectionString}
+                    onChange={e => setForm(p => ({ ...p, connectionString: e.target.value }))}
+                  />
+                  <p className="text-xs text-muted-foreground">Supports mongodb:// and mongodb+srv:// URIs</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5 col-span-2">
+                    <Label>Host</Label>
+                    <Input data-testid="input-db-host" placeholder="db.example.com" value={form.host} onChange={e => setForm(p => ({ ...p, host: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Port</Label>
+                    <Input data-testid="input-db-port" placeholder={DEFAULT_PORTS[form.dbType] || "port"} value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Database</Label>
+                    <Input data-testid="input-db-name" placeholder="mydb" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Username</Label>
+                    <Input data-testid="input-db-user" placeholder="admin" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Password</Label>
+                    <div className="relative">
+                      <Input
+                        data-testid="input-db-password"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="••••••••"
+                        value={form.password}
+                        onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+                      />
+                      <button type="button" className="absolute right-2.5 top-2.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  {!USES_URI.includes(form.dbType) && (
+                    <div className="flex items-center gap-2 col-span-2">
+                      <Switch
+                        id="ssl-toggle"
+                        data-testid="switch-ssl"
+                        checked={form.ssl}
+                        onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
+                      />
+                      <Label htmlFor="ssl-toggle">Enable SSL / TLS</Label>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -827,6 +879,192 @@ function SyncTab({ repo }: { repo: DataRepository }) {
   );
 }
 
+// ── Connection Settings Tab ────────────────────────────────────────────────────
+function ConnectionTab({ repo }: { repo: DataRepository }) {
+  const { toast } = useToast();
+  const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+  const hasConnString = !!cfg.connectionString;
+
+  const [useConnStr, setUseConnStr] = useState(hasConnString);
+  const [form, setForm] = useState({
+    host: cfg.host || "",
+    port: cfg.port ? String(cfg.port) : (DEFAULT_PORTS[repo.dbType] || ""),
+    database: cfg.database || "",
+    user: cfg.user || "",
+    password: cfg.password || "",
+    ssl: cfg.ssl ?? false,
+    connectionString: cfg.connectionString || "",
+  });
+  const [showPw, setShowPw] = useState(false);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const connectionConfig = (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
+        ? { connectionString: form.connectionString.trim() }
+        : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
+      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Connection settings saved" });
+    },
+    onError: (err: any) => toast({ title: "Failed to save", description: err.message, variant: "destructive" }),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: async () => {
+      const connectionConfig = (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
+        ? { connectionString: form.connectionString.trim() }
+        : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
+      await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig });
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/test-connection`, {});
+      return res.json();
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Connection successful", description: `Connected to ${data.database}` });
+    },
+    onError: (err: any) => toast({ title: "Connection failed", description: err.message, variant: "destructive" }),
+  });
+
+  const isCloud = USES_URI.includes(repo.dbType);
+  const isNoSql = USES_CONN_STRING.includes(repo.dbType);
+
+  if (isCloud) {
+    return (
+      <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-40 text-muted-foreground text-sm text-center gap-2">
+        <Database className="w-6 h-6" />
+        <p>{repo.dbType === "bigquery" ? "Google BigQuery" : "Snowflake"} uses service account credentials.</p>
+        <p className="text-xs">Configure this integration via the Integrators module.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="text-sm text-muted-foreground">
+        Update the credentials for this data source. Saving will apply new settings immediately.
+      </div>
+
+      {isNoSql && (
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-muted-foreground">Use connection URI (mongodb+srv:// or mongodb://)</span>
+          <Switch
+            data-testid="switch-edit-conn-string"
+            checked={useConnStr}
+            onCheckedChange={setUseConnStr}
+          />
+        </div>
+      )}
+
+      {isNoSql && useConnStr ? (
+        <div className="space-y-1.5">
+          <Label>Connection URI</Label>
+          <Input
+            data-testid="input-edit-connection-string"
+            placeholder="mongodb+srv://user:pass@cluster.mongodb.net/mydb"
+            value={form.connectionString}
+            onChange={e => setForm(p => ({ ...p, connectionString: e.target.value }))}
+          />
+          <p className="text-xs text-muted-foreground">Supports mongodb:// and mongodb+srv:// URIs</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5 col-span-2">
+            <Label>Host</Label>
+            <Input
+              data-testid="input-edit-host"
+              placeholder="db.example.com"
+              value={form.host}
+              onChange={e => setForm(p => ({ ...p, host: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Port</Label>
+            <Input
+              data-testid="input-edit-port"
+              placeholder={DEFAULT_PORTS[repo.dbType] || "port"}
+              value={form.port}
+              onChange={e => setForm(p => ({ ...p, port: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Database</Label>
+            <Input
+              data-testid="input-edit-database"
+              placeholder="mydb"
+              value={form.database}
+              onChange={e => setForm(p => ({ ...p, database: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Username</Label>
+            <Input
+              data-testid="input-edit-user"
+              placeholder="admin"
+              value={form.user}
+              onChange={e => setForm(p => ({ ...p, user: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Password</Label>
+            <div className="relative">
+              <Input
+                data-testid="input-edit-password"
+                type={showPw ? "text" : "password"}
+                placeholder="••••••••"
+                value={form.password}
+                onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+              />
+              <button
+                type="button"
+                className="absolute right-2.5 top-2.5 text-muted-foreground"
+                onClick={() => setShowPw(!showPw)}
+              >
+                {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 col-span-2">
+            <Switch
+              id="edit-ssl"
+              data-testid="switch-edit-ssl"
+              checked={form.ssl}
+              onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
+            />
+            <Label htmlFor="edit-ssl">Enable SSL / TLS</Label>
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 pt-2 border-t">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => testMutation.mutate()}
+          disabled={testMutation.isPending || saveMutation.isPending}
+          data-testid="button-edit-test-connection"
+        >
+          {testMutation.isPending
+            ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Testing…</>
+            : <><Link2 className="w-3.5 h-3.5 mr-1.5" />Save & Test</>}
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => saveMutation.mutate()}
+          disabled={saveMutation.isPending || testMutation.isPending}
+          data-testid="button-edit-save-connection"
+        >
+          {saveMutation.isPending
+            ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Saving…</>
+            : "Save Settings"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // ── Access Management Tab ──────────────────────────────────────────────────────
 function AccessTab({ repo }: { repo: DataRepository }) {
   return (
@@ -867,6 +1105,9 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
               <TabsTrigger value="sync" data-testid="tab-sync">
                 <CalendarClock className="w-3.5 h-3.5 mr-1.5" />Sync
               </TabsTrigger>
+              <TabsTrigger value="connection" data-testid="tab-connection">
+                <Link2 className="w-3.5 h-3.5 mr-1.5" />Connection
+              </TabsTrigger>
               <TabsTrigger value="access" data-testid="tab-access">
                 <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />Access
               </TabsTrigger>
@@ -879,6 +1120,9 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
             </TabsContent>
             <TabsContent value="sync" className="pr-4">
               <SyncTab repo={repo} />
+            </TabsContent>
+            <TabsContent value="connection" className="pr-4">
+              <ConnectionTab repo={repo} />
             </TabsContent>
             <TabsContent value="access" className="pr-4">
               <AccessTab repo={repo} />
