@@ -978,6 +978,26 @@ export const insertDataLakeSyncScheduleSchema = createInsertSchema(dataLakeSyncS
 export type InsertDataLakeSyncSchedule = z.infer<typeof insertDataLakeSyncScheduleSchema>;
 export type DataLakeSyncSchedule = typeof dataLakeSyncSchedules.$inferSelect;
 
+export const dataInsightQueries = pgTable("data_insight_queries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  prompt: text("prompt").notNull(),
+  isInScope: boolean("is_in_scope").notNull().default(true),
+  scopeReason: text("scope_reason"),
+  reposQueried: jsonb("repos_queried").$type<string[]>().default([]),
+  sqlGenerated: jsonb("sql_generated").$type<Array<{ repoId: string; label: string; sql: string }>>().default([]),
+  resultSummary: text("result_summary"),
+  resultData: jsonb("result_data"),
+  resultCards: jsonb("result_cards").$type<Array<{ title: string; value: string; detail?: string; trend?: string }>>().default([]),
+  executionTimeMs: integer("execution_time_ms"),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertDataInsightQuerySchema = createInsertSchema(dataInsightQueries).omit({ id: true, createdAt: true });
+export type InsertDataInsightQuery = z.infer<typeof insertDataInsightQuerySchema>;
+export type DataInsightQuery = typeof dataInsightQueries.$inferSelect;
+
 export const registrationRequests = pgTable("registration_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),

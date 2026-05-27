@@ -9319,6 +9319,192 @@ Guidelines:
     res.json(updated);
   });
 
+  // ─── Data Insights ──────────────────────────────────────────────────────────
+
+  app.get("/api/data-insights/history", requireAdmin, async (req, res) => {
+    const user = (req.session as any).user;
+    const history = await storage.getDataInsightHistory(user.companyId, user.id, 3);
+    res.json(history);
+  });
+
+  app.post("/api/data-insights/query", requireAdmin, async (req, res) => {
+    const user = (req.session as any).user;
+    const { prompt } = req.body;
+    if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
+
+    const startTime = Date.now();
+    const openai = getOpenAIClient();
+
+    const repos = await storage.getDataRepositories(user.companyId);
+    const repoSchemasMap: Record<string, any[]> = {};
+    for (const repo of repos) {
+      repoSchemasMap[repo.id] = await storage.getDataRepositorySchemas(repo.id);
+    }
+
+    const builtinTables = [
+      { label: "employees", description: "Employee master: id, first_name, last_name, department, designation, status, hire_date, salary, location, employee_code" },
+      { label: "job_postings", description: "Recruitment mandates: id, title, department, location, status, created_at, closed_at, required_skills (jsonb array)" },
+      { label: "leave_requests", description: "Leave: employee_id, leave_type, start_date, end_date, status, approved_by" },
+      { label: "attendance", description: "Attendance: employee_id, date, check_in, check_out, hours_worked, status" },
+      { label: "payroll_records", description: "Payroll: employee_id, pay_period, gross_pay, net_pay, deductions, status" },
+    ];
+
+    const externalRepoContext = repos.map(r => {
+      const schemas = repoSchemasMap[r.id] || [];
+      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, status: ${r.status}): tables — ${schemas.map((s: any) => s.tableName).join(", ") || "no schema scanned yet"}`;
+    }).join("\n");
+
+    const dataContext = [
+      "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
+      builtinTables.map(t => `- ${t.label}: ${t.description}`).join("\n"),
+      "",
+      "EXTERNAL DATA REPOSITORIES:",
+      externalRepoContext || "None connected yet.",
+    ].join("\n");
+
+    const planSystemPrompt = `You are an AI data analyst embedded in an HRMS platform called Zyphos.
+Your ONLY knowledge source is the data repositories listed below. REFUSE any prompt unrelated to HR operations, recruitment, payroll, attendance, employee management, or the connected repositories.
+
+${dataContext}
+
+Respond ONLY with valid JSON:
+{
+  "isInScope": boolean,
+  "scopeReason": "why in or out of scope",
+  "queries": [{ "repoId": "builtin"|"<repo-id>", "label": "human label", "sql": "SELECT ...", "purpose": "why" }],
+  "expectedOutputType": "table"|"cards"|"mixed",
+  "summaryPlan": "what the analysis will produce"
+}
+
+Rules:
+- isInScope=false for anything unrelated to HR/recruitment/payroll/employees/connected repos.
+- repoId="builtin" for built-in HR tables. Write PostgreSQL SELECT only (read-only).
+- For external repos, only include if they have scanned tables.
+- Generate 1-3 targeted SELECT queries that best answer the prompt.
+- For closability/mandate analysis: query job_postings, use status and historical patterns.
+- For recruiter recommendations: use job_postings history, employees as recruiters.`;
+
+    let plan: any;
+    try {
+      const planResp = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [
+          { role: "system", content: planSystemPrompt },
+          { role: "user", content: prompt },
+        ],
+        response_format: { type: "json_object" },
+        max_tokens: 1500,
+      });
+      plan = JSON.parse(planResp.choices[0].message.content || "{}");
+    } catch (e: any) {
+      return res.status(500).json({ error: "AI planning failed: " + e.message });
+    }
+
+    if (!plan.isInScope) {
+      const record = await storage.createDataInsightQuery({
+        companyId: user.companyId,
+        userId: user.id,
+        prompt,
+        isInScope: false,
+        scopeReason: plan.scopeReason,
+        reposQueried: [],
+        sqlGenerated: [],
+        resultSummary: null,
+        resultData: null,
+        resultCards: [],
+        executionTimeMs: Date.now() - startTime,
+        errorMessage: null,
+      });
+      return res.json({ id: record.id, isInScope: false, scopeReason: plan.scopeReason });
+    }
+
+    const queryResults: Array<{ label: string; repoId: string; rows: any[]; error?: string }> = [];
+    const reposQueried: string[] = [];
+
+    for (const q of (plan.queries || [])) {
+      try {
+        let rows: any[] = [];
+        if (q.repoId === "builtin") {
+          const result = await pool.query(q.sql);
+          rows = result.rows;
+        } else {
+          const repo = repos.find((r: any) => r.id === q.repoId);
+          if (repo?.connectionConfig) {
+            rows = await queryExternalDb(repo.connectionConfig as any, q.sql);
+          }
+        }
+        queryResults.push({ label: q.label, repoId: q.repoId, rows });
+        if (!reposQueried.includes(q.repoId)) reposQueried.push(q.repoId);
+      } catch (e: any) {
+        queryResults.push({ label: q.label, repoId: q.repoId, rows: [], error: e.message });
+      }
+    }
+
+    const analysisPrompt = `You are an expert HR data analyst. The user asked: "${prompt}"
+
+Query results:
+${queryResults.map(r => `${r.label}:\n${r.error ? `ERROR: ${r.error}` : JSON.stringify(r.rows.slice(0, 50), null, 2)}`).join("\n\n")}
+
+Provide a comprehensive, actionable analysis. Respond ONLY with valid JSON:
+{
+  "summary": "2-4 sentences using specific names, numbers, and actionable recommendations",
+  "cards": [{ "title": string, "value": string, "detail": string, "trend": "up"|"down"|"neutral" }],
+  "insights": [{ "heading": string, "body": string, "importance": "high"|"medium"|"low" }],
+  "tableLabel": string,
+  "tableData": [array of objects, max 50 rows]
+}
+
+Rules:
+- Be specific — name people, roles, locations, skills from the data.
+- Closability: classify High/Medium/Low with data-backed reasons (historical close rate, skill availability, market demand signals).
+- Recruiter recommendations: name specific people with evidence (e.g. "3 similar roles closed in 4 months", "referral channel worked").
+- cards: 3-5 key metrics with values and trend direction.
+- insights: concrete next actions ranked by importance.
+- If data is empty, honestly acknowledge and suggest what data would help.`;
+
+    let analysis: any = {};
+    try {
+      const analysisResp = await openai.chat.completions.create({
+        model: "gpt-4o",
+        messages: [{ role: "user", content: analysisPrompt }],
+        response_format: { type: "json_object" },
+        max_tokens: 2000,
+      });
+      analysis = JSON.parse(analysisResp.choices[0].message.content || "{}");
+    } catch (e: any) {
+      analysis = { summary: "Analysis generation failed: " + e.message, cards: [], insights: [], tableData: [] };
+    }
+
+    const executionTimeMs = Date.now() - startTime;
+
+    const record = await storage.createDataInsightQuery({
+      companyId: user.companyId,
+      userId: user.id,
+      prompt,
+      isInScope: true,
+      scopeReason: plan.scopeReason || null,
+      reposQueried,
+      sqlGenerated: (plan.queries || []).map((q: any) => ({ repoId: q.repoId, label: q.label, sql: q.sql })),
+      resultSummary: analysis.summary || null,
+      resultData: { queryResults: queryResults.map(r => ({ ...r, rows: r.rows.slice(0, 100) })), analysis },
+      resultCards: analysis.cards || [],
+      executionTimeMs,
+      errorMessage: null,
+    });
+
+    res.json({
+      id: record.id,
+      isInScope: true,
+      summary: analysis.summary,
+      cards: analysis.cards || [],
+      insights: analysis.insights || [],
+      tableLabel: analysis.tableLabel,
+      tableData: analysis.tableData || [],
+      rawQueryResults: queryResults.map(r => ({ label: r.label, rows: r.rows })),
+      executionTimeMs,
+    });
+  });
+
   return httpServer;
 }
 

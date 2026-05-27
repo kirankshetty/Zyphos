@@ -11,11 +11,12 @@ import {
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
   customApps,
-  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules,
+  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries,
   type DataRepository, type InsertDataRepository,
   type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
   type DataLake, type InsertDataLake,
   type DataLakeSyncSchedule, type InsertDataLakeSyncSchedule,
+  type DataInsightQuery, type InsertDataInsightQuery,
   type PricingConfig, type InsertPricingConfig,
   type CustomApp, type InsertCustomApp,
   integrationFolders, integrations, integrationLogs,
@@ -1491,6 +1492,25 @@ export class DatabaseStorage implements IStorage {
 
   async updateDataLakeSyncSchedule(id: string, data: Partial<InsertDataLakeSyncSchedule>): Promise<DataLakeSyncSchedule | undefined> {
     const [row] = await db.update(dataLakeSyncSchedules).set({ ...data, updatedAt: new Date() }).where(eq(dataLakeSyncSchedules.id, id)).returning();
+    return row;
+  }
+
+  // ── Data Insight Queries ──────────────────────────────────────────────────
+
+  async createDataInsightQuery(data: InsertDataInsightQuery): Promise<DataInsightQuery> {
+    const [row] = await db.insert(dataInsightQueries).values(data).returning();
+    return row;
+  }
+
+  async getDataInsightHistory(companyId: string, userId: string, limit = 3): Promise<DataInsightQuery[]> {
+    return db.select().from(dataInsightQueries)
+      .where(and(eq(dataInsightQueries.companyId, companyId), eq(dataInsightQueries.userId, userId)))
+      .orderBy(desc(dataInsightQueries.createdAt))
+      .limit(limit);
+  }
+
+  async updateDataInsightQuery(id: string, data: Partial<InsertDataInsightQuery>): Promise<DataInsightQuery | undefined> {
+    const [row] = await db.update(dataInsightQueries).set(data).where(eq(dataInsightQueries.id, id)).returning();
     return row;
   }
 }
