@@ -24,6 +24,7 @@ import {
 } from "@shared/schema";
 import { pool, db } from "./db";
 import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 import { executeOrchestration } from "./orchestration-runner";
 
 function getOpenAIClient() {
@@ -32,6 +33,13 @@ function getOpenAIClient() {
     ? undefined
     : process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
   return new OpenAI({ apiKey, baseURL });
+}
+
+function getAnthropicClient() {
+  return new Anthropic({
+    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+  });
 }
 
 declare module "express-session" {
@@ -9611,83 +9619,140 @@ Return JSON exactly:
       const allSchemas = await storage.getDataRepositorySchemas(repo.id);
       if (!allSchemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
 
-      console.log(`[semantic-layer] Starting generation for ${repo.name} — ${allSchemas.length} tables total`);
+      console.log(`[semantic-layer] Starting Claude Opus 4-7 generation for ${repo.name} — ${allSchemas.length} tables`);
 
-      // Smart table selection: prioritise tables with FK columns (relational), then by column count
-      // Limit to 60 tables to stay within token budget
-      const tablesOnly = allSchemas.filter(s => s.tableType === "table");
-      const scored = tablesOnly.map(s => {
-        const cols = (s.columns as any[] || []);
-        const fkCount = cols.filter((c: any) => c.isForeignKey).length;
-        const colCount = cols.length;
-        return { schema: s, score: fkCount * 3 + colCount };
-      }).sort((a, b) => b.score - a.score);
-
-      const selected = scored.slice(0, 60).map(x => x.schema);
-      // Always include at least a few view schemas too if under limit
-      const views = allSchemas.filter(s => s.tableType === "view").slice(0, 5);
-      const schemas = [...selected, ...views].slice(0, 65);
-
-      console.log(`[semantic-layer] Selected ${schemas.length} schemas for AI analysis`);
-
-      // Build compact schema summary
-      const schemaSummaryText = schemas.map(s => {
+      // ── Helpers ───────────────────────────────────────────────────────────────
+      // Ultra-compact schema line: TableName[type]:PK:col|FK:col→ref|col,col,...
+      const buildSchemaText = (schemas: typeof allSchemas) => schemas.map(s => {
         const cols = (s.columns as any[] || []);
         const pkCols = cols.filter((c: any) => c.isPrimaryKey).map((c: any) => c.name);
-        const fkCols = cols.filter((c: any) => c.isForeignKey).map((c: any) => `${c.name}→${c.references || "?"}`);
-        const otherCols = cols.filter((c: any) => !c.isPrimaryKey && !c.isForeignKey).map((c: any) => `${c.name}:${c.type}`);
-        const parts = [
-          pkCols.length ? `PK:${pkCols.join(",")}` : "",
-          fkCols.length ? `FK:${fkCols.join(",")}` : "",
-          otherCols.join(","),
-        ].filter(Boolean).join(" | ");
-        return `${s.tableName}[${s.tableType}]: ${parts}`;
+        const fkCols = cols.filter((c: any) => c.isForeignKey).map((c: any) => {
+          const ref = (c.references || "?").replace(/\[.*?\]/g, "").trim();
+          return `${c.name}→${ref}`;
+        });
+        const otherNames = cols
+          .filter((c: any) => !c.isPrimaryKey && !c.isForeignKey)
+          .map((c: any) => c.name);
+        const parts: string[] = [];
+        if (pkCols.length) parts.push(`PK:${pkCols.join(",")}`);
+        if (fkCols.length) parts.push(`FK:${fkCols.join(",")}`);
+        if (otherNames.length) parts.push(otherNames.join(","));
+        return `${s.tableName}[${s.tableType}]:${parts.join("|")}`;
       }).join("\n");
 
-      console.log(`[semantic-layer] Schema text length: ${schemaSummaryText.length} chars — sending to OpenAI`);
+      // Robust partial-JSON extractor: recovers complete array items even when
+      // the response is truncated mid-stream (stop_reason=max_tokens)
+      const extractArrayItems = (text: string, key: string): any[] => {
+        const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        // First try clean parse
+        try {
+          const parsed = JSON.parse(stripped);
+          if (Array.isArray(parsed[key])) return parsed[key];
+        } catch { /* fall through to partial extraction */ }
+        // Find the array inside the JSON string
+        const keyIdx = stripped.indexOf(`"${key}"`);
+        if (keyIdx === -1) return [];
+        const arrStart = stripped.indexOf("[", keyIdx);
+        if (arrStart === -1) return [];
+        const items: any[] = [];
+        let depth = 0, objStart = -1, inStr = false, esc = false;
+        for (let i = arrStart + 1; i < stripped.length; i++) {
+          const ch = stripped[i];
+          if (esc) { esc = false; continue; }
+          if (ch === "\\" && inStr) { esc = true; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (ch === "{") { if (depth === 0) objStart = i; depth++; }
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0 && objStart !== -1) {
+              try { items.push(JSON.parse(stripped.slice(objStart, i + 1))); } catch { /* skip bad item */ }
+              objStart = -1;
+            }
+          } else if (ch === "]" && depth === 0) break;
+        }
+        return items;
+      };
 
-      const openai = getOpenAIClient();
-      let result: any;
-
-      const resp = await openai.chat.completions.create({
-        model: "gpt-4o",
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content: `You are a senior data architect. Analyze the database schema and return a JSON semantic layer with:
-- businessEntities: logical groupings of related tables (max 12)
-- factTable: the main transactional/measurable table for star schema
-- dimensionTables: descriptive dimension tables (max 8)
-- inferredRelationships: AI-detected relationships (max 20)
-
-JSON format:
-{
-  "businessEntities": [{"entityName":"PascalCase","businessName":"Human Name","description":"...","sourceTables":["T1"],"columns":[{"name":"col","sourceTable":"T1","sourceColumn":"col","type":"type","description":"meaning"}],"relationships":[{"relatedEntity":"Entity","type":"one-to-many","joinKeys":["col"]}]}],
-  "factTable": {"entityName":"FactXxx","businessName":"Xxx Fact","description":"...","sourceTables":["T"],"columns":[],"relationships":[]},
-  "dimensionTables": [{"entityName":"DimXxx","businessName":"Xxx Dim","description":"...","sourceTables":["T"],"columns":[],"relationships":[]}],
-  "inferredRelationships": [{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"one-to-many","confidence":0.9,"reasoning":"..."}]
-}`,
-          },
-          {
-            role: "user",
-            content: `Database: ${repo.name} (${repo.dbType})\nContext: ${(repo as any).semanticContext || "HR management system"}\n\nSchema (${schemas.length} of ${allSchemas.length} tables shown):\n${schemaSummaryText.slice(0, 14000)}`,
-          },
-        ],
+      // Sort: FK-heavy tables first (most useful for entity/relationship detection)
+      const sorted = [...allSchemas].sort((a, b) => {
+        const fa = (a.columns as any[] || []).filter((c: any) => c.isForeignKey).length;
+        const fb = (b.columns as any[] || []).filter((c: any) => c.isForeignKey).length;
+        return fb - fa;
       });
 
-      console.log(`[semantic-layer] OpenAI response received — finish_reason: ${resp.choices[0]?.finish_reason}`);
+      const fullSchemaText = buildSchemaText(sorted);
+      console.log(`[semantic-layer] Schema text: ${fullSchemaText.length} chars total`);
 
-      const rawContent = resp.choices[0]?.message?.content || "{}";
-      try {
-        result = JSON.parse(rawContent);
-      } catch (parseErr: any) {
-        console.error(`[semantic-layer] JSON parse error:`, parseErr.message, `\nRaw (first 500):`, rawContent.slice(0, 500));
-        return res.status(500).json({ message: "AI returned invalid JSON: " + parseErr.message });
-      }
+      // Claude input budget: 130K chars safely within 200K token context
+      // For entities we want FK-heavy tables first; for relationships we need all
+      const INPUT_BUDGET = 130000;
+      const schemaForEntities = fullSchemaText.length <= INPUT_BUDGET
+        ? fullSchemaText
+        : buildSchemaText(sorted.slice(0, Math.ceil(allSchemas.length * 0.65)));
+      const schemaForRels = fullSchemaText.length <= INPUT_BUDGET
+        ? fullSchemaText
+        : buildSchemaText(sorted.slice(Math.ceil(allSchemas.length * 0.35)));
 
-      console.log(`[semantic-layer] Parsed: ${result.businessEntities?.length ?? 0} entities, factTable=${!!result.factTable}, ${result.dimensionTables?.length ?? 0} dims, ${result.inferredRelationships?.length ?? 0} inferred rels`);
+      const anthropic = getAnthropicClient();
+      const dbCtx = `Database: ${repo.name} (${repo.dbType}) | Domain: ${(repo as any).semanticContext || "HR and payroll management"} | Total tables: ${allSchemas.length}`;
+
+      // ── CALL 1 (parallel with Call 2): Business Entities + Star Schema ───────
+      // Compact output — no columns array, no inline relationships → much smaller JSON
+      // Each entity: ~120 chars → 25 entities ≈ 3000 chars, 15 dims ≈ 1800 chars → well within 8192 token budget
+      console.log(`[semantic-layer] Firing 2 parallel Claude Opus calls…`);
+      const [call1Resp, call2Resp] = await Promise.all([
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 8192,
+          system: `You are a world-class data architect for HR/payroll systems.
+
+Analyse the COMPLETE schema and return an EXHAUSTIVE semantic layer. Be thorough — identify EVERY business entity, fact table, and dimension table.
+
+RULES:
+• Merge related tables: Employee+EmployeeDetail+EmploymentHistory → EmployeeProfile entity
+• businessEntities: every logical business object (employee, payroll, leave, attendance, recruitment, benefits, appraisal, asset, expense, etc.). Aim for 20–35.
+• factTables: ALL measurable/transactional tables (payroll run, attendance log, leave transaction, expense claim, etc.). Aim for 4–8.
+• dimensionTables: ALL reference/lookup tables (employee, department, position, grade, location, cost centre, period, etc.). Aim for 10–18.
+• Keep sourceTables accurate — list the actual table names from the schema.
+• description: one sentence only.
+
+Return ONLY raw JSON, no markdown:
+{"businessEntities":[{"entityName":"PascalCase","businessName":"Human Name","description":"one sentence","sourceTables":["T1","T2"]}],"factTables":[{"entityName":"FactXxx","businessName":"Xxx Fact","description":"one sentence","sourceTables":["T"]}],"dimensionTables":[{"entityName":"DimXxx","businessName":"Xxx Dimension","description":"one sentence","sourceTables":["T"]}]}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\nSCHEMA:\n${schemaForEntities}` }],
+        }),
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 8192,
+          system: `You are a database relationship analyst for HR systems.
+
+Identify ALL relationships — explicit FK and AI-inferred. Be exhaustive; aim for 60–120.
+
+Detect:
+1. Explicit FKs in schema (confidence 1.0)
+2. *Id column name matches: EmployeeId → Employee.Id (confidence 0.95)
+3. *Code/*Ref/*Key patterns (confidence 0.85)
+4. Domain knowledge: CompanyId, DeptId, CostCentreId etc. (confidence 0.9)
+5. Transitive links (confidence 0.7)
+
+Return ONLY raw JSON, no markdown:
+{"inferredRelationships":[{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"many-to-one","confidence":0.95,"reasoning":"5-word reason"}]}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\nSCHEMA:\n${schemaForRels}` }],
+        }),
+      ]);
+
+      const raw1 = call1Resp.content[0]?.type === "text" ? call1Resp.content[0].text : "";
+      const raw2 = call2Resp.content[0]?.type === "text" ? call2Resp.content[0].text : "";
+      console.log(`[semantic-layer] Call1: ${raw1.length} chars stop=${call1Resp.stop_reason} | Call2: ${raw2.length} chars stop=${call2Resp.stop_reason}`);
+
+      // Extract arrays — partial extractor handles truncated responses gracefully
+      const businessEntities = extractArrayItems(raw1, "businessEntities");
+      const factTables = extractArrayItems(raw1, "factTables");
+      const dimensionTables = extractArrayItems(raw1, "dimensionTables");
+      const inferredRelationships = extractArrayItems(raw2, "inferredRelationships");
+
+      const result = { businessEntities, factTables, dimensionTables, inferredRelationships };
+      console.log(`[semantic-layer] Extracted: ${businessEntities.length} entities, ${factTables.length} facts, ${dimensionTables.length} dims, ${inferredRelationships.length} rels`);
 
       // Delete existing and re-create
       await storage.deleteDataSemanticEntities(repo.id);
@@ -9712,18 +9777,19 @@ JSON format:
         created.push(e);
       }
 
-      if (result.factTable && typeof result.factTable === "object") {
-        const entityName = safeStr(result.factTable.entityName, "FactTable");
-        const businessName = safeStr(result.factTable.businessName, entityName);
+      for (const ft of (result.factTables || [])) {
+        if (!ft || typeof ft !== "object") continue;
+        const entityName = safeStr(ft.entityName, "FactTable");
+        const businessName = safeStr(ft.businessName, entityName);
         const e = await storage.createDataSemanticEntity({
           repositoryId: repo.id,
           entityType: "fact_table",
           entityName,
           businessName,
-          description: typeof result.factTable.description === "string" ? result.factTable.description : null,
-          sourceTables: Array.isArray(result.factTable.sourceTables) ? result.factTable.sourceTables : [],
-          columns: Array.isArray(result.factTable.columns) ? result.factTable.columns : [],
-          relationships: Array.isArray(result.factTable.relationships) ? result.factTable.relationships : [],
+          description: typeof ft.description === "string" ? ft.description : null,
+          sourceTables: Array.isArray(ft.sourceTables) ? ft.sourceTables : [],
+          columns: Array.isArray(ft.columns) ? ft.columns : [],
+          relationships: Array.isArray(ft.relationships) ? ft.relationships : [],
           starSchemaRole: "fact",
         });
         created.push(e);
