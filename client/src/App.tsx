@@ -64,6 +64,7 @@ import AppDetailPage from "@/pages/app-detail";
 import PortalThemePage from "@/pages/portal-theme";
 import DataRepositoriesPage from "@/pages/data-repositories";
 import DataInsightsPage from "@/pages/data-insights";
+import DataLakesPage from "@/pages/data-lakes";
 
 const RESERVED_PATHS = [
   "/", "/super-admin", "/setup-password", "/employees", "/leave", "/attendance", "/recruitment",
@@ -76,7 +77,7 @@ const RESERVED_PATHS = [
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
   "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
   "/app-builder", "/apps", "/portal-theme",
-  "/data-repositories", "/data-insights",
+  "/data-repositories", "/data-insights", "/data-lakes",
 ];
 
 function PlatformHeaderBar() {
@@ -263,6 +264,7 @@ function AuthenticatedLayout() {
               </Route>
               <Route path="/portal-theme" component={PortalThemePage} />
               <Route path="/data-repositories" component={DataRepositoriesPage} />
+              <Route path="/data-lakes" component={DataLakesPage} />
               <Route path="/data-insights" component={DataInsightsPage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}

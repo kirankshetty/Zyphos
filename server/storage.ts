@@ -1465,6 +1465,10 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(dataLakes).where(eq(dataLakes.repositoryId, repositoryId)).orderBy(desc(dataLakes.createdAt));
   }
 
+  async getAllDataLakes(companyId: string): Promise<DataLake[]> {
+    return db.select().from(dataLakes).where(eq(dataLakes.companyId, companyId)).orderBy(desc(dataLakes.createdAt));
+  }
+
   async getDataLake(id: string): Promise<DataLake | undefined> {
     const [row] = await db.select().from(dataLakes).where(eq(dataLakes.id, id));
     return row;

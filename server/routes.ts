@@ -9414,9 +9414,33 @@ Return JSON in this exact format:
 
   // ── Data Analytics: Data Lakes ────────────────────────────────────────────
 
+  // Global data lakes list for the Data Lakes page
+  app.get("/api/data-lakes", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const lakes = await (storage as any).getAllDataLakes(companyId!);
+    res.json(lakes);
+  });
+
   app.get("/api/data-repositories/:id/data-lakes", requireAdmin, async (req, res) => {
     const lakes = await storage.getDataLakes(req.params.id);
     res.json(lakes);
+  });
+
+  app.post("/api/data-lakes", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const platformUser = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
+    const { repositoryIds = [], ...rest } = req.body;
+    const primaryRepoId = repositoryIds[0] || "";
+    if (!primaryRepoId) return res.status(400).json({ message: "At least one source repository is required." });
+    const lake = await storage.createDataLake({
+      ...rest,
+      repositoryId: primaryRepoId,
+      repositoryIds,
+      companyId: companyId!,
+      createdBy: platformUser?.id,
+      status: "draft",
+    });
+    res.json(lake);
   });
 
   app.post("/api/data-repositories/:id/data-lakes", requireAdmin, async (req, res) => {
@@ -9425,6 +9449,7 @@ Return JSON in this exact format:
     const lake = await storage.createDataLake({
       ...req.body,
       repositoryId: req.params.id,
+      repositoryIds: [req.params.id],
       companyId: companyId!,
       createdBy: platformUser?.id,
       status: "draft",

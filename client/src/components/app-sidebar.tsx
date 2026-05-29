@@ -409,13 +409,13 @@ export function AppSidebar() {
               })}
               {/* Data Analytics sub-section */}
               <Collapsible
-                defaultOpen={location.startsWith("/data-repositories") || location.startsWith("/data-insights")}
+                defaultOpen={location.startsWith("/data-repositories") || location.startsWith("/data-insights") || location.startsWith("/data-lakes")}
                 className="group/collapsible"
               >
                 <SidebarMenuItem>
                   <CollapsibleTrigger asChild>
                     <SidebarMenuButton
-                      isActive={location.startsWith("/data-repositories") || location.startsWith("/data-insights")}
+                      isActive={location.startsWith("/data-repositories") || location.startsWith("/data-insights") || location.startsWith("/data-lakes")}
                       data-testid="nav-data-analytics"
                     >
                       <Database className="w-4 h-4" />
@@ -430,6 +430,14 @@ export function AppSidebar() {
                           <Link href="/data-repositories">
                             <Database className="w-3 h-3" />
                             <span>Data Repositories</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton asChild isActive={location.startsWith("/data-lakes")} data-testid="nav-data-lakes">
+                          <Link href="/data-lakes">
+                            <Layers className="w-3 h-3" />
+                            <span>Data Lakes</span>
                           </Link>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>

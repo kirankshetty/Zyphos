@@ -945,6 +945,7 @@ export type DataRepositorySchemaItem = typeof dataRepositorySchemas.$inferSelect
 export const dataLakes = pgTable("data_lakes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   repositoryId: varchar("repository_id").notNull(),
+  repositoryIds: jsonb("repository_ids").$type<string[]>().default([]),
   companyId: varchar("company_id").notNull(),
   name: text("name").notNull(),
   description: text("description"),
