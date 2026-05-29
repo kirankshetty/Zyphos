@@ -531,19 +531,17 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
             disabled={generateLayerMutation.isPending}
             data-testid="textarea-semantic-prompt"
           />
-          <div className="flex items-center justify-between gap-3">
+          {semanticEntities.length > 0 && (
             <div className="text-xs text-muted-foreground">
-              {semanticEntities.length > 0
-                ? `Current layer: ${semanticEntities.filter((e:any)=>e.entityType==="fact_table").length} facts · ${semanticEntities.filter((e:any)=>e.entityType==="dimension_table").length} dims · ${semanticEntities.filter((e:any)=>e.entityType==="business_entity").length} entities`
-                : "No semantic layer yet — AI will auto-detect domain and design the star schema"}
+              Current layer: {semanticEntities.filter((e:any)=>e.entityType==="fact_table").length} facts · {semanticEntities.filter((e:any)=>e.entityType==="dimension_table").length} dims · {semanticEntities.filter((e:any)=>e.entityType==="business_entity").length} entities
             </div>
-            <Button size="sm" onClick={() => generateLayerMutation.mutate()}
-              disabled={generateLayerMutation.isPending || !isReady} data-testid="button-generate-semantic-layer">
-              {generateLayerMutation.isPending
-                ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Generating…</>
-                : <><Sparkles className="w-3.5 h-3.5 mr-1.5" />{semanticEntities.length > 0 ? "Regenerate" : "Generate Semantic Layer"}</>}
-            </Button>
-          </div>
+          )}
+          <Button className="w-full" onClick={() => generateLayerMutation.mutate()}
+            disabled={generateLayerMutation.isPending || !isReady} data-testid="button-generate-semantic-layer">
+            {generateLayerMutation.isPending
+              ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Generating semantic layer…</>
+              : <><Sparkles className="w-4 h-4 mr-2" />{semanticEntities.length > 0 ? "Regenerate Semantic Layer" : "Generate Semantic Layer"}</>}
+          </Button>
         </div>
       </div>
 
