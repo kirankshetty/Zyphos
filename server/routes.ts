@@ -9619,7 +9619,8 @@ Return JSON exactly:
       const allSchemas = await storage.getDataRepositorySchemas(repo.id);
       if (!allSchemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
 
-      console.log(`[semantic-layer] Starting Claude Opus 4-7 generation for ${repo.name} — ${allSchemas.length} tables`);
+      const userPrompt: string = typeof req.body?.userPrompt === "string" ? req.body.userPrompt.trim() : "";
+      console.log(`[semantic-layer] Starting Claude Opus 4-7 generation for ${repo.name} — ${allSchemas.length} tables${userPrompt ? ` | userPrompt: "${userPrompt.slice(0,80)}"` : ""}`);
 
       // ── Helpers ───────────────────────────────────────────────────────────────
       // Ultra-compact schema line: TableName[type]:PK:col|FK:col→ref|col,col,...
@@ -9698,45 +9699,70 @@ Return JSON exactly:
       const dbCtx = `Database: ${repo.name} (${repo.dbType}) | Domain: ${(repo as any).semanticContext || "HR and payroll management"} | Total tables: ${allSchemas.length}`;
 
       // ── CALL 1 (parallel with Call 2): Business Entities + Star Schema ───────
-      // Compact output — no columns array, no inline relationships → much smaller JSON
-      // Each entity: ~120 chars → 25 entities ≈ 3000 chars, 15 dims ≈ 1800 chars → well within 8192 token budget
+      const userFocusClause = userPrompt
+        ? `\n\nUSER FOCUS DIRECTIVE: ${userPrompt}\nTailor your fact/dimension design and entity selection to match this intent above all else.`
+        : "";
+
       console.log(`[semantic-layer] Firing 2 parallel Claude Opus calls…`);
       const [call1Resp, call2Resp] = await Promise.all([
         anthropic.messages.create({
           model: "claude-opus-4-7",
           max_tokens: 8192,
-          system: `You are a world-class data architect for HR/payroll systems.
+          system: `You are a world-class business intelligence architect specialising in semantic layer design with deep domain expertise in HR, payroll, CRM, finance, and ERP systems.
 
-Analyse the COMPLETE schema and return an EXHAUSTIVE semantic layer. Be thorough — identify EVERY business entity, fact table, and dimension table.
+Your task: analyse the schema and produce a HIGH-VALUE ANALYTICAL SEMANTIC LAYER grounded in BUSINESS INTENT — not operational/technical table structure.
 
-RULES:
-• Merge related tables: Employee+EmployeeDetail+EmploymentHistory → EmployeeProfile entity
-• businessEntities: every logical business object (employee, payroll, leave, attendance, recruitment, benefits, appraisal, asset, expense, etc.). Aim for 20–35.
-• factTables: ALL measurable/transactional tables (payroll run, attendance log, leave transaction, expense claim, etc.). Aim for 4–8.
-• dimensionTables: ALL reference/lookup tables (employee, department, position, grade, location, cost centre, period, etc.). Aim for 10–18.
-• Keep sourceTables accurate — list the actual table names from the schema.
-• description: one sentence only.
+═══ CORE PHILOSOPHY ═══
+Think like a business analyst, not a DBA. Every object you create must answer a business question.
+• businessEntities = the "nouns" of the business (who/what the business cares about)
+• factTables = business PROCESSES / EVENTS (things that HAPPEN and can be MEASURED over time)
+• dimensionTables = the CONTEXT that describes those events (who, where, when, at what grade)
 
-Return ONLY raw JSON, no markdown:
-{"businessEntities":[{"entityName":"PascalCase","businessName":"Human Name","description":"one sentence","sourceTables":["T1","T2"]}],"factTables":[{"entityName":"FactXxx","businessName":"Xxx Fact","description":"one sentence","sourceTables":["T"]}],"dimensionTables":[{"entityName":"DimXxx","businessName":"Xxx Dimension","description":"one sentence","sourceTables":["T"]}]}`,
+═══ DOMAIN DETECTION ═══
+First, infer the business domain from the schema (HR/Payroll, CRM, ERP, Finance, Supply Chain, etc.).
+Then design a star schema that makes PERFECT ANALYTICAL SENSE for that domain.
+
+═══ FACT TABLE RULES ═══
+Each factTable = one distinct BUSINESS PROCESS with measurable outcomes.
+Name pattern: Fact{BusinessProcess} — e.g.:
+  HR domain → FactEmployeeLifeCycle, FactSalaryPayment, FactAttendance, FactLeaveTransaction, FactRecruitmentPipeline, FactExpenseClaim, FactPerformanceReview
+  CRM domain → FactDealPipeline, FactClientEngagement, FactProspectActivity, FactSalesOrder
+  Finance → FactGeneralLedger, FactBudgetVariance, FactInvoicePayment
+Each fact table must have: measurable columns (amounts, counts, durations, flags), foreign keys to dimension tables, and a date/time grain.
+Aim for 5–9 fact tables that cover ALL major business processes visible in the schema.
+
+═══ DIMENSION TABLE RULES ═══
+Name pattern: Dim{BusinessConcept} — e.g. DimEmployee, DimDepartment, DimPosition, DimLocation, DimCostCentre, DimPayGrade, DimCalendar, DimLeaveType, DimJobLevel
+Each dimension = a stable descriptive entity that provides ANALYTICAL CONTEXT to the facts.
+Aim for 10–18 dimensions. Include a DimCalendar/DimTimePeriod always.
+
+═══ BUSINESS ENTITY RULES ═══
+Business entities = the logical domain objects (person, contract, payroll cycle, client account, etc.)
+Merge closely related tables: Employee+EmployeeDetail+EmploymentInfo → EmployeeProfile
+Aim for 20–30 business entities covering ALL functional areas visible in the schema.
+
+═══ OUTPUT FORMAT ═══
+Compact — description = ONE sentence. sourceTables = actual table names from schema.
+Return ONLY raw JSON, no markdown, no code fences:
+{"businessEntities":[{"entityName":"PascalCase","businessName":"Human Name","description":"one sentence","sourceTables":["T1","T2"]}],"factTables":[{"entityName":"FactXxx","businessName":"Xxx Fact","description":"one sentence","sourceTables":["T"]}],"dimensionTables":[{"entityName":"DimXxx","businessName":"Xxx Dimension","description":"one sentence","sourceTables":["T"]}]}${userFocusClause}`,
           messages: [{ role: "user", content: `${dbCtx}\n\nSCHEMA:\n${schemaForEntities}` }],
         }),
         anthropic.messages.create({
           model: "claude-opus-4-7",
           max_tokens: 8192,
-          system: `You are a database relationship analyst for HR systems.
-
-Identify ALL relationships — explicit FK and AI-inferred. Be exhaustive; aim for 60–120.
+          system: `You are a database relationship analyst. Identify ALL relationships — explicit FK and AI-inferred — with business-analytical intent.
 
 Detect:
-1. Explicit FKs in schema (confidence 1.0)
-2. *Id column name matches: EmployeeId → Employee.Id (confidence 0.95)
-3. *Code/*Ref/*Key patterns (confidence 0.85)
-4. Domain knowledge: CompanyId, DeptId, CostCentreId etc. (confidence 0.9)
-5. Transitive links (confidence 0.7)
+1. Explicit FK constraints in schema → confidence 1.0
+2. *Id / *Code / *Key column name matches (e.g. EmployeeId → Employee.Id) → confidence 0.92
+3. Domain-semantic matches (CompanyId, DepartmentId, CostCentreId, PayGradeId etc.) → confidence 0.88
+4. Naming-pattern pairs (XxxCode in A matches XxxCode in B) → confidence 0.82
+5. Transitive / inferred links (A→B and B→C implies A relates to C) → confidence 0.7
+
+Be exhaustive — aim for 80–150 relationships. Every FK you find is a data join that powers an analytical query.
 
 Return ONLY raw JSON, no markdown:
-{"inferredRelationships":[{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"many-to-one","confidence":0.95,"reasoning":"5-word reason"}]}`,
+{"inferredRelationships":[{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"many-to-one","confidence":0.95,"reasoning":"brief reason"}]}`,
           messages: [{ role: "user", content: `${dbCtx}\n\nSCHEMA:\n${schemaForRels}` }],
         }),
       ]);

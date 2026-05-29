@@ -436,6 +436,7 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
   const { toast } = useToast();
   const [contextEdit, setContextEdit] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("relationships");
+  const [semanticPrompt, setSemanticPrompt] = useState("");
 
   const { data: schemas = [], refetch: refetchSchemas } = useQuery<DataRepositorySchemaItem[]>({
     queryKey: ["/api/data-repositories", repo.id, "schemas"],
@@ -447,7 +448,9 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
 
   const generateLayerMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/generate-semantic-layer`);
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/generate-semantic-layer`, {
+        userPrompt: semanticPrompt.trim() || undefined,
+      });
       if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
       return res.json();
     },
@@ -457,20 +460,6 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
       toast({ title: "Semantic layer generated", description: `${data.entitiesCreated} entities created, ${data.inferredRelationships} relationships inferred.` });
     },
     onError: (err: any) => toast({ title: "Generation failed", description: err.message, variant: "destructive" }),
-  });
-
-  const enrichMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/enrich-semantics`);
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
-      return res.json();
-    },
-    onSuccess: () => {
-      refetchSchemas();
-      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
-      toast({ title: "AI enrichment complete", description: "Descriptions generated for all tables and columns." });
-    },
-    onError: (err: any) => toast({ title: "Enrichment failed", description: err.message, variant: "destructive" }),
   });
 
   const saveContextMutation = useMutation({
@@ -513,26 +502,48 @@ function SemanticTab({ repo }: { repo: DataRepository }) {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="font-semibold text-sm flex items-center gap-2">
-            <Brain className="w-4 h-4 text-primary" />AI Semantic Layer
+      <div className="space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="font-semibold text-sm flex items-center gap-2">
+              <Brain className="w-4 h-4 text-primary" />AI Semantic Layer
+            </div>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              Business analytics schema — fact tables per business process, dimension tables for analytical context
+            </div>
           </div>
-          <div className="text-xs text-muted-foreground mt-0.5">
-            Relationships, business entities, and star schema for Data Insights querying
-          </div>
+          {semanticEntities.length > 0 && !generateLayerMutation.isPending && (
+            <div className="shrink-0 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Boxes className="w-3.5 h-3.5" />{semanticEntities.length} objects
+            </div>
+          )}
         </div>
-        <div className="flex gap-2 shrink-0">
-          <Button size="sm" variant="outline" onClick={() => enrichMutation.mutate()}
-            disabled={enrichMutation.isPending || !isReady} data-testid="button-enrich-semantics">
-            {enrichMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Wand2 className="w-3.5 h-3.5 mr-1.5" />}
-            {hasDescriptions ? "Re-enrich" : "AI Descriptions"}
-          </Button>
-          <Button size="sm" onClick={() => generateLayerMutation.mutate()}
-            disabled={generateLayerMutation.isPending || !isReady} data-testid="button-generate-semantic-layer">
-            {generateLayerMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : <Sparkles className="w-3.5 h-3.5 mr-1.5" />}
-            {semanticEntities.length > 0 ? "Regenerate Layer" : "Generate Semantic Layer"}
-          </Button>
+        {/* Prompt + Generate */}
+        <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
+          <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
+            <Wand2 className="w-3.5 h-3.5" />Analytics focus <span className="font-normal opacity-60">(optional)</span>
+          </div>
+          <Textarea
+            className="text-sm min-h-[60px] bg-background resize-none"
+            placeholder={`Describe what analytical use cases matter most — e.g. "Focus on payroll cost analytics by department and grade" or "Prioritise recruitment funnel and headcount trends" — or leave blank for full auto-detection.`}
+            value={semanticPrompt}
+            onChange={e => setSemanticPrompt(e.target.value)}
+            disabled={generateLayerMutation.isPending}
+            data-testid="textarea-semantic-prompt"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-xs text-muted-foreground">
+              {semanticEntities.length > 0
+                ? `Current layer: ${semanticEntities.filter((e:any)=>e.entityType==="fact_table").length} facts · ${semanticEntities.filter((e:any)=>e.entityType==="dimension_table").length} dims · ${semanticEntities.filter((e:any)=>e.entityType==="business_entity").length} entities`
+                : "No semantic layer yet — AI will auto-detect domain and design the star schema"}
+            </div>
+            <Button size="sm" onClick={() => generateLayerMutation.mutate()}
+              disabled={generateLayerMutation.isPending || !isReady} data-testid="button-generate-semantic-layer">
+              {generateLayerMutation.isPending
+                ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Generating…</>
+                : <><Sparkles className="w-3.5 h-3.5 mr-1.5" />{semanticEntities.length > 0 ? "Regenerate" : "Generate Semantic Layer"}</>}
+            </Button>
+          </div>
         </div>
       </div>
 
