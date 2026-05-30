@@ -664,12 +664,26 @@ export default function DataInsightsPage() {
       const res = await apiRequest("DELETE", `/api/data-insights/history/${id}`);
       if (!res.ok) throw new Error("Delete failed");
     },
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["/api/data-insights/history"] });
+      const previous = queryClient.getQueryData<HistoryRecord[]>(["/api/data-insights/history"]);
+      queryClient.setQueryData<HistoryRecord[]>(
+        ["/api/data-insights/history"],
+        (old) => (old || []).filter(r => r.id !== id),
+      );
+      return { previous };
+    },
+    onError: (_err, _id, context: any) => {
+      if (context?.previous) {
+        queryClient.setQueryData(["/api/data-insights/history"], context.previous);
+      }
+      toast({ title: "Delete failed", description: "Could not delete the record.", variant: "destructive" });
+    },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/data-insights/history"] });
       toast({ title: "Record deleted", description: "Query history record removed." });
     },
-    onError: () => {
-      toast({ title: "Delete failed", description: "Could not delete the record.", variant: "destructive" });
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-insights/history"] });
     },
   });
 
