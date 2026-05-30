@@ -10491,7 +10491,7 @@ async function fetchSourceTableRows(repo: any, tableName: string, limit = 50000)
   if (dbType === "mongodb") {
     const { MongoClient } = await import("mongodb");
     const uri = buildMongoUri(cfg);
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000 });
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
     await client.connect();
     try {
       const docs = await client.db(cfg.database).collection(tableName).find({}).limit(limit).toArray();
@@ -10515,7 +10515,7 @@ async function deployToMongoDB(
 ): Promise<void> {
   const { MongoClient } = await import("mongodb");
   const uri = buildMongoUri(destCfg);
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, connectTimeoutMS: 15000 });
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, connectTimeoutMS: 15000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
   await client.connect();
 
   try {
@@ -10534,7 +10534,7 @@ async function deployToMongoDB(
           const rows = await queryMsSqlDb(cfg, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA')`);
           tables = rows.map((r: any) => r.TABLE_NAME || r.table_name);
         } else if (dbType === "mongodb") {
-          const src = new MongoClient(buildMongoUri(cfg), { serverSelectionTimeoutMS: 10000 });
+          const src = new MongoClient(buildMongoUri(cfg), { serverSelectionTimeoutMS: 10000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
           await src.connect();
           try { tables = (await src.db(cfg.database).listCollections().toArray()).map(c => c.name); }
           finally { await src.close(); }
