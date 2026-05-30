@@ -10179,12 +10179,28 @@ Return ONLY raw JSON, no markdown:
     }
 
     // ── Build full schema context (Claude Opus has 200k context — no truncation needed) ──
+    // Column names match the actual PostgreSQL schema in shared/schema.ts
     const builtinTables = [
-      { label: "employees", description: "Employee master: id, first_name, last_name, department, designation, status, hire_date, salary, location, employee_code" },
-      { label: "job_postings", description: "Recruitment mandates: id, title, department, location, status, created_at, closed_at, required_skills (jsonb array)" },
-      { label: "leave_requests", description: "Leave: employee_id, leave_type, start_date, end_date, status, approved_by" },
-      { label: "attendance", description: "Attendance: employee_id, date, check_in, check_out, hours_worked, status" },
-      { label: "payroll_records", description: "Payroll: employee_id, pay_period, gross_pay, net_pay, deductions, status" },
+      {
+        label: "employees",
+        description: "Employee master — columns: id (PK), employee_id, first_name, last_name, email, phone, department, designation, employment_type, status ('active'|'inactive'), join_date (DATE), salary (DECIMAL), location, manager_id (FK→employees.id), company_id, date_of_birth, gender, grade, pan, aadhaar, uan, bank_name, bank_account, ifsc_code",
+      },
+      {
+        label: "job_postings",
+        description: "Open/closed job requisitions — columns: id (PK), title, department, location, employment_type, description, requirements, salary_min (DECIMAL), salary_max (DECIMAL), status ('open'|'closed'|'draft'), applicant_count, company_id, posted_at (TIMESTAMPTZ)",
+      },
+      {
+        label: "leave_requests",
+        description: "Employee leave requests — columns: id (PK), employee_id (FK→employees.id), leave_type (e.g. 'annual','sick','casual'), start_date (DATE), end_date (DATE), reason, status ('pending'|'approved'|'rejected'), company_id, applied_at (TIMESTAMPTZ)",
+      },
+      {
+        label: "attendance",
+        description: "Daily attendance — columns: id (PK), employee_id (FK→employees.id), date (DATE), check_in (TEXT, e.g. '09:00'), check_out (TEXT), status ('present'|'absent'|'half-day'), location, shift, hours_worked (DECIMAL), company_id",
+      },
+      {
+        label: "payroll_records",
+        description: "Monthly payroll runs — columns: id (PK), employee_id (FK→employees.id), month (TEXT e.g. 'April'), year (INTEGER e.g. 2024), basic_salary (DECIMAL), deductions (DECIMAL), bonus (DECIMAL), net_salary (DECIMAL), status ('pending'|'processed'|'paid'), company_id, paid_at (TIMESTAMPTZ). NOTE: there is NO gross_pay or pay_period column — use basic_salary and filter by month+year.",
+      },
     ];
 
     const externalRepoContext = repos.map(r => {
@@ -10244,13 +10260,15 @@ Rules:
 - isInScope=false only for questions completely unrelated to HR, employees, payroll, recruitment, attendance, or the connected repositories.
 - repoId="builtin" for the built-in PostgreSQL HR tables; use the repo id string for external repos.
 - Generate as many queries as needed — cover every source that has relevant data.
+- CRITICAL for built-in tables: ALWAYS add WHERE company_id = '${companyId}' to every built-in query. The tables are multi-tenant and without this filter you get every company's data.
 - SQL dialect per repo type:
-  • builtin (PostgreSQL): standard PostgreSQL SELECT. Use LIMIT 500.
+  • builtin (PostgreSQL): standard PostgreSQL SELECT. Use LIMIT 500. Always filter by company_id.
   • mssql / sqlserver: T-SQL — use TOP N syntax, e.g. SELECT TOP 500 ...
   • mysql: MySQL SELECT with LIMIT 500.
   • mongodb: set the "sql" field to a JSON string: {"collection":"<collectionName>","filter":{},"limit":50}
   • postgresql (external): standard PostgreSQL SELECT with LIMIT 500.
-- For MongoDB repos, NEVER write SQL — always output the JSON format above.`;
+- For MongoDB repos, NEVER write SQL — always output the JSON format above.
+- Use ONLY column names listed in the table descriptions above. Do NOT invent column names.`;
 
     let plan: any;
     try {
@@ -10314,7 +10332,19 @@ Rules:
           const cfg = repo.connectionConfig as Record<string, any>;
           const dbType = ((repo as any).dbType || "postgresql").toLowerCase();
           if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
-            rows = await queryMsSqlDb(cfg, q.sql);
+            try {
+              rows = await queryMsSqlDb(cfg, q.sql);
+            } catch (mssqlErr: any) {
+              const msg = mssqlErr.message || "";
+              if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
+                throw new Error(
+                  `Azure SQL Firewall blocked this server's IP. ` +
+                  `Go to Azure Portal → SQL Server → Networking → Firewall rules → Add the Replit server IP, or enable "Allow Azure services". ` +
+                  `Original error: ${msg}`
+                );
+              }
+              throw mssqlErr;
+            }
           } else if (dbType === "mysql") {
             const mysql = (await import("mysql2/promise")) as any;
             const conn = await mysql.createConnection({
