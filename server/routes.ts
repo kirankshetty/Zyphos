@@ -10679,13 +10679,18 @@ Rules:
 - cards: 3-5 key metrics with values and trend direction.
 - insights: concrete next actions ranked by importance.
 - vizType: choose the chart type that best represents tableData (bar for comparisons, line for trends over time, pie for proportions, table for detailed records, cards when only metrics matter).
-- CRITICAL — tableData relevance: tableData MUST directly answer the user's question. Never populate it with unrelated data just to fill space.
-  • If the question is about attrition/exits: tableData must show attrition records (departed employees, departments with exits, etc.). If 0 exits were found, set tableData to [] and use vizType "cards".
-  • If the question is about headcount: tableData shows headcount by department/location/role.
-  • If the question is about payroll/salary: tableData shows salary figures.
-  • NEVER mix unrelated data into tableData (e.g. do NOT show active employee headcount when the question is about attrition).
-- Zero-result handling: If the primary data returns 0 rows (e.g. no exits found), be honest. State clearly what was searched, why nothing was found, and what steps would generate meaningful data (e.g. "Mark departed employees with status 'resigned' or 'terminated' to track attrition"). Do NOT invent data or pivot to unrelated metrics silently.
-- If data is empty, set tableData to [] and use vizType "cards" to show the key metrics that were found.`;
+- CRITICAL — tableData relevance: tableData MUST directly answer the user's question with actual data. NEVER construct a table just to show zeros.
+  • Attrition/exit questions: tableData must list actual departed employees or departments that had real exits. If every row would have 0 exits / 0.00% rate, set tableData = [] — a table of zeros is NOT useful.
+  • Headcount questions: show headcount by department/location/role.
+  • Payroll/salary questions: show salary figures.
+  • FORBIDDEN: Do NOT combine unrelated metrics (e.g. active headcount + 0 exits = a "department attrition" table). That is a zero-value table masquerading as insight.
+- Zero-result rule (STRICT): If the primary metric being asked about has 0 records (e.g. attrition count = 0, no exit rows found):
+  1. Set tableData = [] (empty array — do NOT show a table full of zeros)
+  2. Set vizType = "cards"
+  3. In summary, honestly state: what status values were searched, that no records matched, and the most likely cause (e.g. "No employees are recorded with status resigned/terminated/inactive/notice. To track attrition, update departed employees' status in the system.")
+  4. In insights, give specific data-hygiene actions (e.g. "Review 108 active employees — identify any who have left and update their status to resigned or terminated to enable attrition tracking")
+  5. Do NOT invent attrition rate tables, do NOT pivot to active headcount as a substitute.
+- If data is empty, set tableData = [] and use vizType "cards".`;
 
     let analysis: any = {};
     try {
