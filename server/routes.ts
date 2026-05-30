@@ -9748,7 +9748,13 @@ ${schemaText}`,
       await storage.updateDataLake(lake.id, { status: "active" });
       res.json({ success: true });
     } catch (err: any) {
-      const msg = err?.message || String(err);
+      let msg = err?.message || String(err);
+      // Atlas / MongoDB TLS internal error → give actionable guidance
+      if (msg.includes("SSL alert number 80") || msg.includes("tlsv1 alert internal error") || msg.includes("SSL routines")) {
+        msg = `MongoDB TLS handshake failed — this usually means your MongoDB Atlas cluster has an IP access list that is blocking this server. ` +
+          `To fix: open MongoDB Atlas → Network Access → Add IP Address → Allow Access from Anywhere (0.0.0.0/0), then try deploying again. ` +
+          `Original error: ${msg}`;
+      }
       console.error("[construct] Deploy error:", msg);
       await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
       res.status(500).json({ success: false, message: msg });
@@ -10489,9 +10495,8 @@ async function fetchSourceTableRows(repo: any, tableName: string, limit = 50000)
     } finally { await conn.end(); }
   }
   if (dbType === "mongodb") {
-    const { MongoClient } = await import("mongodb");
     const uri = buildMongoUri(cfg);
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
+    const client = await makeMongoClient(uri);
     await client.connect();
     try {
       const docs = await client.db(cfg.database).collection(tableName).find({}).limit(limit).toArray();
@@ -10515,7 +10520,7 @@ async function deployToMongoDB(
 ): Promise<void> {
   const { MongoClient } = await import("mongodb");
   const uri = buildMongoUri(destCfg);
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, connectTimeoutMS: 15000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
+  const client = await makeMongoClient(uri);
   await client.connect();
 
   try {
@@ -10534,7 +10539,7 @@ async function deployToMongoDB(
           const rows = await queryMsSqlDb(cfg, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA')`);
           tables = rows.map((r: any) => r.TABLE_NAME || r.table_name);
         } else if (dbType === "mongodb") {
-          const src = new MongoClient(buildMongoUri(cfg), { serverSelectionTimeoutMS: 10000, tls: true, tlsAllowInvalidCertificates: true, tlsAllowInvalidHostnames: true });
+          const src = await makeMongoClient(buildMongoUri(cfg), 10000);
           await src.connect();
           try { tables = (await src.db(cfg.database).listCollections().toArray()).map(c => c.name); }
           finally { await src.close(); }
@@ -10665,10 +10670,30 @@ function buildMongoUri(cfg: Record<string, any>): string {
   return `mongodb://${auth}${host}${port}/${db}${ssl}`;
 }
 
-async function testMongoConnection(cfg: Record<string, any>): Promise<{ database: string; version: string }> {
+/**
+ * Build a MongoClient with appropriate options.
+ * For mongodb+srv:// (Atlas): don't set tls:true — it's already implied by the scheme.
+ * For mongodb://: honour the cfg.ssl flag.
+ */
+async function makeMongoClient(uri: string, timeoutMs = 15000) {
   const { MongoClient } = await import("mongodb");
+  const isSrv = uri.startsWith("mongodb+srv://");
+  const opts: Record<string, any> = {
+    serverSelectionTimeoutMS: timeoutMs,
+    connectTimeoutMS: timeoutMs,
+  };
+  if (!isSrv) {
+    // Only set explicit TLS for plain mongodb:// URIs
+    opts.tls = uri.includes("tls=true") || uri.includes("ssl=true");
+    opts.tlsAllowInvalidCertificates = true;
+    opts.tlsAllowInvalidHostnames = true;
+  }
+  return new MongoClient(uri, opts);
+}
+
+async function testMongoConnection(cfg: Record<string, any>): Promise<{ database: string; version: string }> {
   const uri = buildMongoUri(cfg);
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000, connectTimeoutMS: 10000 });
+  const client = await makeMongoClient(uri, 10000);
   await client.connect();
   try {
     const admin = client.db("admin");
