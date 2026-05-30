@@ -10341,7 +10341,7 @@ Return ONLY raw JSON, no markdown:
     const builtinTables = [
       {
         label: "employees",
-        description: "Employee master — columns: id (PK), employee_id, first_name, last_name, email, phone, department, designation, employment_type, status ('active'|'inactive'), join_date (DATE), salary (DECIMAL), location, manager_id (FK→employees.id), company_id, date_of_birth, gender, grade, pan, aadhaar, uan, bank_name, bank_account, ifsc_code",
+        description: "Employee master — columns: id (PK), employee_id, first_name, last_name, email, phone, department, designation, employment_type, status ('active'|'inactive'|'resigned'|'terminated'|'notice'), join_date (DATE), salary (DECIMAL), location, manager_id (FK→employees.id), company_id, date_of_birth, gender, grade, pan, aadhaar, uan, bank_name, bank_account, ifsc_code. ATTRITION SEMANTICS: employees who have left the company have status IN ('inactive','resigned','terminated','notice'). To analyse attrition/exits/separations, use: WHERE status IN ('inactive','resigned','terminated','notice'). For headcount / active workforce use: WHERE status = 'active'. Do NOT assume inactive is the only exit status.",
       },
       {
         label: "job_postings",
@@ -10679,7 +10679,13 @@ Rules:
 - cards: 3-5 key metrics with values and trend direction.
 - insights: concrete next actions ranked by importance.
 - vizType: choose the chart type that best represents tableData (bar for comparisons, line for trends over time, pie for proportions, table for detailed records, cards when only metrics matter).
-- If data is empty, honestly acknowledge and suggest what data would help.`;
+- CRITICAL — tableData relevance: tableData MUST directly answer the user's question. Never populate it with unrelated data just to fill space.
+  • If the question is about attrition/exits: tableData must show attrition records (departed employees, departments with exits, etc.). If 0 exits were found, set tableData to [] and use vizType "cards".
+  • If the question is about headcount: tableData shows headcount by department/location/role.
+  • If the question is about payroll/salary: tableData shows salary figures.
+  • NEVER mix unrelated data into tableData (e.g. do NOT show active employee headcount when the question is about attrition).
+- Zero-result handling: If the primary data returns 0 rows (e.g. no exits found), be honest. State clearly what was searched, why nothing was found, and what steps would generate meaningful data (e.g. "Mark departed employees with status 'resigned' or 'terminated' to track attrition"). Do NOT invent data or pivot to unrelated metrics silently.
+- If data is empty, set tableData to [] and use vizType "cards" to show the key metrics that were found.`;
 
     let analysis: any = {};
     try {
