@@ -9489,46 +9489,89 @@ Return JSON in this exact format:
         });
       }
 
-      // Build schema text, capped to avoid token limits
-      const MAX_TABLES = 120;
-      const capped = schemasToUse.slice(0, MAX_TABLES);
-      const schemaText = capped.map((s: any) =>
-        `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) =>
-          `${c.name} ${c.type}${c.isPrimaryKey ? " PK" : ""}${c.nullable ? "" : " NOT NULL"}`
-        ).join(", ")}`
-      ).join("\n\n");
-
       const prompt = lake.constructionPrompt
         || "Create a data lake schema optimised for analytics, using all provided source tables.";
 
       await storage.updateDataLake(lake.id, { status: "generating" });
 
       const openai = getOpenAIClient();
+
+      // ── Step 1: table-selection pass ─────────────────────────────────────
+      // Send only table names (cheap) and ask the AI to return the subset
+      // that is genuinely relevant to the objective. This prevents unrelated
+      // tables from ever reaching the DDL generation step.
+      const MAX_TABLES = 200;
+      const allCapped = schemasToUse.slice(0, MAX_TABLES);
+      const tableNameList = allCapped.map((s: any) => s.tableName).join("\n");
+
+      const selectionCompletion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        temperature: 0,
+        messages: [
+          {
+            role: "system",
+            content: `You are a data engineer helping to build a focused data lake.
+You will be given a data lake objective and a list of source table names.
+Your ONLY task is to return a JSON array of the table names that are DIRECTLY relevant to the objective.
+Rules:
+- Include tables whose primary purpose matches the objective (e.g. employee, payroll, leave, attendance tables for an employee data lake).
+- EXCLUDE tables for unrelated domains (access control, billing, sessions, permissions, notifications, audit logs, system config, etc.) unless the objective explicitly mentions them.
+- Return ONLY a valid JSON array of strings, no other text. Example: ["Employee","EmployeePayroll","LeaveRequest"]`,
+          },
+          {
+            role: "user",
+            content: `Objective: ${prompt}\n\nAll available table names:\n${tableNameList}`,
+          },
+        ],
+      });
+
+      let selectedNames: string[] = [];
+      try {
+        const raw = selectionCompletion.choices[0]?.message?.content?.trim() || "[]";
+        // Strip any accidental markdown fences
+        const cleaned = raw.replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/i, "").trim();
+        selectedNames = JSON.parse(cleaned);
+        if (!Array.isArray(selectedNames)) selectedNames = [];
+      } catch {
+        // If parsing fails, fall back to all tables
+        selectedNames = allCapped.map((s: any) => s.tableName);
+      }
+
+      // If the AI returned nothing useful, fall back to all tables
+      if (selectedNames.length === 0) {
+        selectedNames = allCapped.map((s: any) => s.tableName);
+      }
+
+      // ── Step 2: DDL generation for selected tables only ──────────────────
+      const selectedSet = new Set(selectedNames.map((n: string) => n.toLowerCase()));
+      const capped = allCapped.filter((s: any) => selectedSet.has(s.tableName.toLowerCase()));
+
+      const schemaText = capped.map((s: any) =>
+        `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) =>
+          `${c.name} ${c.type}${c.isPrimaryKey ? " PK" : ""}${c.nullable ? "" : " NOT NULL"}`
+        ).join(", ")}`
+      ).join("\n\n");
+
       const completion = await openai.chat.completions.create({
         model: "gpt-4o",
         temperature: 0.1,
         messages: [
           {
             role: "system",
-            content: `You are a data warehouse architect. Your job is to generate DDL SQL scripts for a data lake destination schema.
+            content: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema for the provided tables.
+Destination DB type: ${lake.destinationDbType || "postgresql"}.
 
-CRITICAL INSTRUCTIONS:
-1. Read the user's data lake objective carefully.
-2. From the source tables list, select ONLY the tables that are directly relevant to the stated objective. Ignore ALL tables that are not needed to fulfil the objective (e.g. if the objective is about employees, ignore access control, billing, audit, session, permission, or system tables unless explicitly requested).
-3. Generate DDL ONLY for the selected relevant tables — do NOT generate DDL for tables outside the objective scope.
-4. Destination DB type: ${lake.destinationDbType || "postgresql"}.
-
-DDL guidelines:
+Guidelines:
 - Prefix all destination tables with "dl_" unless the prompt says otherwise
 - Add analytics-friendly columns: inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT
 - Use appropriate data types for the destination DB
 - Use CREATE TABLE IF NOT EXISTS
 - Add useful indexes for common analytics queries (date columns, foreign keys, partition keys)
-- Return ONLY the SQL DDL script — no prose, no markdown fences, no comments about which tables were excluded`,
+- Return ONLY the SQL DDL script — no prose, no markdown fences`,
           },
           {
             role: "user",
-            content: `Data lake objective: ${prompt}\n\nAvailable source tables (${capped.length} total — pick only what is relevant to the objective above):\n${schemaText}`,
+            content: `Data lake objective: ${prompt}\n\nGenerate DDL for these ${capped.length} tables:\n${schemaText}`,
           },
         ],
       });
