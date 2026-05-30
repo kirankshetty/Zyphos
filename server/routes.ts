@@ -10144,6 +10144,13 @@ Return ONLY raw JSON, no markdown:
     res.json(history);
   });
 
+  app.delete("/api/data-insights/history/:id", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    await storage.deleteDataInsightQuery(req.params.id, companyId);
+    res.json({ ok: true });
+  });
+
   app.post("/api/data-insights/query", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const userId = req.session.userId;

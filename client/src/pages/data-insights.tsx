@@ -6,7 +6,7 @@ import {
   Sparkles, Send, Clock, Download, TrendingUp, TrendingDown, Minus,
   AlertTriangle, CheckCircle2, Info, Loader2, BarChart2, Table2,
   FileSpreadsheet, FileText, Image, ChevronDown, ChevronUp, History,
-  Database, Lightbulb, X, Code2, ShieldAlert, ShieldCheck,
+  Database, Lightbulb, X, Code2, ShieldAlert, ShieldCheck, Trash2,
 } from "lucide-react";
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -523,12 +523,21 @@ function ResultPanel({ result, onDismiss }: { result: InsightResponse; onDismiss
 }
 
 // ── History Item ───────────────────────────────────────────────────────────────
-function HistoryItem({ record, onRerun }: { record: HistoryRecord; onRerun: (prompt: string) => void }) {
+function HistoryItem({
+  record,
+  onRerun,
+  onDelete,
+}: {
+  record: HistoryRecord;
+  onRerun: (prompt: string) => void;
+  onDelete: (id: string) => void;
+}) {
   const cards = record.resultCards || [];
   const tableData = record.resultData?.analysis?.tableData || [];
   const insights = record.resultData?.analysis?.insights || [];
   const containerRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const fakeResult: InsightResponse = {
     id: record.id,
@@ -551,7 +560,7 @@ function HistoryItem({ record, onRerun }: { record: HistoryRecord; onRerun: (pro
             {!record.isInScope && <Badge variant="outline" className="text-xs py-0 text-amber-600">Out of scope</Badge>}
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <Button
             size="sm"
             variant="ghost"
@@ -570,6 +579,38 @@ function HistoryItem({ record, onRerun }: { record: HistoryRecord; onRerun: (pro
               data-testid={`button-expand-history-${record.id}`}
             >
               {expanded ? "Hide" : "View"}
+            </Button>
+          )}
+          {confirmDelete ? (
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="destructive"
+                className="h-7 text-xs px-2"
+                onClick={() => { onDelete(record.id); setConfirmDelete(false); }}
+                data-testid={`button-confirm-delete-${record.id}`}
+              >
+                Delete
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs px-2"
+                onClick={() => setConfirmDelete(false)}
+                data-testid={`button-cancel-delete-${record.id}`}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+              onClick={() => setConfirmDelete(true)}
+              data-testid={`button-delete-${record.id}`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
             </Button>
           )}
         </div>
@@ -615,6 +656,20 @@ export default function DataInsightsPage() {
     },
     onError: (err: any) => {
       toast({ title: "Query failed", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/data-insights/history/${id}`);
+      if (!res.ok) throw new Error("Delete failed");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-insights/history"] });
+      toast({ title: "Record deleted", description: "Query history record removed." });
+    },
+    onError: () => {
+      toast({ title: "Delete failed", description: "Could not delete the record.", variant: "destructive" });
     },
   });
 
@@ -753,6 +808,7 @@ export default function DataInsightsPage() {
                     key={record.id}
                     record={record}
                     onRerun={(p) => { setPrompt(p); textareaRef.current?.focus(); }}
+                    onDelete={(id) => deleteMutation.mutate(id)}
                   />
                 ))
               )}

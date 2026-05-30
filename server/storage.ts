@@ -1519,6 +1519,12 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
+  async deleteDataInsightQuery(id: string, companyId: string): Promise<void> {
+    await db.delete(dataInsightQueries).where(
+      and(eq(dataInsightQueries.id, id), eq(dataInsightQueries.companyId, companyId))
+    );
+  }
+
   // ── Data Semantic Entities ─────────────────────────────────────────────────
 
   async getDataSemanticEntities(repositoryId: string): Promise<DataSemanticEntity[]> {
