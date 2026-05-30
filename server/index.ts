@@ -55,9 +55,16 @@ app.use((req, res, next) => {
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
-    const message = "Internal Server Error";
 
-    log(`Error ${status}: ${err.code || "UNKNOWN"} on ${_req.method} ${_req.path}`, "error");
+    // Build a human-readable message — prefer the error's own message over the generic fallback
+    const isRateLimit = status === 429 || String(err?.code).includes("rate_limit") || String(err?.message).toLowerCase().includes("rate limit");
+    const message = isRateLimit
+      ? "AI rate limit reached. Please wait a moment and try again."
+      : (err.message && !err.message.includes("\n") && err.message.length < 300)
+        ? err.message
+        : "Internal Server Error";
+
+    log(`Error ${status}: ${err.code || err.message || "UNKNOWN"} on ${_req.method} ${_req.path}`, "error");
 
     if (res.headersSent) {
       return next(err);
