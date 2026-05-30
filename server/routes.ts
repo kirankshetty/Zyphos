@@ -9510,17 +9510,26 @@ Return JSON in this exact format:
         messages: [
           {
             role: "system",
-            content: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema based on the source tables provided. Use the destination DB type: ${lake.destinationDbType || "postgresql"}.
+            content: `You are a data warehouse architect. Your job is to generate DDL SQL scripts for a data lake destination schema.
 
-Guidelines:
-- Prefix all destination tables with "dl_" unless the prompt specifies otherwise
-- Add analytics-friendly columns (inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT)
+CRITICAL INSTRUCTIONS:
+1. Read the user's data lake objective carefully.
+2. From the source tables list, select ONLY the tables that are directly relevant to the stated objective. Ignore ALL tables that are not needed to fulfil the objective (e.g. if the objective is about employees, ignore access control, billing, audit, session, permission, or system tables unless explicitly requested).
+3. Generate DDL ONLY for the selected relevant tables — do NOT generate DDL for tables outside the objective scope.
+4. Destination DB type: ${lake.destinationDbType || "postgresql"}.
+
+DDL guidelines:
+- Prefix all destination tables with "dl_" unless the prompt says otherwise
+- Add analytics-friendly columns: inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT
 - Use appropriate data types for the destination DB
 - Use CREATE TABLE IF NOT EXISTS
-- Add useful indexes for common analytics queries (partition keys, date columns)
-- Return ONLY the SQL DDL script, no prose or markdown`,
+- Add useful indexes for common analytics queries (date columns, foreign keys, partition keys)
+- Return ONLY the SQL DDL script — no prose, no markdown fences, no comments about which tables were excluded`,
           },
-          { role: "user", content: `${prompt}\n\nSource tables (${capped.length}):\n${schemaText}` },
+          {
+            role: "user",
+            content: `Data lake objective: ${prompt}\n\nAvailable source tables (${capped.length} total — pick only what is relevant to the objective above):\n${schemaText}`,
+          },
         ],
       });
 
