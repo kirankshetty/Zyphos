@@ -451,25 +451,32 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
                 <TooltipContent side="top" className="text-xs">Edit lake details</TooltipContent>
               </Tooltip>
 
-              {/* Generate DDL with tooltip explanation */}
-              {!lake.ddlScript && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button size="sm" variant="outline" className="h-7 text-xs"
-                      onClick={() => generateDDLMutation.mutate()}
-                      disabled={generateDDLMutation.isPending}
-                      data-testid={`btn-gen-ddl-${lake.id}`}
-                    >
-                      {generateDDLMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Wand2 className="w-3 h-3 mr-1" />}
-                      Generate DDL
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="max-w-[240px] text-xs leading-relaxed">
-                    <p className="font-medium mb-0.5">Generate DDL</p>
-                    <p>AI reads your source schemas and produces the SQL Data Definition Language (CREATE TABLE, indexes, partitions) needed to build this lake on your destination database. Review the output before deploying.</p>
-                  </TooltipContent>
-                </Tooltip>
-              )}
+              {/* Generate DDL (no DDL yet) or Regenerate DDL (DDL exists) */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant={lake.ddlScript ? "ghost" : "outline"}
+                    className={lake.ddlScript ? "h-7 w-7 p-0" : "h-7 text-xs"}
+                    onClick={() => generateDDLMutation.mutate()}
+                    disabled={generateDDLMutation.isPending}
+                    data-testid={`btn-gen-ddl-${lake.id}`}
+                  >
+                    {generateDDLMutation.isPending
+                      ? <Loader2 className="w-3 h-3 animate-spin" />
+                      : <RefreshCw className="w-3 h-3" />}
+                    {!lake.ddlScript && <span className="ml-1">Generate DDL</span>}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-[240px] text-xs leading-relaxed">
+                  <p className="font-medium mb-0.5">{lake.ddlScript ? "Regenerate DDL" : "Generate DDL"}</p>
+                  <p>
+                    {lake.ddlScript
+                      ? "Re-run the AI to produce a fresh DDL script based on the current prompt and source schemas. This will replace the existing script."
+                      : "AI reads your source schemas and produces the SQL Data Definition Language (CREATE TABLE, indexes, partitions) needed to build this lake on your destination database. Review the output before deploying."}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
 
               {lake.ddlScript && lake.status !== "active" && (
                 <Button size="sm" className="h-7 text-xs"
