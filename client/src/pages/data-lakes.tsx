@@ -28,6 +28,8 @@ const DB_TYPES = [
   { value: "postgresql", label: "PostgreSQL" },
   { value: "mysql", label: "MySQL" },
   { value: "mssql", label: "SQL Server" },
+  { value: "mongodb", label: "MongoDB" },
+  { value: "oracle", label: "Oracle" },
   { value: "bigquery", label: "Google BigQuery" },
   { value: "snowflake", label: "Snowflake" },
 ];
