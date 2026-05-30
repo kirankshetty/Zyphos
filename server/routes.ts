@@ -9464,48 +9464,87 @@ Return JSON in this exact format:
 
   // Generate DDL for data lake using AI
   app.post("/api/data-lakes/:id/generate-ddl", requireAdmin, async (req, res) => {
-    const lake = await storage.getDataLake(req.params.id);
-    if (!lake) return res.status(404).json({ message: "Not found" });
+    try {
+      const lake = await storage.getDataLake(req.params.id);
+      if (!lake) return res.status(404).json({ message: "Not found" });
 
-    const schemas = await storage.getDataRepositorySchemas(lake.repositoryId);
-    const includedSchemas = schemas.filter((s: any) => s.isIncludedInLake);
+      // Gather schemas from all source repositories (repositoryIds takes precedence over single repositoryId)
+      const repoIds: string[] = (((lake as any).repositoryIds as string[] | null)?.length
+        ? (lake as any).repositoryIds as string[]
+        : [lake.repositoryId]).filter(Boolean);
 
-    const schemaText = includedSchemas.map((s: any) =>
-      `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) => `${c.name} ${c.type}${c.isPrimaryKey ? " PRIMARY KEY" : ""}${c.nullable ? "" : " NOT NULL"}`).join(", ")}`
-    ).join("\n\n");
+      let allSchemas: any[] = [];
+      for (const repoId of repoIds) {
+        const s = await storage.getDataRepositorySchemas(repoId);
+        allSchemas.push(...s);
+      }
 
-    const prompt = lake.constructionPrompt || "Create a data lake with all selected tables, optimized for analytics.";
+      // Prefer schemas explicitly included in the lake; fall back to all schemas
+      const includedSchemas = allSchemas.filter((s: any) => s.isIncludedInLake);
+      const schemasToUse = includedSchemas.length > 0 ? includedSchemas : allSchemas;
 
-    const openai = getOpenAIClient();
-    const completion = await openai.chat.completions.create({
-      model: "gpt-4o",
-      temperature: 0.1,
-      messages: [
-        {
-          role: "system",
-          content: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema based on the source tables provided. Use the destination DB type: ${lake.destinationDbType}.
+      if (schemasToUse.length === 0) {
+        return res.status(400).json({
+          message: "No table schemas found for this lake's source repositories. Please introspect the repositories first (go to Data Repositories → Schema tab).",
+        });
+      }
+
+      // Build schema text, capped to avoid token limits
+      const MAX_TABLES = 120;
+      const capped = schemasToUse.slice(0, MAX_TABLES);
+      const schemaText = capped.map((s: any) =>
+        `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) =>
+          `${c.name} ${c.type}${c.isPrimaryKey ? " PK" : ""}${c.nullable ? "" : " NOT NULL"}`
+        ).join(", ")}`
+      ).join("\n\n");
+
+      const prompt = lake.constructionPrompt
+        || "Create a data lake schema optimised for analytics, using all provided source tables.";
+
+      await storage.updateDataLake(lake.id, { status: "generating" });
+
+      const openai = getOpenAIClient();
+      const completion = await openai.chat.completions.create({
+        model: "gpt-4o",
+        temperature: 0.1,
+        messages: [
+          {
+            role: "system",
+            content: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema based on the source tables provided. Use the destination DB type: ${lake.destinationDbType || "postgresql"}.
 
 Guidelines:
 - Prefix all destination tables with "dl_" unless the prompt specifies otherwise
-- Add analytics-friendly columns (inserted_at timestamp, source_system text, etc.)
+- Add analytics-friendly columns (inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT)
 - Use appropriate data types for the destination DB
-- Include CREATE TABLE IF NOT EXISTS statements
-- Add useful indexes for common analytics queries
-- Return ONLY the SQL DDL script, no explanation`,
-        },
-        { role: "user", content: `${prompt}\n\nSource tables:\n${schemaText}` },
-      ],
-    });
+- Use CREATE TABLE IF NOT EXISTS
+- Add useful indexes for common analytics queries (partition keys, date columns)
+- Return ONLY the SQL DDL script, no prose or markdown`,
+          },
+          { role: "user", content: `${prompt}\n\nSource tables (${capped.length}):\n${schemaText}` },
+        ],
+      });
 
-    const ddl = completion.choices[0]?.message?.content || "";
-    const tableMapping = includedSchemas.map((s: any) => ({
-      sourceTable: s.tableName,
-      destinationTable: `dl_${s.tableName}`,
-      columns: (s.columns as any[]).map((c: any) => c.name),
-    }));
+      const ddl = completion.choices[0]?.message?.content?.trim() || "";
+      const tableMapping = capped.map((s: any) => ({
+        sourceTable: s.tableName,
+        destinationTable: `dl_${s.tableName}`,
+        columns: (s.columns as any[]).map((c: any) => c.name),
+      }));
 
-    const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft" });
-    res.json({ lake: updated, ddl });
+      const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft" });
+      res.json({ lake: updated, ddl });
+    } catch (err: any) {
+      console.error("[generate-ddl] Error:", err?.message || err);
+      // Revert status back to draft on failure
+      try { await storage.updateDataLake(req.params.id, { status: "draft", errorMessage: err?.message }); } catch {}
+      const status = err?.status || err?.statusCode || 500;
+      const isRateLimit = status === 429 || String(err?.message).includes("rate_limit") || String(err?.code).includes("rate_limit");
+      res.status(isRateLimit ? 429 : 500).json({
+        message: isRateLimit
+          ? "AI rate limit reached. Please wait a moment and try again."
+          : `Failed to generate DDL: ${err?.message || "Unknown error"}`,
+      });
+    }
   });
 
   // Execute DDL on destination DB (PostgreSQL only)

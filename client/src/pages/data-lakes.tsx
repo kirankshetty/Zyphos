@@ -390,10 +390,14 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
   const generateDDLMutation = useMutation({
     mutationFn: async () => {
       const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/generate-ddl`, {});
-      return r.json();
+      const data = await r.json();
+      return data;
     },
-    onSuccess: () => { onRefresh(); toast({ title: "DDL generated", description: "Review and deploy the data lake." }); },
-    onError: (e: any) => toast({ title: "Failed", description: e.message, variant: "destructive" }),
+    onSuccess: (data) => {
+      onRefresh();
+      toast({ title: "DDL generated", description: `Script ready — ${data?.ddl?.split("\n")?.length ?? 0} lines. Review and deploy.` });
+    },
+    onError: (e: any) => toast({ title: "DDL generation failed", description: e.message, variant: "destructive" }),
   });
 
   const deployMutation = useMutation({
