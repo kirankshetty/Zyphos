@@ -9071,6 +9071,93 @@ Rules:
     }
   });
 
+  // ── Excel Import ──────────────────────────────────────────────────────────────
+  const excelRepoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+  function inferExcelColumnType(rows: any[], col: string): string {
+    const vals = rows.slice(0, 100).map((r: any) => r[col]).filter((v: any) => v != null);
+    if (vals.length === 0) return "text";
+    if (vals.every((v: any) => v instanceof Date)) return "date";
+    if (vals.every((v: any) => typeof v === "number" && Number.isInteger(v))) return "integer";
+    if (vals.every((v: any) => typeof v === "number")) return "numeric";
+    if (vals.every((v: any) => typeof v === "boolean")) return "boolean";
+    return "text";
+  }
+
+  app.post("/api/data-repositories/excel-import", requireAdmin, excelRepoUpload.single("file"), async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const userId = req.session.userId;
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    const { name, description } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: "Name is required" });
+
+    try {
+      const XLSX = (await import("xlsx")) as any;
+      const workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true });
+
+      const allSheets: Array<{
+        name: string;
+        columns: Array<{ name: string; type: string; nullable: boolean; isPrimaryKey: boolean; isForeignKey: boolean }>;
+        data: any[];
+        rowCount: number;
+      }> = [];
+
+      for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName];
+        const rows: any[] = XLSX.utils.sheet_to_json(sheet, { defval: null });
+        if (rows.length === 0) continue;
+        const colNames = Object.keys(rows[0]);
+        const columns = colNames.map((col: string) => ({
+          name: col,
+          type: inferExcelColumnType(rows, col),
+          nullable: true,
+          isPrimaryKey: false,
+          isForeignKey: false,
+        }));
+        allSheets.push({ name: sheetName, columns, data: rows.slice(0, 10000), rowCount: rows.length });
+      }
+
+      if (allSheets.length === 0) return res.status(400).json({ error: "No data found in the file" });
+
+      const repo = await storage.createDataRepository({
+        companyId,
+        name: name.trim(),
+        description: description?.trim() || `Excel import: ${req.file.originalname}`,
+        dbType: "excel",
+        connectionType: "excel",
+        connectionConfig: {
+          fileName: req.file.originalname,
+          sheets: allSheets.map(s => ({ name: s.name, rowCount: s.rowCount, data: s.data })),
+        },
+        status: "active",
+        createdBy: userId || undefined,
+      });
+
+      for (const sheet of allSheets) {
+        await storage.upsertDataRepositorySchemaItem({
+          repositoryId: repo.id,
+          tableName: sheet.name,
+          tableType: "table",
+          schemaName: "excel",
+          columns: sheet.columns,
+          relationships: [],
+          rowEstimate: sheet.rowCount,
+          isApproved: true,
+        });
+      }
+
+      res.json({
+        id: repo.id,
+        name: repo.name,
+        sheetCount: allSheets.length,
+        totalRows: allSheets.reduce((s, sh) => s + sh.rowCount, 0),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: "Excel import failed: " + err.message });
+    }
+  });
+
   // Scan schemas from external DB
   app.post("/api/data-repositories/:id/scan", requireAdmin, async (req, res) => {
     const repo = await storage.getDataRepository(req.params.id);
@@ -9253,6 +9340,63 @@ Rules:
         return res.json({ success: true, tablesCount: tablesSummary.length, schemaItems: tablesSummary });
       } catch (err: any) {
         console.error("[MSSQL SCAN ERROR]", err?.message, err?.stack);
+        await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
+        return res.status(400).json({ success: false, message: err.message });
+      }
+    }
+
+    if (repo.dbType === "excel") {
+      // Excel repos are fully set up at import time — schema already exists
+      const schemas = await storage.getDataRepositorySchemas(repo.id);
+      await storage.updateDataRepository(repo.id, { status: "active" });
+      return res.json({ success: true, tableCount: schemas.length, schemaItems: schemas });
+    }
+
+    if (repo.dbType === "api_integrator") {
+      const integratorId = (repo as any).integratorId;
+      if (!integratorId) return res.status(400).json({ message: "No integrator linked to this repository." });
+      const integration = await storage.getIntegration(integratorId);
+      if (!integration) return res.status(400).json({ message: "Linked integrator not found." });
+
+      await storage.updateDataRepository(repo.id, { status: "scanning" });
+      try {
+        const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+        const params = (cfg.params || {}) as Record<string, string>;
+        const result = await executeIntegration(integration, params);
+        const body = result.response.body as any;
+
+        // Infer schema from the response
+        let sampleRows: any[] = [];
+        if (Array.isArray(body)) sampleRows = body.slice(0, 20);
+        else if (body && typeof body === "object") {
+          const arr = Object.values(body).find((v: any) => Array.isArray(v));
+          sampleRows = arr ? (arr as any[]).slice(0, 20) : [body];
+        }
+
+        if (sampleRows.length > 0) {
+          const colNames = [...new Set(sampleRows.flatMap((r: any) => Object.keys(r)))];
+          const columns = colNames.map((col: string) => ({
+            name: col,
+            type: inferColumnTypeFromValues(sampleRows.map((r: any) => r[col])),
+            nullable: true,
+            isPrimaryKey: false,
+            isForeignKey: false,
+          }));
+          await storage.upsertDataRepositorySchemaItem({
+            repositoryId: repo.id,
+            tableName: integration.name,
+            tableType: "table",
+            schemaName: "api",
+            columns,
+            relationships: [],
+            rowEstimate: null,
+            isApproved: true,
+          });
+        }
+
+        await storage.updateDataRepository(repo.id, { status: "active" });
+        return res.json({ success: true, tableCount: sampleRows.length > 0 ? 1 : 0 });
+      } catch (err: any) {
         await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
         return res.status(400).json({ success: false, message: err.message });
       }
@@ -10267,6 +10411,8 @@ Rules:
   • mysql: MySQL SELECT with LIMIT 500.
   • mongodb: set the "sql" field to a JSON string: {"collection":"<collectionName>","filter":{},"limit":50}
   • postgresql (external): standard PostgreSQL SELECT with LIMIT 500.
+  • excel: Write a standard SELECT with the sheet name as the table (e.g. SELECT * FROM Sheet1 LIMIT 500). The data is stored in memory — all rows up to 500 will be returned.
+  • api_integrator: Write a simple SELECT * FROM <integrator_name> LIMIT 500. The system will call the API and return results.
 - For MongoDB repos, NEVER write SQL — always output the JSON format above.
 - Use ONLY column names listed in the table descriptions above. Do NOT invent column names.`;
 
@@ -10381,6 +10527,32 @@ Rules:
                 rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
               } finally { await mongoClient.close(); }
             }
+          } else if (dbType === "excel") {
+            // Read from in-memory sheet data stored at import time
+            const sheets = (cfg.sheets || []) as any[];
+            const tableMatch = q.sql.match(/FROM\s+["'`]?([\w][\w\s]*?)["'`]?\s*(?:WHERE|LIMIT|ORDER|GROUP|HAVING|JOIN|$)/i);
+            const targetTable = tableMatch ? tableMatch[1].trim() : "";
+            const sheet = sheets.find((s: any) => s.name.toLowerCase() === targetTable.toLowerCase()) || sheets[0];
+            if (sheet) {
+              rows = (sheet.data || []).slice(0, 500);
+            }
+          } else if (dbType === "api_integrator") {
+            // Execute the linked integrator to fetch live data
+            const integratorId = (repo as any)?.integratorId;
+            if (integratorId) {
+              const integration = await storage.getIntegration(integratorId);
+              if (integration) {
+                const params = (cfg.params || {}) as Record<string, string>;
+                const result = await executeIntegration(integration, params);
+                const body = result.response.body as any;
+                if (Array.isArray(body)) {
+                  rows = (body as any[]).slice(0, 500);
+                } else if (body && typeof body === "object") {
+                  const arr = Object.values(body).find((v: any) => Array.isArray(v));
+                  rows = arr ? (arr as any[]).slice(0, 500) : [body];
+                }
+              }
+            }
           } else {
             rows = await queryExternalDb(cfg, q.sql);
           }
@@ -10483,6 +10655,16 @@ function interpolateVariables(template: string, variables: Record<string, any>):
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
     return variables[key] !== undefined ? String(variables[key]) : `{{${key}}}`;
   });
+}
+
+function inferColumnTypeFromValues(vals: any[]): string {
+  const nonNull = vals.filter(v => v != null);
+  if (nonNull.length === 0) return "text";
+  if (nonNull.every(v => v instanceof Date)) return "date";
+  if (nonNull.every(v => typeof v === "number" && Number.isInteger(v))) return "integer";
+  if (nonNull.every(v => typeof v === "number")) return "numeric";
+  if (nonNull.every(v => typeof v === "boolean")) return "boolean";
+  return "text";
 }
 
 async function executeIntegration(

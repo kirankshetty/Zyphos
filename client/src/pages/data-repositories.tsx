@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -6,7 +6,7 @@ import {
   Database, Plus, RefreshCw, Trash2, CheckCircle2, AlertCircle, Clock, Loader2,
   ChevronRight, ChevronDown, ChevronUp, ArrowRight, Eye, EyeOff, Pencil, Play, Pause, Link2,
   Table2, GitMerge, Layers, CalendarClock, ShieldCheck, Wand2, Copy, Check, Brain, Network,
-  GitBranch, Star, Boxes, Link, Sparkles, Filter, BarChart3, Merge,
+  GitBranch, Star, Boxes, Link, Sparkles, Filter, BarChart3, Merge, FileSpreadsheet, Plug, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -28,7 +28,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Accordion, AccordionContent, AccordionItem, AccordionTrigger,
 } from "@/components/ui/accordion";
-import type { DataRepository, DataRepositorySchemaItem, DataLake, DataLakeSyncSchedule } from "@shared/schema";
+import type { DataRepository, DataRepositorySchemaItem, DataLake, DataLakeSyncSchedule, Integration } from "@shared/schema";
 
 const DB_TYPES = [
   { value: "postgresql", label: "PostgreSQL" },
@@ -38,6 +38,8 @@ const DB_TYPES = [
   { value: "oracle", label: "Oracle" },
   { value: "bigquery", label: "Google BigQuery" },
   { value: "snowflake", label: "Snowflake" },
+  { value: "api_integrator", label: "API Integrator" },
+  { value: "excel", label: "Excel Import" },
 ];
 
 const DEFAULT_PORTS: Record<string, string> = {
@@ -674,6 +676,32 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [useConnString, setUseConnString] = useState(false);
   const [parsingAi, setParsingAi] = useState(false);
 
+  // API Integrator state
+  const [selectedIntegratorId, setSelectedIntegratorId] = useState("");
+  const [apiParams, setApiParams] = useState<Array<{ key: string; value: string }>>([]);
+
+  // Excel Import state
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [excelFile, setExcelFile] = useState<File | null>(null);
+
+  const isApiIntegrator = form.dbType === "api_integrator";
+  const isExcel = form.dbType === "excel";
+  const isSpecialType = isApiIntegrator || isExcel;
+
+  const { data: integrators = [] } = useQuery<Integration[]>({
+    queryKey: ["/api/integrations"],
+    enabled: isApiIntegrator && open,
+  });
+
+  const selectedIntegrator = integrators.find((i: Integration) => i.id === selectedIntegratorId);
+
+  const resetSpecialState = () => {
+    setSelectedIntegratorId("");
+    setApiParams([]);
+    setExcelFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
       const res = await apiRequest("POST", "/api/data-repositories", data);
@@ -685,6 +713,27 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
       onClose();
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const createExcelMutation = useMutation({
+    mutationFn: async (fd: FormData) => {
+      const res = await fetch("/api/data-repositories/excel-import", {
+        method: "POST",
+        body: fd,
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Import failed" }));
+        throw new Error(err.error || "Import failed");
+      }
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      toast({ title: "Excel imported", description: `Created repository with ${data.sheetCount} sheet(s) and ${data.totalRows?.toLocaleString() ?? "?"} rows.` });
+      onClose();
+    },
+    onError: (err: any) => toast({ title: "Import failed", description: err.message, variant: "destructive" }),
   });
 
   const parseWithAI = async () => {
@@ -713,7 +762,34 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   };
 
   const handleSubmit = () => {
-    if (!form.name) return toast({ title: "Name is required", variant: "destructive" });
+    if (!form.name.trim()) return toast({ title: "Name is required", variant: "destructive" });
+
+    if (isExcel) {
+      if (!excelFile) return toast({ title: "Please select a spreadsheet file", variant: "destructive" });
+      const fd = new FormData();
+      fd.append("file", excelFile);
+      fd.append("name", form.name.trim());
+      fd.append("description", form.description.trim());
+      createExcelMutation.mutate(fd);
+      return;
+    }
+
+    if (isApiIntegrator) {
+      if (!selectedIntegratorId) return toast({ title: "Please select an integrator", variant: "destructive" });
+      const params: Record<string, string> = {};
+      apiParams.forEach(p => { if (p.key.trim()) params[p.key.trim()] = p.value; });
+      createMutation.mutate({
+        name: form.name.trim(),
+        description: form.description.trim(),
+        dbType: "api_integrator",
+        connectionType: "api_integrator",
+        integratorId: selectedIntegratorId,
+        connectionConfig: { params },
+        status: "active",
+      });
+      return;
+    }
+
     const isMongoUri = USES_CONN_STRING.includes(form.dbType) && useConnString;
     if (isMongoUri && !form.connectionString.trim()) {
       return toast({ title: "Connection URI is required", variant: "destructive" });
@@ -722,20 +798,22 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
       ? { connectionString: form.connectionString.trim() }
       : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
     createMutation.mutate({
-      name: form.name,
-      description: form.description,
+      name: form.name.trim(),
+      description: form.description.trim(),
       dbType: form.dbType,
       connectionType: "connection_string",
       connectionConfig,
     });
   };
 
+  const isPending = createMutation.isPending || createExcelMutation.isPending;
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="max-w-lg" data-testid="dialog-add-repository">
         <DialogHeader>
           <DialogTitle>Connect Data Source</DialogTitle>
-          <DialogDescription>Add a database connection to start building a data lake.</DialogDescription>
+          <DialogDescription>Add a database, API, or file to start building a data lake.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="grid grid-cols-2 gap-3">
@@ -749,12 +827,13 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Database Type</Label>
+              <Label>Source Type</Label>
               <Select
                 value={form.dbType}
                 onValueChange={v => {
                   setForm(p => ({ ...p, dbType: v, port: DEFAULT_PORTS[v] ?? p.port }));
                   setUseConnString(false);
+                  resetSpecialState();
                 }}
               >
                 <SelectTrigger data-testid="select-db-type">
@@ -776,125 +855,286 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
             />
           </div>
           <Separator />
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Connection Details</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setAiMode(!aiMode)}
-              data-testid="button-toggle-ai-mode"
-            >
-              <Wand2 className="w-3.5 h-3.5 mr-1.5" />
-              {aiMode ? "Manual entry" : "Generate with AI"}
-            </Button>
-          </div>
-          {aiMode ? (
-            <div className="space-y-2">
-              <Textarea
-                data-testid="textarea-ai-connection-prompt"
-                placeholder='e.g. "Connect to PostgreSQL at db.example.com:5432, database analytics_db, user admin, password secret123"'
-                rows={3}
-                value={form.aiPrompt}
-                onChange={e => setForm(p => ({ ...p, aiPrompt: e.target.value }))}
-              />
-              <Button
-                size="sm"
-                onClick={parseWithAI}
-                disabled={!form.aiPrompt || parsingAi}
-                data-testid="button-parse-ai-connection"
-              >
-                {parsingAi ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Parsing…</> : <><Wand2 className="w-3.5 h-3.5 mr-1.5" />Parse Connection</>}
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {USES_CONN_STRING.includes(form.dbType) && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Use connection URI instead of individual fields</span>
-                  <Switch
-                    data-testid="switch-use-conn-string"
-                    checked={useConnString}
-                    onCheckedChange={setUseConnString}
-                  />
-                </div>
-              )}
-              {USES_CONN_STRING.includes(form.dbType) && useConnString ? (
-                <div className="space-y-1.5">
-                  <Label>Connection URI</Label>
-                  <Input
-                    data-testid="input-connection-string"
-                    placeholder="mongodb+srv://user:pass@cluster.mongodb.net/mydb"
-                    value={form.connectionString}
-                    onChange={e => setForm(p => ({ ...p, connectionString: e.target.value }))}
-                  />
-                  <p className="text-xs text-muted-foreground">Supports mongodb:// and mongodb+srv:// URIs</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5 col-span-2">
-                    <Label>Host</Label>
-                    <Input
-                      data-testid="input-db-host"
-                      placeholder="db.example.com"
-                      value={form.host}
-                      onChange={e => {
-                        const val = e.target.value;
-                        if (USES_CONN_STRING.includes(form.dbType) && (val.startsWith("mongodb://") || val.startsWith("mongodb+srv://"))) {
-                          setUseConnString(true);
-                          setForm(p => ({ ...p, host: "", connectionString: val }));
-                        } else {
-                          setForm(p => ({ ...p, host: val }));
-                        }
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Port</Label>
-                    <Input data-testid="input-db-port" placeholder={DEFAULT_PORTS[form.dbType] || "port"} value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Database</Label>
-                    <Input data-testid="input-db-name" placeholder="mydb" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Username</Label>
-                    <Input data-testid="input-db-user" placeholder="admin" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Password</Label>
-                    <div className="relative">
-                      <Input
-                        data-testid="input-db-password"
-                        type={showPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        value={form.password}
-                        onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
-                      />
-                      <button type="button" className="absolute right-2.5 top-2.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
+
+          {/* ── API Integrator ───────────────────────────────────────────── */}
+          {isApiIntegrator ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <Plug className="w-4 h-4 text-primary" />
+                <span>API Integrator</span>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Select Integrator</Label>
+                <Select value={selectedIntegratorId} onValueChange={setSelectedIntegratorId}>
+                  <SelectTrigger data-testid="select-integrator">
+                    <SelectValue placeholder="Choose an integrator…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {integrators.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                        No integrators found. Create one in the Integrators module first.
+                      </div>
+                    ) : (
+                      integrators.map((i: Integration) => (
+                        <SelectItem key={i.id} value={i.id}>
+                          <div className="flex flex-col items-start">
+                            <span className="font-medium">{i.name}</span>
+                            {i.description && <span className="text-xs text-muted-foreground">{i.description}</span>}
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {selectedIntegrator && (
+                <>
+                  <div className="rounded-lg border bg-muted/20 p-3 text-xs space-y-1">
+                    <div className="flex gap-2">
+                      <span className="text-muted-foreground w-14">Endpoint</span>
+                      <span className="font-mono">{selectedIntegrator.method} {selectedIntegrator.baseUrl}{selectedIntegrator.endpoint}</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <span className="text-muted-foreground w-14">Auth</span>
+                      <span className="capitalize">{selectedIntegrator.authType}</span>
                     </div>
                   </div>
-                  {!USES_URI.includes(form.dbType) && (
-                    <div className="flex items-center gap-2 col-span-2">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm">Runtime Parameters <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => setApiParams(p => [...p, { key: "", value: "" }])}
+                        data-testid="button-add-api-param"
+                      >
+                        <Plus className="w-3 h-3 mr-1" />Add
+                      </Button>
+                    </div>
+                    {apiParams.length === 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Add key/value pairs to override or supplement the integrator's default query parameters.
+                      </p>
+                    )}
+                    {apiParams.map((p, i) => (
+                      <div key={i} className="flex gap-2 items-center">
+                        <Input
+                          className="h-8 text-xs"
+                          placeholder="key"
+                          value={p.key}
+                          data-testid={`input-api-param-key-${i}`}
+                          onChange={e => setApiParams(prev => prev.map((x, j) => j === i ? { ...x, key: e.target.value } : x))}
+                        />
+                        <Input
+                          className="h-8 text-xs"
+                          placeholder="value"
+                          value={p.value}
+                          data-testid={`input-api-param-value-${i}`}
+                          onChange={e => setApiParams(prev => prev.map((x, j) => j === i ? { ...x, value: e.target.value } : x))}
+                        />
+                        <button
+                          type="button"
+                          className="text-muted-foreground hover:text-destructive shrink-0"
+                          onClick={() => setApiParams(prev => prev.filter((_, j) => j !== i))}
+                          data-testid={`button-remove-api-param-${i}`}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+          /* ── Excel Import ────────────────────────────────────────────── */
+          ) : isExcel ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <FileSpreadsheet className="w-4 h-4 text-primary" />
+                <span>Excel / CSV Import</span>
+              </div>
+              <div
+                className="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer hover:border-primary/60 hover:bg-muted/20 transition-colors"
+                onClick={() => fileInputRef.current?.click()}
+                data-testid="dropzone-excel-upload"
+              >
+                <FileSpreadsheet className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
+                {excelFile ? (
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground">{excelFile.name}</p>
+                    <p className="text-xs text-muted-foreground">{(excelFile.size / 1024).toFixed(0)} KB · Click to change</p>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium">Click to select a spreadsheet</p>
+                    <p className="text-xs text-muted-foreground mt-1">Supports .xlsx, .xls, .csv — max 20 MB</p>
+                    <p className="text-xs text-muted-foreground">Each sheet becomes a queryable table</p>
+                  </>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  data-testid="input-excel-file"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      setExcelFile(f);
+                      if (!form.name.trim()) {
+                        setForm(p => ({ ...p, name: f.name.replace(/\.[^.]+$/, "") }));
+                      }
+                    }
+                  }}
+                />
+              </div>
+              {excelFile && (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
+                  onClick={() => {
+                    setExcelFile(null);
+                    if (fileInputRef.current) fileInputRef.current.value = "";
+                  }}
+                  data-testid="button-clear-excel-file"
+                >
+                  <X className="w-3 h-3" />Clear selection
+                </button>
+              )}
+            </div>
+
+          /* ── Standard DB connection ──────────────────────────────────── */
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">Connection Details</span>
+                {!USES_URI.includes(form.dbType) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setAiMode(!aiMode)}
+                    data-testid="button-toggle-ai-mode"
+                  >
+                    <Wand2 className="w-3.5 h-3.5 mr-1.5" />
+                    {aiMode ? "Manual entry" : "Generate with AI"}
+                  </Button>
+                )}
+              </div>
+              {aiMode ? (
+                <div className="space-y-2">
+                  <Textarea
+                    data-testid="textarea-ai-connection-prompt"
+                    placeholder='e.g. "Connect to PostgreSQL at db.example.com:5432, database analytics_db, user admin, password secret123"'
+                    rows={3}
+                    value={form.aiPrompt}
+                    onChange={e => setForm(p => ({ ...p, aiPrompt: e.target.value }))}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={parseWithAI}
+                    disabled={!form.aiPrompt || parsingAi}
+                    data-testid="button-parse-ai-connection"
+                  >
+                    {parsingAi ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Parsing…</> : <><Wand2 className="w-3.5 h-3.5 mr-1.5" />Parse Connection</>}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {USES_CONN_STRING.includes(form.dbType) && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">Use connection URI instead of individual fields</span>
                       <Switch
-                        id="ssl-toggle"
-                        data-testid="switch-ssl"
-                        checked={form.ssl}
-                        onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
+                        data-testid="switch-use-conn-string"
+                        checked={useConnString}
+                        onCheckedChange={setUseConnString}
                       />
-                      <Label htmlFor="ssl-toggle">Enable SSL / TLS</Label>
+                    </div>
+                  )}
+                  {USES_CONN_STRING.includes(form.dbType) && useConnString ? (
+                    <div className="space-y-1.5">
+                      <Label>Connection URI</Label>
+                      <Input
+                        data-testid="input-connection-string"
+                        placeholder="mongodb+srv://user:pass@cluster.mongodb.net/mydb"
+                        value={form.connectionString}
+                        onChange={e => setForm(p => ({ ...p, connectionString: e.target.value }))}
+                      />
+                      <p className="text-xs text-muted-foreground">Supports mongodb:// and mongodb+srv:// URIs</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5 col-span-2">
+                        <Label>Host</Label>
+                        <Input
+                          data-testid="input-db-host"
+                          placeholder="db.example.com"
+                          value={form.host}
+                          onChange={e => {
+                            const val = e.target.value;
+                            if (USES_CONN_STRING.includes(form.dbType) && (val.startsWith("mongodb://") || val.startsWith("mongodb+srv://"))) {
+                              setUseConnString(true);
+                              setForm(p => ({ ...p, host: "", connectionString: val }));
+                            } else {
+                              setForm(p => ({ ...p, host: val }));
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Port</Label>
+                        <Input data-testid="input-db-port" placeholder={DEFAULT_PORTS[form.dbType] || "port"} value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Database</Label>
+                        <Input data-testid="input-db-name" placeholder="mydb" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Username</Label>
+                        <Input data-testid="input-db-user" placeholder="admin" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Password</Label>
+                        <div className="relative">
+                          <Input
+                            data-testid="input-db-password"
+                            type={showPassword ? "text" : "password"}
+                            placeholder="••••••••"
+                            value={form.password}
+                            onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
+                          />
+                          <button type="button" className="absolute right-2.5 top-2.5 text-muted-foreground" onClick={() => setShowPassword(!showPassword)}>
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                      {!USES_URI.includes(form.dbType) && (
+                        <div className="flex items-center gap-2 col-span-2">
+                          <Switch
+                            id="ssl-toggle"
+                            data-testid="switch-ssl"
+                            checked={form.ssl}
+                            onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
+                          />
+                          <Label htmlFor="ssl-toggle">Enable SSL / TLS</Label>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleSubmit} disabled={createMutation.isPending} data-testid="button-create-repository">
-            {createMutation.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Creating…</> : "Create Repository"}
+          <Button onClick={handleSubmit} disabled={isPending} data-testid="button-create-repository">
+            {isPending
+              ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />{isExcel ? "Importing…" : "Creating…"}</>
+              : isExcel ? "Import Spreadsheet" : isApiIntegrator ? "Connect Integrator" : "Create Repository"
+            }
           </Button>
         </DialogFooter>
       </DialogContent>
