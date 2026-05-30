@@ -9497,26 +9497,61 @@ Return JSON in this exact format:
       const anthropic = getAnthropicClient();
 
       // ── Step 1: table-selection pass (Claude) ────────────────────────────
-      // Send only table names (cheap) so Claude picks only the relevant subset
-      // before we send full column schemas in Step 2.
+      // Send only table names so Claude returns the relevant subset.
       const MAX_TABLES = 200;
       const allCapped = schemasToUse.slice(0, MAX_TABLES);
       const tableNameList = allCapped.map((s: any) => s.tableName).join("\n");
 
+      // Hard-coded infrastructure patterns — always excluded regardless of prompt,
+      // unless the prompt explicitly references them (checked below).
+      const INFRA_PATTERNS = [
+        /^accesscontrol/i, /^permission/i, /^role(?!.*employee)/i,
+        /^session/i, /^notification/i, /^audit/i, /^log(?:entry|record)?$/i,
+        /^config(?:uration)?/i, /^setting/i, /^cache/i, /^queue/i,
+        /^token/i, /^license/i, /^plan(?!.*leave)/i, /^invoice/i,
+        /^billing/i, /^credit/i, /^payment/i, /^subscription/i,
+        /^company(?!.*employee)/i, /^platform/i, /^tenant/i,
+        /^migration/i, /^schema/i, /^feature.*flag/i, /^app.*setting/i,
+      ];
+      const promptLower = prompt.toLowerCase();
+      // Only strip infra patterns when the prompt doesn't explicitly ask for them
+      const shouldExcludeInfra = (name: string) => {
+        if (/access.?control|permission|billing|invoice|audit.?log/i.test(promptLower)) return false;
+        return INFRA_PATTERNS.some(p => p.test(name));
+      };
+      const eligibleSchemas = allCapped.filter((s: any) => !shouldExcludeInfra(s.tableName));
+      const eligibleNameList = eligibleSchemas.map((s: any) => s.tableName).join("\n");
+
+      console.log(`[generate-ddl] Total tables: ${allCapped.length}, after infra-filter: ${eligibleSchemas.length}`);
+
       const selectionResp = await anthropic.messages.create({
         model: "claude-opus-4-7",
-        max_tokens: 1024,
-        system: `You are a data engineer helping to build a focused data lake.
-You will be given a data lake objective and a list of source table names.
-Your ONLY task is to return a JSON array of the table names that are DIRECTLY relevant to the objective.
-Rules:
-- Include tables whose primary purpose matches the objective (e.g. employee, payroll, leave, attendance tables for an employee data lake).
-- EXCLUDE tables for unrelated domains (access control, billing, sessions, permissions, notifications, audit logs, system config, etc.) unless the objective explicitly mentions them.
-- Return ONLY a valid JSON array of strings — no prose, no markdown, no explanation. Example: ["Employee","EmployeePayroll","LeaveRequest"]`,
+        max_tokens: 2048,
+        system: `You are a data engineer selecting source tables for a focused analytics data lake.
+
+TASK: Given a data lake objective and a list of table names, return ONLY the table names that directly store the business data described in the objective.
+
+SELECTION RULES:
+1. Ask yourself: "Does this table's primary purpose directly serve the stated objective?"
+2. For an EMPLOYEE data lake, INCLUDE: employee master data, payroll components, salary slips, leave requests/balances/types, attendance/time records, employee documents, performance reviews, training/certifications, benefits, bank details, emergency contacts, job history, designations, departments.
+3. ALWAYS EXCLUDE (these are system/infrastructure tables, never business data):
+   - Any table with "AccessControl" in the name
+   - Any table with "Permission", "Role" (unless it's "EmployeeRole" or "JobRole")
+   - Any table with "Session", "Token", "Auth"
+   - Any table with "Notification", "Alert", "EmailQueue"
+   - Any table with "AuditLog", "ChangeLog", "EventLog"
+   - Any table with "Config", "Setting", "FeatureFlag"
+   - Any table with "Invoice", "Billing", "Payment", "Credit", "Plan", "Subscription"
+   - Any table with "Company" (top-level org table, not employee-company mapping)
+   - Any table with "Platform", "Tenant", "Migration"
+4. When in doubt, EXCLUDE rather than include.
+5. Return ONLY a valid JSON array of strings — absolutely no other text.
+
+Example output: ["Employee","EmployeePayroll","LeaveRequest","LeaveBalance","Attendance","EmployeeDocument","PerformanceReview"]`,
         messages: [
           {
             role: "user",
-            content: `Objective: ${prompt}\n\nAll available table names:\n${tableNameList}`,
+            content: `Objective: ${prompt}\n\nAvailable table names (infrastructure tables already removed):\n${eligibleNameList}`,
           },
         ],
       });
@@ -9528,16 +9563,21 @@ Rules:
         selectedNames = JSON.parse(cleaned);
         if (!Array.isArray(selectedNames)) selectedNames = [];
       } catch {
-        selectedNames = allCapped.map((s: any) => s.tableName);
+        // Fallback: use all eligible (infra-filtered) tables
+        selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
 
+      // Fallback: use all eligible tables if nothing selected
       if (selectedNames.length === 0) {
-        selectedNames = allCapped.map((s: any) => s.tableName);
+        selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
+
+      console.log(`[generate-ddl] Claude selected ${selectedNames.length} tables:`, selectedNames.slice(0, 20).join(", "));
 
       // ── Step 2: DDL generation for selected tables only (Claude) ─────────
+      // Apply infra-filter as a final safety net even over Claude's selection
       const selectedSet = new Set(selectedNames.map((n: string) => n.toLowerCase()));
-      const capped = allCapped.filter((s: any) => selectedSet.has(s.tableName.toLowerCase()));
+      const capped = eligibleSchemas.filter((s: any) => selectedSet.has(s.tableName.toLowerCase()));
 
       const schemaText = capped.map((s: any) =>
         `Table: ${s.tableName}\nColumns: ${(s.columns as any[]).map((c: any) =>
