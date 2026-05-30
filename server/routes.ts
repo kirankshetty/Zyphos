@@ -10236,9 +10236,14 @@ Respond ONLY with a single valid JSON object (no markdown, no prose outside the 
 Rules:
 - isInScope=false only for questions completely unrelated to HR, employees, payroll, recruitment, attendance, or the connected repositories.
 - repoId="builtin" for the built-in PostgreSQL HR tables; use the repo id string for external repos.
-- Use standard PostgreSQL syntax for builtin queries; use the correct dialect (T-SQL, MySQL, MongoDB aggregation, etc.) for external repos.
-- Generate as many queries as needed (no hard limit) — cover every source that has relevant data.
-- Prefer LIMIT clauses for large scans (e.g. LIMIT 500) to keep responses fast.`;
+- Generate as many queries as needed — cover every source that has relevant data.
+- SQL dialect per repo type:
+  • builtin (PostgreSQL): standard PostgreSQL SELECT. Use LIMIT 500.
+  • mssql / sqlserver: T-SQL — use TOP N syntax, e.g. SELECT TOP 500 ...
+  • mysql: MySQL SELECT with LIMIT 500.
+  • mongodb: set the "sql" field to a JSON string: {"collection":"<collectionName>","filter":{},"limit":50}
+  • postgresql (external): standard PostgreSQL SELECT with LIMIT 500.
+- For MongoDB repos, NEVER write SQL — always output the JSON format above.`;
 
     let plan: any;
     try {
@@ -10299,7 +10304,49 @@ Rules:
           const result = await pool.query(q.sql);
           rows = result.rows;
         } else if (repo?.connectionConfig) {
-          rows = await queryExternalDb(repo.connectionConfig as any, q.sql);
+          const cfg = repo.connectionConfig as Record<string, any>;
+          const dbType = ((repo as any).dbType || "postgresql").toLowerCase();
+          if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
+            rows = await queryMsSqlDb(cfg, q.sql);
+          } else if (dbType === "mysql") {
+            const mysql = (await import("mysql2/promise")) as any;
+            const conn = await mysql.createConnection({
+              host: cfg.host, port: cfg.port ? Number(cfg.port) : 3306,
+              database: cfg.database, user: cfg.user, password: cfg.password,
+              connectTimeout: 15000,
+            });
+            try {
+              const [mysqlRows] = await conn.execute(q.sql);
+              rows = mysqlRows as any[];
+            } finally { await conn.end(); }
+          } else if (dbType === "mongodb") {
+            // For MongoDB the planner emits JSON: {"collection":"name","filter":{},"limit":50}
+            // Fall back to extracting table name from a bare SELECT if needed
+            let collection = "";
+            let filter: Record<string, any> = {};
+            let limitN = 50;
+            try {
+              const parsed = JSON.parse(q.sql);
+              collection = parsed.collection || "";
+              filter = parsed.filter || {};
+              limitN = parsed.limit || 50;
+            } catch {
+              // Try to extract collection name from SELECT ... FROM <collection>
+              const m = q.sql.match(/FROM\s+["'`]?(\w+)["'`]?/i);
+              collection = m ? m[1] : "";
+            }
+            if (collection) {
+              const uri = buildMongoUri(cfg);
+              const mongoClient = await makeMongoClient(uri);
+              await mongoClient.connect();
+              try {
+                const docs = await mongoClient.db(cfg.database).collection(collection).find(filter).limit(limitN).toArray();
+                rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
+              } finally { await mongoClient.close(); }
+            }
+          } else {
+            rows = await queryExternalDb(cfg, q.sql);
+          }
         }
         queryResults.push({ label: q.label, repoId: q.repoId, rows });
         if (!reposQueried.includes(q.repoId)) reposQueried.push(q.repoId);
@@ -10332,13 +10379,14 @@ Rules:
 
     let analysis: any = {};
     try {
-      const analysisResp = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const analysisResp = await anthropic.messages.create({
+        model: "claude-opus-4-7",
+        max_tokens: 4096,
         messages: [{ role: "user", content: analysisPrompt }],
-        response_format: { type: "json_object" },
-        max_tokens: 2000,
       });
-      analysis = JSON.parse(analysisResp.choices[0].message.content || "{}");
+      const rawAnalysis = analysisResp.content[0]?.type === "text" ? analysisResp.content[0].text.trim() : "";
+      const jsonAnalysis = rawAnalysis.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+      analysis = JSON.parse(jsonAnalysis);
     } catch (e: any) {
       analysis = { summary: "Analysis generation failed: " + e.message, cards: [], insights: [], tableData: [], vizType: "table" };
     }
