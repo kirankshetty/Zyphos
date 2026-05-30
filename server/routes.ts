@@ -10152,7 +10152,7 @@ Return ONLY raw JSON, no markdown:
     if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
 
     const startTime = Date.now();
-    const openai = getOpenAIClient();
+    const anthropic = getAnthropicClient();
 
     const repos = await storage.getDataRepositories(companyId!);
     const repoSchemasMap: Record<string, any[]> = {};
@@ -10171,7 +10171,7 @@ Return ONLY raw JSON, no markdown:
       return null;
     }
 
-    // ── Build rich semantic context ──────────────────────────────────────────
+    // ── Build full schema context (Claude Opus has 200k context — no truncation needed) ──
     const builtinTables = [
       { label: "employees", description: "Employee master: id, first_name, last_name, department, designation, status, hire_date, salary, location, employee_code" },
       { label: "job_postings", description: "Recruitment mandates: id, title, department, location, status, created_at, closed_at, required_skills (jsonb array)" },
@@ -10180,34 +10180,23 @@ Return ONLY raw JSON, no markdown:
       { label: "payroll_records", description: "Payroll: employee_id, pay_period, gross_pay, net_pay, deductions, status" },
     ];
 
-    // Cap schema context to prevent TPM overflow on large repos.
-    // Strategy: max 60 tables per repo, max 10 cols per table, hard-cap total chars at 10 000.
-    const MAX_TABLES_PER_REPO = 60;
-    const MAX_COLS_PER_TABLE = 10;
-    const MAX_SCHEMA_CHARS = 10000;
-
     const externalRepoContext = repos.map(r => {
-      const schemas = (repoSchemasMap[r.id] || []).slice(0, MAX_TABLES_PER_REPO);
+      const schemas = repoSchemasMap[r.id] || [];
       const guardrails = (r as any).queryGuardrails || { allowDestructive: false };
       const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
       const schemaText = schemas.map((s: any) => {
-        const cols = (s.columns as any[] || []).slice(0, MAX_COLS_PER_TABLE).map((c: any) =>
-          `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? "(FK)" : ""}`
+        const cols = (s.columns as any[] || []).map((c: any) =>
+          `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? `(FK→${c.references || "?"})` : ""}`
         ).join(", ");
-        const totalCols = (s.columns as any[] || []).length;
-        const colsSuffix = totalCols > MAX_COLS_PER_TABLE ? ` …+${totalCols - MAX_COLS_PER_TABLE} more` : "";
         const desc = s.tableDescription ? ` — ${s.tableDescription}` : "";
-        const colMeanings = Object.entries(s.columnDescriptions || {}).slice(0, 5).map(([k, v]) => `${k}="${v}"`).join(", ");
+        const colMeanings = Object.entries(s.columnDescriptions || {}).map(([k, v]) => `${k}="${v}"`).join(", ");
         const rels = ((s.confirmedRelationships as any[] || []).length ? s.confirmedRelationships : s.aiRelationships as any[] || [])
-          .slice(0, 3)
           .map((rel: any) => `JOIN ${rel.relatedTable} ON ${s.tableName}.${rel.joinColumn}=${rel.relatedTable}.${rel.relatedColumn}`)
           .join("; ");
-        return `  ${s.tableName}${desc}\n    columns: [${cols}${colsSuffix}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
+        return `  ${s.tableName}${desc}\n    columns: [${cols}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
       }).join("\n");
-      const totalTables = (repoSchemasMap[r.id] || []).length;
-      const tablesSuffix = totalTables > MAX_TABLES_PER_REPO ? ` (showing ${MAX_TABLES_PER_REPO} of ${totalTables} tables)` : "";
-      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${tablesSuffix}${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
-    }).join("\n\n").slice(0, MAX_SCHEMA_CHARS);
+      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
+    }).join("\n\n");
 
     const dataContext = [
       "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
@@ -10217,40 +10206,52 @@ Return ONLY raw JSON, no markdown:
       externalRepoContext || "None connected yet.",
     ].join("\n");
 
-    const planSystemPrompt = `You are an AI data analyst embedded in an HRMS platform called Zyphos.
-Your ONLY knowledge sources are listed below. REFUSE any prompt unrelated to HR operations, recruitment, payroll, attendance, employee management, or the connected repositories.
+    const planSystemPrompt = `You are an expert AI data analyst embedded in an HRMS platform called Zyphos.
+Your task is to analyse the user's question, identify EVERY data source that contains relevant data, and produce a comprehensive multi-source query plan.
 
 ${dataContext}
 
-Respond ONLY with valid JSON:
+INSTRUCTIONS:
+1. Carefully read the question and determine which tables/repos contain data that can fully or partially answer it.
+2. Select ALL relevant data sources — do not restrict yourself to one repo. If both the built-in HR tables AND an external repo contain relevant data, query both.
+3. For each relevant source, generate an appropriate SELECT query in the correct SQL dialect for that source.
+4. Prefer joining related tables to produce richer answers (use join hints where available).
+
+Respond ONLY with a single valid JSON object (no markdown, no prose outside the JSON):
 {
   "isInScope": boolean,
-  "scopeReason": "why in or out of scope",
-  "queries": [{ "repoId": "builtin"|"<repo-id>", "label": "human label", "sql": "SELECT ...", "purpose": "why this query" }],
-  "expectedOutputType": "table"|"cards"|"mixed",
-  "summaryPlan": "what the analysis will produce"
+  "scopeReason": "brief explanation of why this is or is not in scope",
+  "queries": [
+    {
+      "repoId": "builtin" | "<repo-id>",
+      "label": "short human-readable label",
+      "sql": "SELECT ...",
+      "purpose": "what this query fetches and why it answers the question"
+    }
+  ],
+  "expectedOutputType": "table" | "cards" | "mixed",
+  "summaryPlan": "description of what the combined results will reveal"
 }
 
 Rules:
-- isInScope=false for anything unrelated to HR/recruitment/payroll/employees/connected repos.
-- repoId="builtin" for built-in HR tables. Write standard PostgreSQL SELECT.
-- For external repos: only query if they have scanned tables. Use the correct SQL dialect for that repo type.
-- Generate 1-3 targeted SELECT queries that best answer the prompt.
-- Use table descriptions and column meanings from the semantic context to write better queries.
-- Leverage the join hints to write multi-table queries when needed.`;
+- isInScope=false only for questions completely unrelated to HR, employees, payroll, recruitment, attendance, or the connected repositories.
+- repoId="builtin" for the built-in PostgreSQL HR tables; use the repo id string for external repos.
+- Use standard PostgreSQL syntax for builtin queries; use the correct dialect (T-SQL, MySQL, MongoDB aggregation, etc.) for external repos.
+- Generate as many queries as needed (no hard limit) — cover every source that has relevant data.
+- Prefer LIMIT clauses for large scans (e.g. LIMIT 500) to keep responses fast.`;
 
     let plan: any;
     try {
-      const planResp = await openai.chat.completions.create({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: planSystemPrompt },
-          { role: "user", content: prompt },
-        ],
-        response_format: { type: "json_object" },
-        max_tokens: 1800,
+      const planResp = await anthropic.messages.create({
+        model: "claude-opus-4-7",
+        max_tokens: 4096,
+        system: planSystemPrompt,
+        messages: [{ role: "user", content: prompt }],
       });
-      plan = JSON.parse(planResp.choices[0].message.content || "{}");
+      const rawText = planResp.content[0]?.type === "text" ? planResp.content[0].text.trim() : "";
+      // Strip any accidental markdown fences
+      const jsonText = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+      plan = JSON.parse(jsonText);
     } catch (e: any) {
       return res.status(500).json({ error: "AI planning failed: " + e.message });
     }
