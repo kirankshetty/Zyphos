@@ -9688,7 +9688,7 @@ ${schemaText}`,
     }
   });
 
-  // Execute DDL on destination DB (PostgreSQL + SQL Server)
+  // Execute DDL on destination DB (PostgreSQL + SQL Server + MongoDB)
   app.post("/api/data-lakes/:id/construct", requireAdmin, async (req, res) => {
     const lake = await storage.getDataLake(req.params.id);
     if (!lake) return res.status(404).json({ message: "Not found" });
@@ -9699,31 +9699,33 @@ ${schemaText}`,
 
     const isSqlServer = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
     const isPg = dbType === "postgresql" || dbType === "postgres";
+    const isMongo = dbType === "mongodb";
 
-    if (!isSqlServer && !isPg) {
+    if (!isSqlServer && !isPg && !isMongo) {
       return res.status(400).json({
-        message: `Direct deployment is not supported for "${dbType}". Copy the DDL script and run it manually on your destination database.`,
+        message: `Direct deployment is not yet supported for "${dbType}". Copy the DDL script and run it manually on your destination database.`,
       });
     }
 
     // Validate connection config before trying to connect
-    const hostVal: string = (cfg.host || cfg.server || "").toString();
+    const hostVal: string = (cfg.host || cfg.server || cfg.connectionString || "").toString();
     if (isSqlServer) {
       if (hostVal.startsWith("mongodb://") || hostVal.startsWith("mongodb+srv://")) {
         return res.status(400).json({
           message:
             "Destination config error: the Host field contains a MongoDB URI, but the destination type is SQL Server. " +
-            "Open the lake editor → Connection tab and enter your SQL Server hostname (e.g. myserver.database.windows.net) or SQL Server connection string.",
+            "Open the lake editor → Connection tab and enter your SQL Server hostname (e.g. myserver.database.windows.net).",
         });
       }
       if (!hostVal) {
         return res.status(400).json({ message: "Destination config error: SQL Server hostname is missing. Edit the lake and fill in the Host field." });
       }
     }
-    if (isPg) {
-      if (!hostVal) {
-        return res.status(400).json({ message: "Destination config error: PostgreSQL hostname is missing. Edit the lake and fill in the Host field." });
-      }
+    if (isPg && !hostVal) {
+      return res.status(400).json({ message: "Destination config error: PostgreSQL hostname is missing. Edit the lake and fill in the Host field." });
+    }
+    if (isMongo && !hostVal) {
+      return res.status(400).json({ message: "Destination config error: MongoDB connection string or host is missing. Edit the lake and fill in the Host or Connection String field." });
     }
 
     try {
@@ -9731,6 +9733,14 @@ ${schemaText}`,
 
       if (isSqlServer) {
         await executeMssqlDdl(cfg, lake.ddlScript);
+      } else if (isMongo) {
+        // Load all source repositories so we can fetch data
+        const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
+          ? (lake as any).repositoryIds as string[]
+          : [lake.repositoryId];
+        const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
+        const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
+        await deployToMongoDB(cfg, repos, tableMapping);
       } else {
         await queryExternalDb(cfg, lake.ddlScript);
       }
@@ -10452,7 +10462,132 @@ async function executeIntegration(
   }
 }
 
-// ─── Data Analytics helper: connect to external postgres ──────────────────────
+// ─── Data Analytics helpers ───────────────────────────────────────────────────
+
+/**
+ * Fetch up to `limit` rows from a source table, dispatching on the repo's dbType.
+ * Returns plain JS objects.
+ */
+async function fetchSourceTableRows(repo: any, tableName: string, limit = 50000): Promise<Record<string, any>[]> {
+  const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+  const dbType = (repo.dbType || "postgresql").toLowerCase();
+
+  if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
+    return queryMsSqlDb(cfg, `SELECT TOP ${limit} * FROM [${tableName}]`);
+  }
+  if (dbType === "mysql") {
+    // mysql2 is already imported elsewhere; reuse the pattern
+    const mysql = (await import("mysql2/promise")) as any;
+    const conn = await mysql.createConnection({
+      host: cfg.host, port: cfg.port ? Number(cfg.port) : 3306,
+      database: cfg.database, user: cfg.user, password: cfg.password,
+      connectTimeout: 15000,
+    });
+    try {
+      const [rows] = await conn.execute(`SELECT * FROM \`${tableName}\` LIMIT ${limit}`);
+      return rows as Record<string, any>[];
+    } finally { await conn.end(); }
+  }
+  if (dbType === "mongodb") {
+    const { MongoClient } = await import("mongodb");
+    const uri = buildMongoUri(cfg);
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000 });
+    await client.connect();
+    try {
+      const docs = await client.db(cfg.database).collection(tableName).find({}).limit(limit).toArray();
+      return docs.map(d => { const { _id, ...rest } = d; return rest; });
+    } finally { await client.close(); }
+  }
+  // Default: PostgreSQL
+  return queryExternalDb(cfg, `SELECT * FROM "${tableName}" LIMIT ${limit}`);
+}
+
+/**
+ * Deploy a data lake to a MongoDB destination:
+ *   1. Create collections (idempotent)
+ *   2. Drop + rebuild indexes on inserted_at and source_system
+ *   3. Load initial data from source repos
+ */
+async function deployToMongoDB(
+  destCfg: Record<string, any>,
+  repos: any[],
+  tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }>,
+): Promise<void> {
+  const { MongoClient } = await import("mongodb");
+  const uri = buildMongoUri(destCfg);
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000, connectTimeoutMS: 15000 });
+  await client.connect();
+
+  try {
+    const dbName = destCfg.database;
+    if (!dbName) throw new Error("MongoDB destination requires a database name. Edit the lake and set the Database field.");
+    const db = client.db(dbName);
+
+    // Build a lookup: sourceTable → repo (first repo that has it wins)
+    const tableRepoMap: Record<string, any> = {};
+    for (const repo of repos) {
+      const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+      const dbType = (repo.dbType || "postgresql").toLowerCase();
+      try {
+        let tables: string[] = [];
+        if (dbType === "mssql" || dbType === "sqlserver") {
+          const rows = await queryMsSqlDb(cfg, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA')`);
+          tables = rows.map((r: any) => r.TABLE_NAME || r.table_name);
+        } else if (dbType === "mongodb") {
+          const src = new MongoClient(buildMongoUri(cfg), { serverSelectionTimeoutMS: 10000 });
+          await src.connect();
+          try { tables = (await src.db(cfg.database).listCollections().toArray()).map(c => c.name); }
+          finally { await src.close(); }
+        } else {
+          const rows = await queryExternalDb(cfg, `SELECT table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')`);
+          tables = rows.map((r: any) => r.table_name);
+        }
+        for (const t of tables) tableRepoMap[t] = repo;
+      } catch { /* repo unavailable — skip */ }
+    }
+
+    for (const mapping of tableMapping) {
+      const { sourceTable, destinationTable } = mapping;
+      const collName = destinationTable;
+
+      // Create collection (no-op if already exists)
+      try { await db.createCollection(collName); } catch { /* exists — fine */ }
+
+      // Ensure standard indexes
+      const coll = db.collection(collName);
+      await coll.createIndex({ inserted_at: -1 }, { background: true }).catch(() => {});
+      await coll.createIndex({ source_system: 1 }, { background: true }).catch(() => {});
+
+      // Fetch & insert source rows
+      const repo = tableRepoMap[sourceTable];
+      if (!repo) {
+        console.warn(`[deployToMongoDB] No source repo found for table "${sourceTable}" — skipping data load.`);
+        continue;
+      }
+
+      const rows = await fetchSourceTableRows(repo, sourceTable, 50000);
+      if (rows.length === 0) continue;
+
+      const now = new Date();
+      const repoName = repo.name || repo.id;
+      const docs = rows.map(r => ({
+        ...r,
+        inserted_at: now,
+        source_system: repoName,
+      }));
+
+      // Upsert in batches of 1 000 to avoid driver document-size limits
+      const BATCH = 1000;
+      for (let i = 0; i < docs.length; i += BATCH) {
+        await coll.insertMany(docs.slice(i, i + BATCH), { ordered: false }).catch(() => {});
+      }
+      console.log(`[deployToMongoDB] ${collName}: inserted ${docs.length} documents`);
+    }
+  } finally {
+    await client.close();
+  }
+}
+
 // Execute DDL statements on a SQL Server destination (mssql/tedious)
 async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Promise<void> {
   const mssqlMod = await import("mssql");

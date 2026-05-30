@@ -481,7 +481,7 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
               </Tooltip>
 
               {lake.ddlScript && lake.status !== "active" && (() => {
-                const directDeploy = ["postgresql", "postgres", "mssql", "sqlserver", "sql_server"].includes((lake.destinationDbType || "postgresql").toLowerCase());
+                const directDeploy = ["postgresql", "postgres", "mssql", "sqlserver", "sql_server", "mongodb"].includes((lake.destinationDbType || "postgresql").toLowerCase());
                 if (directDeploy) {
                   return (
                     <Button size="sm" className="h-7 text-xs"
