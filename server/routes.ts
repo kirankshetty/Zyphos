@@ -9622,22 +9622,38 @@ Your DDL MUST implement the above star schema structure. Each fact/dimension ent
 `;
       }
 
+      // Build destination-specific syntax rules
+      const destType = (lake.destinationDbType || "postgresql").toLowerCase();
+      const isMssqlDest = destType === "mssql" || destType === "sqlserver" || destType === "sql_server";
+      const syntaxRules = isMssqlDest
+        ? `DESTINATION SYNTAX — SQL SERVER (T-SQL):
+- Use NVARCHAR(MAX) for long text, NVARCHAR(255) for short strings, BIGINT for IDs, DATETIME2 for timestamps
+- Table existence check: IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'table_name') CREATE TABLE ...
+- Index: CREATE INDEX IX_<table>_<col> ON <table>(<col>)
+- DO NOT use SERIAL, TEXT without length, TIMESTAMP WITH TIME ZONE, or PostgreSQL-specific syntax`
+        : `DESTINATION SYNTAX — POSTGRESQL:
+- Use TEXT for strings, BIGINT for IDs, TIMESTAMP WITH TIME ZONE DEFAULT NOW() for timestamps, BOOLEAN for flags
+- Table existence check: CREATE TABLE IF NOT EXISTS
+- Index: CREATE INDEX IF NOT EXISTS ix_<table>_<col> ON <table>(<col>)
+- DO NOT use NVARCHAR, DATETIME2, sys.tables, TOP, or SQL Server-specific syntax`;
+
       const ddlResp = await anthropic.messages.create({
         model: "claude-opus-4-7",
         max_tokens: 8192,
         system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema.
-Destination DB type: ${lake.destinationDbType || "postgresql"}.
+DESTINATION DATABASE: ${lake.destinationDbType || "postgresql"} — you MUST use ONLY the syntax rules for this database. Ignore the source database's type completely; the source is just data, not the target.
+
+${syntaxRules}
 
 ${hasStarSchema ? "IMPORTANT: A star schema design has been provided below. Use it as the PRIMARY blueprint for your DDL — implement its fact and dimension tables first, then supplement with any additional tables from the source schemas that match the objective." : ""}
 
-DDL Guidelines:
+General DDL Guidelines:
 - Prefix all destination tables with "dl_" unless the prompt says otherwise
-- Add analytics-friendly columns: inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT
-- Use appropriate data types for the destination DB
-- Use CREATE TABLE IF NOT EXISTS
-- Add useful indexes for common analytics queries (date columns, foreign keys, partition keys)
+- Add analytics-friendly columns: inserted_at (timestamp default now), source_system (string)
+- Use CREATE TABLE IF NOT EXISTS (PostgreSQL) or the sys.tables check (SQL Server)
+- Add useful indexes for common analytics queries (date columns, foreign keys)
 - For fact tables: add foreign key references to dimension tables (dl_ prefixed)
-- Return ONLY the SQL DDL script — no prose, no markdown fences`,
+- Return ONLY the SQL DDL script — no prose, no markdown fences, no explanatory comments`,
         messages: [
           {
             role: "user",
@@ -9672,18 +9688,33 @@ ${schemaText}`,
     }
   });
 
-  // Execute DDL on destination DB (PostgreSQL only)
+  // Execute DDL on destination DB (PostgreSQL + SQL Server)
   app.post("/api/data-lakes/:id/construct", requireAdmin, async (req, res) => {
     const lake = await storage.getDataLake(req.params.id);
     if (!lake) return res.status(404).json({ message: "Not found" });
     if (!lake.ddlScript) return res.status(400).json({ message: "No DDL script. Generate DDL first." });
-    if (lake.destinationDbType !== "postgresql") {
-      return res.status(400).json({ message: "Direct construction only supported for PostgreSQL." });
+
+    const dbType = (lake.destinationDbType || "postgresql").toLowerCase();
+    const cfg = lake.destinationConfig as Record<string, any> || {};
+
+    const isSqlServer = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
+    const isPg = dbType === "postgresql" || dbType === "postgres";
+
+    if (!isSqlServer && !isPg) {
+      return res.status(400).json({
+        message: `Direct deployment is not supported for "${dbType}". Copy the DDL script and run it manually on your destination database.`,
+      });
     }
-    const cfg = lake.destinationConfig || {};
+
     try {
       await storage.updateDataLake(lake.id, { status: "constructing" });
-      await queryExternalDb(cfg, lake.ddlScript);
+
+      if (isSqlServer) {
+        await executeMssqlDdl(cfg, lake.ddlScript);
+      } else {
+        await queryExternalDb(cfg, lake.ddlScript);
+      }
+
       await storage.updateDataLake(lake.id, { status: "active" });
       res.json({ success: true });
     } catch (err: any) {
@@ -10400,6 +10431,36 @@ async function executeIntegration(
 }
 
 // ─── Data Analytics helper: connect to external postgres ──────────────────────
+// Execute DDL statements on a SQL Server destination (mssql/tedious)
+async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Promise<void> {
+  const sql = await import("mssql");
+  const pool = await sql.connect({
+    server: cfg.host || cfg.server || "localhost",
+    port: cfg.port ? Number(cfg.port) : 1433,
+    database: cfg.database,
+    user: cfg.user,
+    password: cfg.password,
+    options: {
+      encrypt: cfg.ssl ?? true,
+      trustServerCertificate: !cfg.ssl,
+      enableArithAbort: true,
+      connectTimeout: 15000,
+    },
+  });
+  try {
+    // SQL Server doesn't support multiple statements in one query easily; split on GO or semicolons
+    const statements = ddlScript
+      .split(/;\s*\n|^\s*GO\s*$/gim)
+      .map((s: string) => s.trim())
+      .filter((s: string) => s.length > 0);
+    for (const stmt of statements) {
+      await pool.request().query(stmt);
+    }
+  } finally {
+    await pool.close();
+  }
+}
+
 async function queryExternalDb(connectionConfig: Record<string, any>, query: string, params: any[] = []): Promise<any[]> {
   const { Client } = await import("pg");
   const client = new Client({
