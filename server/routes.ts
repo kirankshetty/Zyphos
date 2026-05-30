@@ -9474,9 +9474,14 @@ Return JSON in this exact format:
         : [lake.repositoryId]).filter(Boolean);
 
       let allSchemas: any[] = [];
+      let allSemanticEntities: any[] = [];
       for (const repoId of repoIds) {
-        const s = await storage.getDataRepositorySchemas(repoId);
-        allSchemas.push(...s);
+        const [schemas, entities] = await Promise.all([
+          storage.getDataRepositorySchemas(repoId),
+          (storage as any).getDataSemanticEntities(repoId),
+        ]);
+        allSchemas.push(...schemas);
+        allSemanticEntities.push(...entities);
       }
 
       // Prefer schemas explicitly included in the lake; fall back to all schemas
@@ -9488,6 +9493,12 @@ Return JSON in this exact format:
           message: "No table schemas found for this lake's source repositories. Please introspect the repositories first (go to Data Repositories → Schema tab).",
         });
       }
+
+      // Separate fact/dimension entities from the star schema
+      const factEntities = allSemanticEntities.filter((e: any) => e.starSchemaRole === "fact" || e.entityType === "fact_table");
+      const dimEntities  = allSemanticEntities.filter((e: any) => e.starSchemaRole === "dimension" || e.entityType === "dimension_table");
+      const hasStarSchema = factEntities.length > 0 || dimEntities.length > 0;
+      console.log(`[generate-ddl] Star schema entities — facts: ${factEntities.length}, dimensions: ${dimEntities.length}`);
 
       const prompt = lake.constructionPrompt
         || "Create a data lake schema optimised for analytics, using all provided source tables.";
@@ -9585,23 +9596,55 @@ Example output: ["Employee","EmployeePayroll","LeaveRequest","LeaveBalance","Att
         ).join(", ")}`
       ).join("\n\n");
 
+      // Build star schema context block if entities exist
+      let starSchemaContext = "";
+      if (hasStarSchema) {
+        const factBlock = factEntities.map((e: any) => {
+          const cols = (e.columns as any[] || []).map((c: any) => `  - ${c.name} (${c.type || "TEXT"}) — from ${c.sourceTable}.${c.sourceColumn}`).join("\n");
+          const rels = (e.relationships as any[] || []).map((r: any) => `  - ${r.type} → ${r.relatedEntity} (keys: ${(r.joinKeys || []).join(", ")})`).join("\n");
+          return `FACT TABLE: ${e.entityName} (business: "${e.businessName}")\nSource tables: ${(e.sourceTables as string[] || []).join(", ")}\nColumns:\n${cols || "  (see source tables)"}\nRelationships:\n${rels || "  (none defined)"}`;
+        }).join("\n\n");
+
+        const dimBlock = dimEntities.map((e: any) => {
+          const cols = (e.columns as any[] || []).map((c: any) => `  - ${c.name} (${c.type || "TEXT"}) — from ${c.sourceTable}.${c.sourceColumn}`).join("\n");
+          return `DIMENSION TABLE: ${e.entityName} (business: "${e.businessName}")\nSource tables: ${(e.sourceTables as string[] || []).join(", ")}\nColumns:\n${cols || "  (see source tables)"}`;
+        }).join("\n\n");
+
+        starSchemaContext = `
+═══ STAR SCHEMA DESIGN (from repository semantic layer) ═══
+The source repository has a pre-analysed star schema. Use this as your PRIMARY design blueprint — it defines how the raw source tables map to analytical fact and dimension tables.
+
+${factBlock ? `── FACT TABLES ──\n${factBlock}` : ""}
+
+${dimBlock ? `── DIMENSION TABLES ──\n${dimBlock}` : ""}
+
+Your DDL MUST implement the above star schema structure. Each fact/dimension entity above becomes one destination table prefixed with "dl_". Preserve the column mappings and relationships defined above.
+`;
+      }
+
       const ddlResp = await anthropic.messages.create({
         model: "claude-opus-4-7",
         max_tokens: 8192,
-        system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema for the provided tables.
+        system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema.
 Destination DB type: ${lake.destinationDbType || "postgresql"}.
 
-Guidelines:
+${hasStarSchema ? "IMPORTANT: A star schema design has been provided below. Use it as the PRIMARY blueprint for your DDL — implement its fact and dimension tables first, then supplement with any additional tables from the source schemas that match the objective." : ""}
+
+DDL Guidelines:
 - Prefix all destination tables with "dl_" unless the prompt says otherwise
 - Add analytics-friendly columns: inserted_at TIMESTAMP DEFAULT NOW(), source_system TEXT
 - Use appropriate data types for the destination DB
 - Use CREATE TABLE IF NOT EXISTS
 - Add useful indexes for common analytics queries (date columns, foreign keys, partition keys)
+- For fact tables: add foreign key references to dimension tables (dl_ prefixed)
 - Return ONLY the SQL DDL script — no prose, no markdown fences`,
         messages: [
           {
             role: "user",
-            content: `Data lake objective: ${prompt}\n\nGenerate DDL for these ${capped.length} tables:\n${schemaText}`,
+            content: `Data lake objective: ${prompt}
+${starSchemaContext}
+Source table schemas (${capped.length} tables — use to fill in column details for the star schema above):
+${schemaText}`,
           },
         ],
       });
