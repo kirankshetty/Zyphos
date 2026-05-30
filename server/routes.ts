@@ -9672,7 +9672,7 @@ ${schemaText}`,
         columns: (s.columns as any[]).map((c: any) => c.name),
       }));
 
-      const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft" });
+      const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft", errorMessage: null });
       res.json({ lake: updated, ddl });
     } catch (err: any) {
       console.error("[generate-ddl] Error:", err?.message || err);
