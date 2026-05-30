@@ -5,7 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Layers, Plus, Loader2, Wand2, Play, Copy, Check, CalendarClock,
   Database, Sparkles, ChevronDown, ChevronRight, Trash2, Eye, EyeOff,
-  AlertCircle, CheckCircle2, Clock, RefreshCw, Zap,
+  AlertCircle, CheckCircle2, Clock, RefreshCw, Zap, Pencil, Info,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DataLake, DataLakeSyncSchedule, DataRepository } from "@shared/schema";
 
 const DB_TYPES = [
@@ -53,7 +54,13 @@ function statusBadge(status: string) {
 // ── Sync Scheduler (inline, per lake) ──────────────────────────────────────
 function LakeSyncSection({ lake }: { lake: DataLake }) {
   const { toast } = useToast();
-  const [form, setForm] = useState({ frequency: "daily", syncMode: "incremental", isActive: false });
+  const [form, setForm] = useState({
+    frequency: "daily",
+    syncMode: "incremental",
+    isActive: false,
+    startTime: "00:00",
+    startDate: "",
+  });
   const [open, setOpen] = useState(false);
 
   const { data: schedules = [] } = useQuery<DataLakeSyncSchedule[]>({
@@ -84,6 +91,9 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/data-lakes", lake.id, "sync-schedules"] }),
   });
 
+  const isHourly = form.frequency === "hourly";
+  const needsDateAndTime = ["daily", "weekly", "monthly"].includes(form.frequency);
+
   return (
     <div className="border-t mt-3 pt-3">
       <button
@@ -105,10 +115,12 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
         <div className="mt-3 space-y-3">
           <div className="rounded-lg border bg-muted/10 p-3 space-y-3">
             <div className="text-xs font-medium">New Schedule</div>
+
+            {/* Row 1: Frequency + Mode */}
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-xs">Frequency</Label>
-                <Select value={form.frequency} onValueChange={v => setForm(p => ({ ...p, frequency: v }))}>
+                <Select value={form.frequency} onValueChange={v => setForm(p => ({ ...p, frequency: v, startDate: "" }))}>
                   <SelectTrigger className="h-8 text-xs" data-testid={`select-freq-${lake.id}`}><SelectValue /></SelectTrigger>
                   <SelectContent>{FREQ_OPTIONS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
                 </Select>
@@ -124,6 +136,51 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
                 </Select>
               </div>
             </div>
+
+            {/* Hourly → Start Time only */}
+            {isHourly && (
+              <div className="space-y-1">
+                <Label className="text-xs">Start Time</Label>
+                <Input
+                  type="time"
+                  className="h-8 text-xs"
+                  value={form.startTime}
+                  onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))}
+                  data-testid={`input-start-time-${lake.id}`}
+                />
+                <div className="text-[10px] text-muted-foreground">Sync runs every hour starting from this time.</div>
+              </div>
+            )}
+
+            {/* Daily / Weekly / Monthly → Date + Start Time */}
+            {needsDateAndTime && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">
+                    {form.frequency === "daily" ? "Start Date" : form.frequency === "weekly" ? "Day of Week (first run)" : "Start Date"}
+                  </Label>
+                  <Input
+                    type="date"
+                    className="h-8 text-xs"
+                    value={form.startDate}
+                    onChange={e => setForm(p => ({ ...p, startDate: e.target.value }))}
+                    data-testid={`input-start-date-${lake.id}`}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Start Time</Label>
+                  <Input
+                    type="time"
+                    className="h-8 text-xs"
+                    value={form.startTime}
+                    onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))}
+                    data-testid={`input-start-time-${lake.id}`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Activate + Add */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Switch
@@ -152,6 +209,9 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
                   <div>
                     <span className="text-xs font-medium capitalize">{sch.frequency}</span>
                     <span className="text-xs text-muted-foreground"> · {sch.syncMode}</span>
+                    {(sch as any).startTime && (
+                      <span className="text-xs text-muted-foreground"> · {(sch as any).startTime}</span>
+                    )}
                     {sch.lastRunAt && (
                       <div className="text-[10px] text-muted-foreground">Last: {new Date(sch.lastRunAt).toLocaleString()} · {sch.lastRunStatus}</div>
                     )}
@@ -171,11 +231,158 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
   );
 }
 
+// ── Edit Lake Dialog ────────────────────────────────────────────────────────
+function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
+  lake: DataLake; repos: DataRepository[]; open: boolean; onClose: () => void; onSaved: () => void;
+}) {
+  const { toast } = useToast();
+  const destCfg = (lake.destinationConfig ?? {}) as Record<string, any>;
+  const [form, setForm] = useState({
+    name: lake.name,
+    description: lake.description ?? "",
+    constructionPrompt: lake.constructionPrompt ?? "",
+    repositoryIds: (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId]).filter(Boolean),
+    destinationDbType: lake.destinationDbType ?? "postgresql",
+    host: destCfg.host ?? "",
+    port: destCfg.port ?? "5432",
+    database: destCfg.database ?? "",
+    user: destCfg.user ?? "",
+    password: destCfg.password ?? "",
+  });
+  const [showPwd, setShowPwd] = useState(false);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("PUT", `/api/data-lakes/${lake.id}`, {
+        name: form.name,
+        description: form.description,
+        constructionPrompt: form.constructionPrompt,
+        repositoryIds: form.repositoryIds,
+        repositoryId: form.repositoryIds[0] ?? lake.repositoryId,
+        destinationDbType: form.destinationDbType,
+        destinationConfig: { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password },
+      });
+      if (!r.ok) { const e = await r.json(); throw new Error(e.message); }
+      return r.json();
+    },
+    onSuccess: () => {
+      toast({ title: "Data Lake updated" });
+      onSaved();
+      onClose();
+    },
+    onError: (e: any) => toast({ title: "Failed to save", description: e.message, variant: "destructive" }),
+  });
+
+  const toggleRepo = (id: string) =>
+    setForm(p => ({
+      ...p,
+      repositoryIds: p.repositoryIds.includes(id) ? p.repositoryIds.filter(r => r !== id) : [...p.repositoryIds, id],
+    }));
+
+  return (
+    <Dialog open={open} onOpenChange={v => !v && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Pencil className="w-4 h-4 text-primary" />Edit Data Lake
+          </DialogTitle>
+          <DialogDescription>Update the lake details, sources, destination, and AI prompt.</DialogDescription>
+        </DialogHeader>
+        <ScrollArea className="max-h-[70vh] pr-1">
+          <div className="space-y-4 p-0.5">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Lake Name <span className="text-destructive">*</span></Label>
+              <Input className="h-8 text-sm" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} data-testid="input-edit-lake-name" />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Description</Label>
+              <Input className="h-8 text-sm" value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} data-testid="input-edit-lake-desc" />
+            </div>
+
+            <Separator />
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Source Repositories</div>
+            <div className="rounded-lg border divide-y max-h-44 overflow-y-auto">
+              {repos.map(repo => (
+                <label key={repo.id} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors">
+                  <Checkbox checked={form.repositoryIds.includes(repo.id)} onCheckedChange={() => toggleRepo(repo.id)} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-medium truncate">{repo.name}</div>
+                    <div className="text-[10px] text-muted-foreground">{repo.dbType} · {repo.status}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <Separator />
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Destination</div>
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <Label className="text-xs">Type</Label>
+                <Select value={form.destinationDbType} onValueChange={v => setForm(p => ({ ...p, destinationDbType: v }))}>
+                  <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectContent>{DB_TYPES.map(t => <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs">Host</Label>
+                  <Input className="h-8 text-sm" value={form.host} onChange={e => setForm(p => ({ ...p, host: e.target.value }))} placeholder="db.example.com" data-testid="input-edit-host" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Port</Label>
+                  <Input className="h-8 text-sm" value={form.port} onChange={e => setForm(p => ({ ...p, port: e.target.value }))} placeholder="5432" data-testid="input-edit-port" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Database</Label>
+                  <Input className="h-8 text-sm" value={form.database} onChange={e => setForm(p => ({ ...p, database: e.target.value }))} placeholder="analytics_lake" data-testid="input-edit-database" />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Username</Label>
+                  <Input className="h-8 text-sm" value={form.user} onChange={e => setForm(p => ({ ...p, user: e.target.value }))} placeholder="postgres" data-testid="input-edit-user" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Password</Label>
+                <div className="relative">
+                  <Input className="h-8 text-sm" type={showPwd ? "text" : "password"} value={form.password}
+                    onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="••••••" data-testid="input-edit-password" />
+                  <button type="button" className="absolute right-2 top-1.5 text-muted-foreground" onClick={() => setShowPwd(v => !v)}>
+                    {showPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <Separator />
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+              <Sparkles className="w-3 h-3" />AI Construction Prompt
+            </div>
+            <Textarea
+              className="text-sm min-h-[90px]"
+              value={form.constructionPrompt}
+              onChange={e => setForm(p => ({ ...p, constructionPrompt: e.target.value }))}
+              placeholder="Describe the analytics focus for this lake…"
+              data-testid="textarea-edit-prompt"
+            />
+          </div>
+        </ScrollArea>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
+          <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !form.name || form.repositoryIds.length === 0} data-testid="btn-save-lake">
+            {saveMutation.isPending ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Saving…</> : <><Check className="w-3.5 h-3.5 mr-1.5" />Save Changes</>}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ── Lake Card ──────────────────────────────────────────────────────────────
 function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepository[]; onRefresh: () => void }) {
   const { toast } = useToast();
   const [copied, setCopied] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
   const repoNames = (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId])
     .map(id => repos.find(r => r.id === id)?.name ?? id);
@@ -207,83 +414,119 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
   };
 
   return (
-    <Card data-testid={`card-lake-${lake.id}`}>
-      <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Layers className="w-4 h-4 text-primary shrink-0" />
-              <CardTitle className="text-sm">{lake.name}</CardTitle>
-              {statusBadge(lake.status)}
+    <TooltipProvider>
+      <Card data-testid={`card-lake-${lake.id}`}>
+        <CardHeader className="pb-2">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Layers className="w-4 h-4 text-primary shrink-0" />
+                <CardTitle className="text-sm">{lake.name}</CardTitle>
+                {statusBadge(lake.status)}
+              </div>
+              {lake.description && (
+                <CardDescription className="text-xs mt-1">{lake.description}</CardDescription>
+              )}
+              <div className="flex flex-wrap gap-1 mt-2">
+                {repoNames.map(n => (
+                  <Badge key={n} variant="outline" className="text-[10px] py-0 px-1.5 h-4 gap-1">
+                    <Database className="w-2.5 h-2.5" />{n}
+                  </Badge>
+                ))}
+              </div>
             </div>
-            {lake.description && (
-              <CardDescription className="text-xs mt-1">{lake.description}</CardDescription>
-            )}
-            <div className="flex flex-wrap gap-1 mt-2">
-              {repoNames.map(n => (
-                <Badge key={n} variant="outline" className="text-[10px] py-0 px-1.5 h-4 gap-1">
-                  <Database className="w-2.5 h-2.5" />{n}
-                </Badge>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!lake.ddlScript && (
-              <Button size="sm" variant="outline" className="h-7 text-xs"
-                onClick={() => generateDDLMutation.mutate()}
-                disabled={generateDDLMutation.isPending}
-                data-testid={`btn-gen-ddl-${lake.id}`}
-              >
-                {generateDDLMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Wand2 className="w-3 h-3 mr-1" />}
-                Generate DDL
-              </Button>
-            )}
-            {lake.ddlScript && lake.status !== "active" && (
-              <Button size="sm" className="h-7 text-xs"
-                onClick={() => deployMutation.mutate()}
-                disabled={deployMutation.isPending}
-                data-testid={`btn-deploy-${lake.id}`}
-              >
-                {deployMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Play className="w-3 h-3 mr-1" />}
-                Deploy
-              </Button>
-            )}
-            {lake.ddlScript && (
-              <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
-                onClick={() => setDdlOpen(v => !v)} data-testid={`btn-ddl-toggle-${lake.id}`}>
-                <Eye className="w-3.5 h-3.5" />
-              </Button>
-            )}
-          </div>
-        </div>
-      </CardHeader>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Edit button */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
+                    onClick={() => setEditOpen(true)} data-testid={`btn-edit-lake-${lake.id}`}>
+                    <Pencil className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">Edit lake details</TooltipContent>
+              </Tooltip>
 
-      <CardContent className="pb-3 space-y-2">
-        {lake.constructionPrompt && (
-          <div className="text-xs text-muted-foreground bg-muted/30 rounded px-2.5 py-1.5 flex items-start gap-1.5">
-            <Sparkles className="w-3 h-3 shrink-0 mt-0.5 text-primary" />
-            <span className="italic">{lake.constructionPrompt}</span>
+              {/* Generate DDL with tooltip explanation */}
+              {!lake.ddlScript && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button size="sm" variant="outline" className="h-7 text-xs"
+                      onClick={() => generateDDLMutation.mutate()}
+                      disabled={generateDDLMutation.isPending}
+                      data-testid={`btn-gen-ddl-${lake.id}`}
+                    >
+                      {generateDDLMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Wand2 className="w-3 h-3 mr-1" />}
+                      Generate DDL
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="max-w-[240px] text-xs leading-relaxed">
+                    <p className="font-medium mb-0.5">Generate DDL</p>
+                    <p>AI reads your source schemas and produces the SQL Data Definition Language (CREATE TABLE, indexes, partitions) needed to build this lake on your destination database. Review the output before deploying.</p>
+                  </TooltipContent>
+                </Tooltip>
+              )}
+
+              {lake.ddlScript && lake.status !== "active" && (
+                <Button size="sm" className="h-7 text-xs"
+                  onClick={() => deployMutation.mutate()}
+                  disabled={deployMutation.isPending}
+                  data-testid={`btn-deploy-${lake.id}`}
+                >
+                  {deployMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+                  Deploy
+                </Button>
+              )}
+              {lake.ddlScript && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0"
+                      onClick={() => setDdlOpen(v => !v)} data-testid={`btn-ddl-toggle-${lake.id}`}>
+                      {ddlOpen ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">{ddlOpen ? "Hide DDL script" : "View DDL script"}</TooltipContent>
+                </Tooltip>
+              )}
+            </div>
           </div>
-        )}
-        {lake.ddlScript && ddlOpen && (
-          <div className="relative">
-            <pre className="text-xs bg-muted/50 rounded-lg p-3 overflow-x-auto max-h-48 font-mono whitespace-pre-wrap border">
-              {lake.ddlScript}
-            </pre>
-            <button className="absolute top-2 right-2 p-1 rounded bg-background border"
-              onClick={copyDDL} data-testid={`btn-copy-ddl-${lake.id}`}>
-              {copied ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
-            </button>
-          </div>
-        )}
-        {lake.errorMessage && (
-          <div className="text-xs text-destructive bg-destructive/10 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{lake.errorMessage}
-          </div>
-        )}
-        <LakeSyncSection lake={lake} />
-      </CardContent>
-    </Card>
+        </CardHeader>
+
+        <CardContent className="pb-3 space-y-2">
+          {lake.constructionPrompt && (
+            <div className="text-xs text-muted-foreground bg-muted/30 rounded px-2.5 py-1.5 flex items-start gap-1.5">
+              <Sparkles className="w-3 h-3 shrink-0 mt-0.5 text-primary" />
+              <span className="italic">{lake.constructionPrompt}</span>
+            </div>
+          )}
+          {lake.ddlScript && ddlOpen && (
+            <div className="relative">
+              <pre className="text-xs bg-muted/50 rounded-lg p-3 overflow-x-auto max-h-48 font-mono whitespace-pre-wrap border">
+                {lake.ddlScript}
+              </pre>
+              <button className="absolute top-2 right-2 p-1 rounded bg-background border"
+                onClick={copyDDL} data-testid={`btn-copy-ddl-${lake.id}`}>
+                {copied ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
+              </button>
+            </div>
+          )}
+          {lake.errorMessage && (
+            <div className="text-xs text-destructive bg-destructive/10 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{lake.errorMessage}
+            </div>
+          )}
+          <LakeSyncSection lake={lake} />
+        </CardContent>
+      </Card>
+
+      <EditLakeDialog
+        lake={lake}
+        repos={repos}
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        onSaved={onRefresh}
+      />
+    </TooltipProvider>
   );
 }
 
