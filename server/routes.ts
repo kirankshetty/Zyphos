@@ -10311,6 +10311,20 @@ Return ONLY raw JSON, no markdown:
       repoSchemasMap[repo.id] = await storage.getDataRepositorySchemas(repo.id);
     }
 
+    // ── Prefer Data Lake destinations over direct source connections ───────────
+    // Build repoId → active lake map. When a lake is active its data has been
+    // deployed to the destination DB — we query there, not the source server.
+    const allLakes = await storage.getAllDataLakes(companyId!);
+    const repoLakeMap: Record<string, any> = {};
+    for (const lake of allLakes.filter((l: any) => l.status === "active")) {
+      const lakeRepoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
+        ? (lake as any).repositoryIds as string[]
+        : [(lake as any).repositoryId];
+      for (const rid of lakeRepoIds.filter(Boolean)) {
+        if (!repoLakeMap[rid]) repoLakeMap[rid] = lake; // most-recently-active lake wins
+      }
+    }
+
     // ── SQL safety validator ───────────────────────────────────────────────────
     function checkQuerySafety(sql: string, guardrails: { allowDestructive: boolean }): string | null {
       if (guardrails.allowDestructive) return null;
@@ -10348,9 +10362,40 @@ Return ONLY raw JSON, no markdown:
     ];
 
     const externalRepoContext = repos.map(r => {
+      const lake = repoLakeMap[r.id];
+      const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
+
+      if (lake) {
+        // ── This repo has an active Data Lake — use destination tables ──────
+        const destType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+        const tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }> =
+          (lake as any).tableMapping || [];
+
+        let schemaText: string;
+        if (tableMapping.length > 0) {
+          schemaText = tableMapping.map(m =>
+            `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${(m.columns || []).join(", ")}]`
+          ).join("\n");
+        } else {
+          // Fall back to source schemas if tableMapping is empty
+          const schemas = repoSchemasMap[r.id] || [];
+          schemaText = schemas.map((s: any) => {
+            const cols = (s.columns as any[] || []).map((c: any) =>
+              `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? `(FK→${c.references || "?"})` : ""}`
+            ).join(", ");
+            return `  ${s.tableName}\n    columns: [${cols}]`;
+          }).join("\n");
+        }
+
+        return `Repo "${r.name}" (id: ${r.id}, type: ${destType}, via Data Lake "${(lake as any).name}", read-only: true)${semanticCtx}
+  ⚠️ IMPORTANT: This repo has an ACTIVE DATA LAKE. DO NOT query the source server directly.
+  Query the destination tables listed below (they exist in the lake's ${destType} destination).
+${schemaText || "  Tables being mapped."}`;
+      }
+
+      // ── No active lake — show source schema (direct connection) ──────────
       const schemas = repoSchemasMap[r.id] || [];
       const guardrails = (r as any).queryGuardrails || { allowDestructive: false };
-      const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
       const schemaText = schemas.map((s: any) => {
         const cols = (s.columns as any[] || []).map((c: any) =>
           `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? `(FK→${c.references || "?"})` : ""}`
@@ -10362,7 +10407,7 @@ Return ONLY raw JSON, no markdown:
           .join("; ");
         return `  ${s.tableName}${desc}\n    columns: [${cols}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
       }).join("\n");
-      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
+      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive}, ⚠️ direct connection — no active Data Lake)${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
     }).join("\n\n");
 
     const dataContext = [
@@ -10411,8 +10456,10 @@ Rules:
   • mysql: MySQL SELECT with LIMIT 500.
   • mongodb: set the "sql" field to a JSON string: {"collection":"<collectionName>","filter":{},"limit":50}
   • postgresql (external): standard PostgreSQL SELECT with LIMIT 500.
-  • excel: Write a standard SELECT with the sheet name as the table (e.g. SELECT * FROM Sheet1 LIMIT 500). The data is stored in memory — all rows up to 500 will be returned.
-  • api_integrator: Write a simple SELECT * FROM <integrator_name> LIMIT 500. The system will call the API and return results.
+  • excel: Write a standard SELECT with the sheet name as the table (e.g. SELECT * FROM Sheet1 LIMIT 500).
+  • api_integrator: Write SELECT * FROM <integrator_name> LIMIT 500.
+- CRITICAL — Data Lake routing: For any repo marked "via Data Lake", the system will automatically route your query to the lake's destination database. Use the DESTINATION table names shown in the repo's schema context (not the source table names). Use the destination DB's SQL dialect.
+- For repos marked "⚠️ direct connection — no active Data Lake": a direct network connection to the source server will be attempted. This may fail if firewalls block access.
 - For MongoDB repos, NEVER write SQL — always output the JSON format above.
 - Use ONLY column names listed in the table descriptions above. Do NOT invent column names.`;
 
@@ -10474,87 +10521,135 @@ Rules:
         if (q.repoId === "builtin") {
           const result = await pool.query(q.sql);
           rows = result.rows;
-        } else if (repo?.connectionConfig) {
-          const cfg = repo.connectionConfig as Record<string, any>;
-          const dbType = ((repo as any).dbType || "postgresql").toLowerCase();
-          if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
-            try {
-              rows = await queryMsSqlDb(cfg, q.sql);
-            } catch (mssqlErr: any) {
-              const msg = mssqlErr.message || "";
-              if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
-                throw new Error(
-                  `Azure SQL Firewall blocked this server's IP. ` +
-                  `Go to Azure Portal → SQL Server → Networking → Firewall rules → Add the Replit server IP, or enable "Allow Azure services". ` +
-                  `Original error: ${msg}`
-                );
-              }
-              throw mssqlErr;
-            }
-          } else if (dbType === "mysql") {
-            const mysql = (await import("mysql2/promise")) as any;
-            const conn = await mysql.createConnection({
-              host: cfg.host, port: cfg.port ? Number(cfg.port) : 3306,
-              database: cfg.database, user: cfg.user, password: cfg.password,
-              connectTimeout: 15000,
-            });
-            try {
-              const [mysqlRows] = await conn.execute(q.sql);
-              rows = mysqlRows as any[];
-            } finally { await conn.end(); }
-          } else if (dbType === "mongodb") {
-            // For MongoDB the planner emits JSON: {"collection":"name","filter":{},"limit":50}
-            // Fall back to extracting table name from a bare SELECT if needed
-            let collection = "";
-            let filter: Record<string, any> = {};
-            let limitN = 50;
-            try {
-              const parsed = JSON.parse(q.sql);
-              collection = parsed.collection || "";
-              filter = parsed.filter || {};
-              limitN = parsed.limit || 50;
-            } catch {
-              // Try to extract collection name from SELECT ... FROM <collection>
-              const m = q.sql.match(/FROM\s+["'`]?(\w+)["'`]?/i);
-              collection = m ? m[1] : "";
-            }
-            if (collection) {
-              const uri = buildMongoUri(cfg);
-              const mongoClient = await makeMongoClient(uri);
-              await mongoClient.connect();
+        } else {
+          // ── Check for active Data Lake first (avoids hitting source servers directly) ──
+          const activeLake = repoLakeMap[q.repoId];
+
+          if (activeLake) {
+            // Route to the lake's destination DB — not the source
+            const lakeDbType = ((activeLake as any).destinationDbType || "postgresql").toLowerCase();
+            const lakeCfg = ((activeLake as any).destinationConfig as Record<string, any>) || {};
+
+            if (lakeDbType === "mssql" || lakeDbType === "sqlserver" || lakeDbType === "sql_server") {
               try {
-                const docs = await mongoClient.db(cfg.database).collection(collection).find(filter).limit(limitN).toArray();
-                rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
-              } finally { await mongoClient.close(); }
+                rows = await queryMsSqlDb(lakeCfg, q.sql);
+              } catch (mssqlErr: any) {
+                const msg = mssqlErr.message || "";
+                if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
+                  throw new Error(
+                    `Data Lake destination (Azure SQL) firewall is blocking this server's IP. ` +
+                    `Go to Azure Portal → SQL Server → Networking → Firewall rules → add this server's IP, or enable "Allow Azure services". ` +
+                    `Original error: ${msg}`
+                  );
+                }
+                throw mssqlErr;
+              }
+            } else if (lakeDbType === "mongodb") {
+              let collection = "";
+              let filter: Record<string, any> = {};
+              let limitN = 50;
+              try {
+                const parsed = JSON.parse(q.sql);
+                collection = parsed.collection || "";
+                filter = parsed.filter || {};
+                limitN = parsed.limit || 50;
+              } catch {
+                const m = q.sql.match(/FROM\s+["'`]?(\w+)["'`]?/i);
+                collection = m ? m[1] : "";
+              }
+              if (collection) {
+                const uri = buildMongoUri(lakeCfg);
+                const mongoClient = await makeMongoClient(uri);
+                await mongoClient.connect();
+                try {
+                  const docs = await mongoClient.db(lakeCfg.database).collection(collection).find(filter).limit(limitN).toArray();
+                  rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
+                } finally { await mongoClient.close(); }
+              }
+            } else {
+              // postgresql (external destination)
+              rows = await queryExternalDb(lakeCfg, q.sql);
             }
-          } else if (dbType === "excel") {
-            // Read from in-memory sheet data stored at import time
-            const sheets = (cfg.sheets || []) as any[];
-            const tableMatch = q.sql.match(/FROM\s+["'`]?([\w][\w\s]*?)["'`]?\s*(?:WHERE|LIMIT|ORDER|GROUP|HAVING|JOIN|$)/i);
-            const targetTable = tableMatch ? tableMatch[1].trim() : "";
-            const sheet = sheets.find((s: any) => s.name.toLowerCase() === targetTable.toLowerCase()) || sheets[0];
-            if (sheet) {
-              rows = (sheet.data || []).slice(0, 500);
-            }
-          } else if (dbType === "api_integrator") {
-            // Execute the linked integrator to fetch live data
-            const integratorId = (repo as any)?.integratorId;
-            if (integratorId) {
-              const integration = await storage.getIntegration(integratorId);
-              if (integration) {
-                const params = (cfg.params || {}) as Record<string, string>;
-                const result = await executeIntegration(integration, params);
-                const body = result.response.body as any;
-                if (Array.isArray(body)) {
-                  rows = (body as any[]).slice(0, 500);
-                } else if (body && typeof body === "object") {
-                  const arr = Object.values(body).find((v: any) => Array.isArray(v));
-                  rows = arr ? (arr as any[]).slice(0, 500) : [body];
+
+          } else if (repo?.connectionConfig) {
+            // ── No active lake — fall back to direct source connection ────────
+            const cfg = repo.connectionConfig as Record<string, any>;
+            const dbType = ((repo as any).dbType || "postgresql").toLowerCase();
+            if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
+              try {
+                rows = await queryMsSqlDb(cfg, q.sql);
+              } catch (mssqlErr: any) {
+                const msg = mssqlErr.message || "";
+                if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
+                  throw new Error(
+                    `Azure SQL Firewall blocked this server's IP. ` +
+                    `TIP: Create a Data Lake pipeline for this repository to avoid firewall issues — Data Insights will then query the lake destination instead of this server directly. ` +
+                    `Go to Azure Portal → SQL Server → Networking → Firewall rules → Add the Replit server IP, or enable "Allow Azure services". ` +
+                    `Original error: ${msg}`
+                  );
+                }
+                throw mssqlErr;
+              }
+            } else if (dbType === "mysql") {
+              const mysql = (await import("mysql2/promise")) as any;
+              const conn = await mysql.createConnection({
+                host: cfg.host, port: cfg.port ? Number(cfg.port) : 3306,
+                database: cfg.database, user: cfg.user, password: cfg.password,
+                connectTimeout: 15000,
+              });
+              try {
+                const [mysqlRows] = await conn.execute(q.sql);
+                rows = mysqlRows as any[];
+              } finally { await conn.end(); }
+            } else if (dbType === "mongodb") {
+              let collection = "";
+              let filter: Record<string, any> = {};
+              let limitN = 50;
+              try {
+                const parsed = JSON.parse(q.sql);
+                collection = parsed.collection || "";
+                filter = parsed.filter || {};
+                limitN = parsed.limit || 50;
+              } catch {
+                const m = q.sql.match(/FROM\s+["'`]?(\w+)["'`]?/i);
+                collection = m ? m[1] : "";
+              }
+              if (collection) {
+                const uri = buildMongoUri(cfg);
+                const mongoClient = await makeMongoClient(uri);
+                await mongoClient.connect();
+                try {
+                  const docs = await mongoClient.db(cfg.database).collection(collection).find(filter).limit(limitN).toArray();
+                  rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
+                } finally { await mongoClient.close(); }
+              }
+            } else if (dbType === "excel") {
+              const sheets = (cfg.sheets || []) as any[];
+              const tableMatch = q.sql.match(/FROM\s+["'`]?([\w][\w\s]*?)["'`]?\s*(?:WHERE|LIMIT|ORDER|GROUP|HAVING|JOIN|$)/i);
+              const targetTable = tableMatch ? tableMatch[1].trim() : "";
+              const sheet = sheets.find((s: any) => s.name.toLowerCase() === targetTable.toLowerCase()) || sheets[0];
+              if (sheet) {
+                rows = (sheet.data || []).slice(0, 500);
+              }
+            } else if (dbType === "api_integrator") {
+              const integratorId = (repo as any)?.integratorId;
+              if (integratorId) {
+                const integration = await storage.getIntegration(integratorId);
+                if (integration) {
+                  const params = (cfg.params || {}) as Record<string, string>;
+                  const result = await executeIntegration(integration, params);
+                  const body = result.response.body as any;
+                  if (Array.isArray(body)) {
+                    rows = (body as any[]).slice(0, 500);
+                  } else if (body && typeof body === "object") {
+                    const arr = Object.values(body).find((v: any) => Array.isArray(v));
+                    rows = arr ? (arr as any[]).slice(0, 500) : [body];
+                  }
                 }
               }
+            } else {
+              rows = await queryExternalDb(cfg, q.sql);
             }
-          } else {
-            rows = await queryExternalDb(cfg, q.sql);
           }
         }
         queryResults.push({ label: q.label, repoId: q.repoId, rows });
