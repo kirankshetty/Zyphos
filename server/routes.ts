@@ -9695,7 +9695,7 @@ ${schemaText}`,
     if (!lake.ddlScript) return res.status(400).json({ message: "No DDL script. Generate DDL first." });
 
     const dbType = (lake.destinationDbType || "postgresql").toLowerCase();
-    const cfg = lake.destinationConfig as Record<string, any> || {};
+    const cfg = (lake.destinationConfig as Record<string, any>) || {};
 
     const isSqlServer = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
     const isPg = dbType === "postgresql" || dbType === "postgres";
@@ -9704,6 +9704,26 @@ ${schemaText}`,
       return res.status(400).json({
         message: `Direct deployment is not supported for "${dbType}". Copy the DDL script and run it manually on your destination database.`,
       });
+    }
+
+    // Validate connection config before trying to connect
+    const hostVal: string = (cfg.host || cfg.server || "").toString();
+    if (isSqlServer) {
+      if (hostVal.startsWith("mongodb://") || hostVal.startsWith("mongodb+srv://")) {
+        return res.status(400).json({
+          message:
+            "Destination config error: the Host field contains a MongoDB URI, but the destination type is SQL Server. " +
+            "Open the lake editor → Connection tab and enter your SQL Server hostname (e.g. myserver.database.windows.net) or SQL Server connection string.",
+        });
+      }
+      if (!hostVal) {
+        return res.status(400).json({ message: "Destination config error: SQL Server hostname is missing. Edit the lake and fill in the Host field." });
+      }
+    }
+    if (isPg) {
+      if (!hostVal) {
+        return res.status(400).json({ message: "Destination config error: PostgreSQL hostname is missing. Edit the lake and fill in the Host field." });
+      }
     }
 
     try {
@@ -9718,8 +9738,10 @@ ${schemaText}`,
       await storage.updateDataLake(lake.id, { status: "active" });
       res.json({ success: true });
     } catch (err: any) {
-      await storage.updateDataLake(lake.id, { status: "error", errorMessage: err.message });
-      res.status(500).json({ success: false, message: err.message });
+      const msg = err?.message || String(err);
+      console.error("[construct] Deploy error:", msg);
+      await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
+      res.status(500).json({ success: false, message: msg });
     }
   });
 
@@ -10433,8 +10455,9 @@ async function executeIntegration(
 // ─── Data Analytics helper: connect to external postgres ──────────────────────
 // Execute DDL statements on a SQL Server destination (mssql/tedious)
 async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Promise<void> {
-  const sql = await import("mssql");
-  const pool = await sql.connect({
+  const mssqlMod = await import("mssql");
+  const mssql = (mssqlMod as any).default ?? mssqlMod;
+  const pool = new mssql.ConnectionPool({
     server: cfg.host || cfg.server || "localhost",
     port: cfg.port ? Number(cfg.port) : 1433,
     database: cfg.database,
@@ -10442,13 +10465,14 @@ async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Pro
     password: cfg.password,
     options: {
       encrypt: cfg.ssl ?? true,
-      trustServerCertificate: !cfg.ssl,
+      trustServerCertificate: cfg.ssl == null ? true : !cfg.ssl,
       enableArithAbort: true,
-      connectTimeout: 15000,
     },
+    connectionTimeout: 15000,
   });
+  await pool.connect();
   try {
-    // SQL Server doesn't support multiple statements in one query easily; split on GO or semicolons
+    // Split on GO batch separators or semicolons followed by newline
     const statements = ddlScript
       .split(/;\s*\n|^\s*GO\s*$/gim)
       .map((s: string) => s.trim())
