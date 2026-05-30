@@ -10180,23 +10180,34 @@ Return ONLY raw JSON, no markdown:
       { label: "payroll_records", description: "Payroll: employee_id, pay_period, gross_pay, net_pay, deductions, status" },
     ];
 
+    // Cap schema context to prevent TPM overflow on large repos.
+    // Strategy: max 60 tables per repo, max 10 cols per table, hard-cap total chars at 10 000.
+    const MAX_TABLES_PER_REPO = 60;
+    const MAX_COLS_PER_TABLE = 10;
+    const MAX_SCHEMA_CHARS = 10000;
+
     const externalRepoContext = repos.map(r => {
-      const schemas = repoSchemasMap[r.id] || [];
+      const schemas = (repoSchemasMap[r.id] || []).slice(0, MAX_TABLES_PER_REPO);
       const guardrails = (r as any).queryGuardrails || { allowDestructive: false };
       const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
       const schemaText = schemas.map((s: any) => {
-        const cols = (s.columns as any[] || []).map((c: any) =>
+        const cols = (s.columns as any[] || []).slice(0, MAX_COLS_PER_TABLE).map((c: any) =>
           `${c.name}:${c.type}${c.isPrimaryKey ? "(PK)" : ""}${c.isForeignKey ? "(FK)" : ""}`
         ).join(", ");
+        const totalCols = (s.columns as any[] || []).length;
+        const colsSuffix = totalCols > MAX_COLS_PER_TABLE ? ` …+${totalCols - MAX_COLS_PER_TABLE} more` : "";
         const desc = s.tableDescription ? ` — ${s.tableDescription}` : "";
-        const colMeanings = Object.entries(s.columnDescriptions || {}).slice(0, 8).map(([k, v]) => `${k}="${v}"`).join(", ");
+        const colMeanings = Object.entries(s.columnDescriptions || {}).slice(0, 5).map(([k, v]) => `${k}="${v}"`).join(", ");
         const rels = ((s.confirmedRelationships as any[] || []).length ? s.confirmedRelationships : s.aiRelationships as any[] || [])
+          .slice(0, 3)
           .map((rel: any) => `JOIN ${rel.relatedTable} ON ${s.tableName}.${rel.joinColumn}=${rel.relatedTable}.${rel.relatedColumn}`)
           .join("; ");
-        return `  ${s.tableName}${desc}\n    columns: [${cols}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
+        return `  ${s.tableName}${desc}\n    columns: [${cols}${colsSuffix}]${colMeanings ? `\n    meanings: {${colMeanings}}` : ""}${rels ? `\n    joins: [${rels}]` : ""}`;
       }).join("\n");
-      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
-    }).join("\n\n");
+      const totalTables = (repoSchemasMap[r.id] || []).length;
+      const tablesSuffix = totalTables > MAX_TABLES_PER_REPO ? ` (showing ${MAX_TABLES_PER_REPO} of ${totalTables} tables)` : "";
+      return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive})${tablesSuffix}${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
+    }).join("\n\n").slice(0, MAX_SCHEMA_CHARS);
 
     const dataContext = [
       "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
