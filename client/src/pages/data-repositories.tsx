@@ -1547,8 +1547,9 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
   const [previewData, setPreviewData] = useState<{ columns: string[]; rows: any[]; rowCount: number } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [syncResult, setSyncResult] = useState<{ success: boolean; message: string; errors: string[]; tablesSynced: number; tablesSkipped: number } | null>(null);
 
-  const { data: lakes = [], isLoading: lakesLoading } = useQuery<DataLake[]>({
+  const { data: lakes = [], isLoading: lakesLoading, refetch: refetchLakes } = useQuery<DataLake[]>({
     queryKey: ["/api/data-repositories", repo.id, "data-lakes"],
   });
 
@@ -1576,6 +1577,28 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
       setPreviewLoading(false);
     }
   }
+
+  const syncMutation = useMutation({
+    mutationFn: async (lakeId: string) => {
+      const res = await apiRequest("POST", `/api/data-lakes/${lakeId}/sync-now`, {});
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setSyncResult(data);
+      refetchLakes();
+      if (previewTable && displayLake) {
+        loadPreview(displayLake, previewTable);
+      }
+      if (data.success) {
+        toast({ title: "Sync complete", description: data.message });
+      } else {
+        toast({ title: "Sync finished with errors", description: data.message, variant: "destructive" });
+      }
+    },
+    onError: (err: any) => {
+      toast({ title: "Sync failed", description: err.message, variant: "destructive" });
+    },
+  });
 
   if (lakesLoading) {
     return <div className="flex items-center gap-2 text-sm text-muted-foreground py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" />Loading lakes…</div>;
@@ -1630,13 +1653,77 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
                 </div>
               </div>
             </div>
-            <Badge
-              variant={displayLake.status === "active" ? "default" : displayLake.status === "error" ? "destructive" : "secondary"}
-              className="shrink-0 text-[10px]"
-            >
-              {displayLake.status}
-            </Badge>
+            <div className="flex items-center gap-2 shrink-0">
+              <Badge
+                variant={displayLake.status === "active" ? "default" : displayLake.status === "error" ? "destructive" : "secondary"}
+                className="text-[10px]"
+              >
+                {displayLake.status}
+              </Badge>
+              {displayLake.destinationDbType === "mongodb" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 text-[10px] px-2 gap-1"
+                  disabled={syncMutation.isPending}
+                  onClick={() => { setSyncResult(null); syncMutation.mutate(displayLake.id); }}
+                  data-testid={`btn-sync-now-${displayLake.id}`}
+                >
+                  {syncMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                  {syncMutation.isPending ? "Syncing…" : "Sync Now"}
+                </Button>
+              )}
+            </div>
           </div>
+
+          {/* Sync result / error panel */}
+          {syncResult && (
+            <div className={`rounded-lg border px-3 py-2.5 text-xs space-y-1.5 ${syncResult.success ? "bg-green-500/5 border-green-500/20" : "bg-destructive/5 border-destructive/20"}`}>
+              <div className={`font-medium flex items-center gap-1.5 ${syncResult.success ? "text-green-600 dark:text-green-400" : "text-destructive"}`}>
+                {syncResult.success ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                {syncResult.message}
+              </div>
+              {syncResult.errors.length > 0 && (
+                <div className="space-y-1">
+                  {syncResult.errors.map((err, i) => {
+                    // Extract IP address from Azure SQL firewall error
+                    const ipMatch = err.match(/IP address '([\d.]+)'/);
+                    return (
+                      <div key={i} className="text-muted-foreground">
+                        <div className="leading-relaxed">{err}</div>
+                        {ipMatch && (
+                          <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400">
+                            <strong>Action required:</strong> Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL firewall
+                            (Azure Portal → SQL Server → Networking → Firewall rules).
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Persistent source-error from last sync (if no live syncResult yet) */}
+          {!syncResult && (displayLake as any).errorMessage && (
+            <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 space-y-1">
+              <div className="font-medium flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5 shrink-0" />Last sync warning</div>
+              {((displayLake as any).errorMessage as string).split("\n").map((line: string, i: number) => {
+                const ipMatch = line.match(/IP address '([\d.]+)'/);
+                return (
+                  <div key={i}>
+                    <div className="text-muted-foreground">{line}</div>
+                    {ipMatch && (
+                      <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 font-medium">
+                        Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL / DB firewall, then click Sync Now.
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Table list + preview */}
           {tableMapping.length === 0 ? (

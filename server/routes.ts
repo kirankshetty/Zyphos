@@ -9884,7 +9884,15 @@ ${schemaText}`,
           : [lake.repositoryId];
         const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
         const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
-        await deployToMongoDB(cfg, repos, tableMapping);
+        const deployResult = await deployToMongoDB(cfg, repos, tableMapping);
+        // Persist any source-connectivity warnings so the user can see them
+        if (deployResult.errors.length > 0) {
+          await storage.updateDataLake(lake.id, {
+            errorMessage: deployResult.errors.join("\n"),
+          });
+        } else {
+          await storage.updateDataLake(lake.id, { errorMessage: null });
+        }
       } else {
         await queryExternalDb(cfg, lake.ddlScript);
       }
@@ -9902,6 +9910,49 @@ ${schemaText}`,
       console.error("[construct] Deploy error:", msg);
       await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
       res.status(500).json({ success: false, message: msg });
+    }
+  });
+
+  // ── Data Lake: Manual sync (data-only, no schema changes) ─────────────────
+  app.post("/api/data-lakes/:id/sync-now", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Lake not found" });
+
+    const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+    if (dbType !== "mongodb") {
+      return res.status(400).json({ message: "Manual sync is only supported for MongoDB destinations." });
+    }
+
+    const cfg = ((lake as any).destinationConfig as Record<string, any>) || {};
+    const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
+      ? (lake as any).repositoryIds as string[]
+      : [lake.repositoryId];
+    const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
+    const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
+
+    try {
+      const result = await deployToMongoDB(cfg, repos, tableMapping);
+      // Persist sync outcome
+      if (result.errors.length > 0) {
+        await storage.updateDataLake(lake.id, { errorMessage: result.errors.join("\n") });
+      } else {
+        await storage.updateDataLake(lake.id, { errorMessage: null });
+      }
+      res.json({
+        success: result.errors.length === 0,
+        tablesCreated: result.tablesCreated,
+        tablesSynced: result.tablesSynced,
+        tablesSkipped: result.tablesSkipped,
+        errors: result.errors,
+        message: result.errors.length === 0
+          ? `Sync complete — ${result.tablesSynced} table(s) loaded.`
+          : `Sync finished with ${result.errors.length} error(s). ${result.tablesSynced} table(s) loaded, ${result.tablesSkipped} skipped.`,
+      });
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.error("[sync-now] error:", msg);
+      await storage.updateDataLake(lake.id, { errorMessage: msg });
+      res.status(500).json({ success: false, message: msg, errors: [msg] });
     }
   });
 
@@ -10973,21 +11024,32 @@ async function fetchSourceTableRows(repo: any, tableName: string, limit = 50000)
   return queryExternalDb(cfg, `SELECT * FROM "${tableName}" LIMIT ${limit}`);
 }
 
+interface MongoDeployResult {
+  tablesCreated: number;
+  tablesSynced: number;
+  tablesSkipped: number;
+  errors: string[];
+}
+
 /**
  * Deploy a data lake to a MongoDB destination:
  *   1. Create collections (idempotent)
- *   2. Drop + rebuild indexes on inserted_at and source_system
- *   3. Load initial data from source repos
+ *   2. Rebuild indexes on inserted_at and source_system
+ *   3. Load data from source repos
+ * Returns a result object with per-table stats and any errors (never throws on
+ * source-connectivity failures — errors are collected and returned).
  */
 async function deployToMongoDB(
   destCfg: Record<string, any>,
   repos: any[],
   tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }>,
-): Promise<void> {
+): Promise<MongoDeployResult> {
   const { MongoClient } = await import("mongodb");
   const uri = buildMongoUri(destCfg);
   const client = await makeMongoClient(uri);
   await client.connect();
+
+  const result: MongoDeployResult = { tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [] };
 
   try {
     const dbName = destCfg.database;
@@ -11014,7 +11076,11 @@ async function deployToMongoDB(
           tables = rows.map((r: any) => r.table_name);
         }
         for (const t of tables) tableRepoMap[t] = repo;
-      } catch { /* repo unavailable — skip */ }
+      } catch (e: any) {
+        // Record the error with enough detail for the user to act on it
+        const msg = e?.message || String(e);
+        result.errors.push(`Source repo "${repo.name || repo.id}" (${(repo.dbType || "postgresql").toUpperCase()}) unreachable: ${msg}`);
+      }
     }
 
     for (const mapping of tableMapping) {
@@ -11022,7 +11088,7 @@ async function deployToMongoDB(
       const collName = destinationTable;
 
       // Create collection (no-op if already exists)
-      try { await db.createCollection(collName); } catch { /* exists — fine */ }
+      try { await db.createCollection(collName); result.tablesCreated++; } catch { /* exists — fine */ }
 
       // Ensure standard indexes
       const coll = db.collection(collName);
@@ -11032,12 +11098,12 @@ async function deployToMongoDB(
       // Fetch & insert source rows
       const repo = tableRepoMap[sourceTable];
       if (!repo) {
-        console.warn(`[deployToMongoDB] No source repo found for table "${sourceTable}" — skipping data load.`);
+        result.tablesSkipped++;
         continue;
       }
 
       const rows = await fetchSourceTableRows(repo, sourceTable, 50000);
-      if (rows.length === 0) continue;
+      if (rows.length === 0) { result.tablesSkipped++; continue; }
 
       const now = new Date();
       const repoName = repo.name || repo.id;
@@ -11047,16 +11113,18 @@ async function deployToMongoDB(
         source_system: repoName,
       }));
 
-      // Upsert in batches of 1 000 to avoid driver document-size limits
       const BATCH = 1000;
       for (let i = 0; i < docs.length; i += BATCH) {
         await coll.insertMany(docs.slice(i, i + BATCH), { ordered: false }).catch(() => {});
       }
+      result.tablesSynced++;
       console.log(`[deployToMongoDB] ${collName}: inserted ${docs.length} documents`);
     }
   } finally {
     await client.close();
   }
+
+  return result;
 }
 
 // Execute DDL statements on a SQL Server destination (mssql/tedious)
