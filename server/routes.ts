@@ -9937,8 +9937,8 @@ ${schemaText}`,
     const tableName = (req.query.table as string || "").trim();
     if (!tableName) return res.status(400).json({ message: "table query parameter is required" });
 
-    const dbType = ((lake.destinationDbType) || "postgresql").toLowerCase();
-    const cfg = (lake.destinationConfig as Record<string, any>) || {};
+    const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+    const cfg = ((lake as any).destinationConfig as Record<string, any>) || {};
     const limit = Math.min(Number(req.query.limit) || 100, 500);
 
     try {
@@ -9949,39 +9949,44 @@ ${schemaText}`,
       const isMongo = dbType === "mongodb";
 
       if (isMssql) {
-        // T-SQL: use TOP N
         rows = await queryMsSqlDb(cfg, `SELECT TOP ${limit} * FROM [${tableName}]`);
         if (rows.length > 0) columns = Object.keys(rows[0]);
       } else if (isMongo) {
+        // buildMongoUri detects full mongodb+srv:// or mongodb:// URIs and returns them as-is
         const uri = buildMongoUri(cfg);
-        const mongoClient = await makeMongoClient(uri);
+        const mongoClient = await makeMongoClient(uri, 12000);
         await mongoClient.connect();
         try {
-          const docs = await mongoClient.db(cfg.database).collection(tableName).find({}).limit(limit).toArray();
-          rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
+          const dbName = cfg.database || "";
+          const docs = await mongoClient.db(dbName).collection(tableName).find({}).limit(limit).toArray();
+          rows = docs.map((d: any) => {
+            const { _id, ...rest } = d;
+            return JSON.parse(JSON.stringify(rest));
+          });
           if (rows.length > 0) columns = Object.keys(rows[0]);
         } finally { await mongoClient.close(); }
       } else {
-        // PostgreSQL / generic
         const result = await queryExternalDb(cfg, `SELECT * FROM "${tableName}" LIMIT ${limit}`);
         rows = result;
         if (rows.length > 0) columns = Object.keys(rows[0]);
       }
 
-      // If no rows yet, try to get column names from the table mapping
+      // Fallback: use column names from table mapping when the destination is empty
       if (columns.length === 0) {
-        const mapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }> || []);
-        const entry = mapping.find(m => m.destinationTable === tableName || m.sourceTable === tableName);
+        const mapping = (lake.tableMapping || []) as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>;
+        const entry = mapping.find((m) => m.destinationTable === tableName || m.sourceTable === tableName);
         if (entry) columns = entry.columns || [];
       }
 
       res.json({ tableName, columns, rows, rowCount: rows.length });
     } catch (err: any) {
-      let msg = err?.message || String(err);
+      const msg = err?.message || String(err);
+      console.error(`[data-lake preview] ${tableName}:`, msg);
+      let userMsg = msg;
       if (msg.includes("firewall") || msg.includes("Cannot open server") || msg.includes("ECONNREFUSED")) {
-        msg = `Connection to destination database blocked (firewall or network). Check destination config. Original: ${msg}`;
+        userMsg = `Connection to destination database blocked (firewall or network). Original: ${msg}`;
       }
-      res.status(500).json({ message: msg });
+      res.status(500).json({ message: userMsg });
     }
   });
 

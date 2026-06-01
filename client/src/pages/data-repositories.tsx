@@ -1567,10 +1567,6 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
     setPreviewLoading(true);
     try {
       const res = await apiRequest("GET", `/api/data-lakes/${lake.id}/preview-table?table=${encodeURIComponent(tableName)}&limit=100`);
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || "Failed to load preview");
-      }
       const data = await res.json();
       setPreviewData(data);
     } catch (err: any) {
