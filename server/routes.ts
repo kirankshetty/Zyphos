@@ -9929,6 +9929,82 @@ ${schemaText}`,
     res.json(updated);
   });
 
+  // ── Data Lake: Preview destination table data ─────────────────────────────────
+  app.get("/api/data-lakes/:id/preview-table", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Lake not found" });
+
+    const tableName = (req.query.table as string || "").trim();
+    if (!tableName) return res.status(400).json({ message: "table query parameter is required" });
+
+    const dbType = ((lake.destinationDbType) || "postgresql").toLowerCase();
+    const cfg = (lake.destinationConfig as Record<string, any>) || {};
+    const limit = Math.min(Number(req.query.limit) || 100, 500);
+
+    try {
+      let rows: any[] = [];
+      let columns: string[] = [];
+
+      const isMssql = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
+      const isMongo = dbType === "mongodb";
+
+      if (isMssql) {
+        // T-SQL: use TOP N
+        rows = await queryMsSqlDb(cfg, `SELECT TOP ${limit} * FROM [${tableName}]`);
+        if (rows.length > 0) columns = Object.keys(rows[0]);
+      } else if (isMongo) {
+        const uri = buildMongoUri(cfg);
+        const mongoClient = await makeMongoClient(uri);
+        await mongoClient.connect();
+        try {
+          const docs = await mongoClient.db(cfg.database).collection(tableName).find({}).limit(limit).toArray();
+          rows = docs.map((d: any) => { const { _id, ...rest } = d; return rest; });
+          if (rows.length > 0) columns = Object.keys(rows[0]);
+        } finally { await mongoClient.close(); }
+      } else {
+        // PostgreSQL / generic
+        const result = await queryExternalDb(cfg, `SELECT * FROM "${tableName}" LIMIT ${limit}`);
+        rows = result;
+        if (rows.length > 0) columns = Object.keys(rows[0]);
+      }
+
+      // If no rows yet, try to get column names from the table mapping
+      if (columns.length === 0) {
+        const mapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }> || []);
+        const entry = mapping.find(m => m.destinationTable === tableName || m.sourceTable === tableName);
+        if (entry) columns = entry.columns || [];
+      }
+
+      res.json({ tableName, columns, rows, rowCount: rows.length });
+    } catch (err: any) {
+      let msg = err?.message || String(err);
+      if (msg.includes("firewall") || msg.includes("Cannot open server") || msg.includes("ECONNREFUSED")) {
+        msg = `Connection to destination database blocked (firewall or network). Check destination config. Original: ${msg}`;
+      }
+      res.status(500).json({ message: msg });
+    }
+  });
+
+  // ── Data Lake: List all destination tables ─────────────────────────────────────
+  app.get("/api/data-lakes/:id/tables", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Lake not found" });
+
+    const mapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }> || []);
+    res.json({
+      lakeId: lake.id,
+      name: (lake as any).name || lake.id,
+      status: lake.status,
+      destinationDbType: lake.destinationDbType,
+      tables: mapping.map(m => ({
+        sourceTable: m.sourceTable,
+        destinationTable: m.destinationTable,
+        columns: m.columns || [],
+        columnCount: (m.columns || []).length,
+      })),
+    });
+  });
+
   // ─── AI Semantic Enrichment ──────────────────────────────────────────────────
 
   app.post("/api/data-repositories/:id/enrich-semantics", requireAdmin, async (req, res) => {

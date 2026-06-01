@@ -1539,6 +1539,228 @@ function AccessTab({ repo }: { repo: DataRepository }) {
   );
 }
 
+// ── Lake Data Tab ──────────────────────────────────────────────────────────────
+function LakeDataTab({ repo }: { repo: DataRepository }) {
+  const { toast } = useToast();
+  const [selectedLake, setSelectedLake] = useState<DataLake | null>(null);
+  const [previewTable, setPreviewTable] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<{ columns: string[]; rows: any[]; rowCount: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const { data: lakes = [], isLoading: lakesLoading } = useQuery<DataLake[]>({
+    queryKey: ["/api/data-repositories", repo.id, "data-lakes"],
+  });
+
+  const activeLakes = lakes.filter((l: DataLake) => l.status === "active");
+  const allLakes = lakes;
+
+  // Auto-select first active lake
+  const displayLake = selectedLake ?? activeLakes[0] ?? allLakes[0] ?? null;
+  const tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[]; columnCount: number }> =
+    displayLake ? ((displayLake as any).tableMapping || []).map((m: any) => ({ ...m, columnCount: (m.columns || []).length })) : [];
+
+  async function loadPreview(lake: DataLake, tableName: string) {
+    setPreviewTable(tableName);
+    setPreviewData(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const res = await apiRequest("GET", `/api/data-lakes/${lake.id}/preview-table?table=${encodeURIComponent(tableName)}&limit=100`);
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Failed to load preview");
+      }
+      const data = await res.json();
+      setPreviewData(data);
+    } catch (err: any) {
+      setPreviewError(err.message);
+      toast({ title: "Preview failed", description: err.message, variant: "destructive" });
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  if (lakesLoading) {
+    return <div className="flex items-center gap-2 text-sm text-muted-foreground py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" />Loading lakes…</div>;
+  }
+
+  if (allLakes.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-52 text-muted-foreground text-sm text-center gap-3 px-6">
+        <Layers className="w-8 h-8 opacity-30" />
+        <div>
+          <div className="font-medium text-foreground">No Data Lakes configured</div>
+          <div className="text-xs mt-1">Build a Data Lake pipeline to replicate this repository's data into a destination database for analytics.</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Lake selector */}
+      {allLakes.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {allLakes.map((l: DataLake) => (
+            <button
+              key={l.id}
+              onClick={() => { setSelectedLake(l); setPreviewTable(null); setPreviewData(null); }}
+              className={`text-xs px-3 py-1.5 rounded-full border transition-colors flex items-center gap-1.5 ${
+                (displayLake?.id === l.id)
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              }`}
+              data-testid={`button-select-lake-${l.id}`}
+            >
+              {l.status === "active" && <span className="w-1.5 h-1.5 rounded-full bg-green-400 shrink-0" />}
+              {(l as any).name || l.id}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {displayLake && (
+        <>
+          {/* Lake status banner */}
+          <div className="rounded-lg border bg-muted/20 px-3 py-2 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Layers className="w-4 h-4 text-primary shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium truncate">{(displayLake as any).name || "Data Lake"}</div>
+                <div className="text-xs text-muted-foreground truncate">
+                  Destination: <span className="font-mono uppercase">{displayLake.destinationDbType || "postgresql"}</span>
+                  {" · "}{tableMapping.length} table{tableMapping.length !== 1 ? "s" : ""}
+                </div>
+              </div>
+            </div>
+            <Badge
+              variant={displayLake.status === "active" ? "default" : displayLake.status === "error" ? "destructive" : "secondary"}
+              className="shrink-0 text-[10px]"
+            >
+              {displayLake.status}
+            </Badge>
+          </div>
+
+          {/* Table list + preview */}
+          {tableMapping.length === 0 ? (
+            <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-36 text-muted-foreground text-sm text-center gap-2">
+              <Table2 className="w-6 h-6 opacity-30" />
+              <span>No table mapping configured yet.</span>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                <Table2 className="w-3.5 h-3.5" />Destination Tables
+              </div>
+              <div className="space-y-1">
+                {tableMapping.map((m) => {
+                  const isSelected = previewTable === m.destinationTable;
+                  return (
+                    <div key={m.destinationTable} className="rounded-lg border overflow-hidden">
+                      <button
+                        className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-muted/30 ${isSelected ? "bg-primary/5 border-b border-primary/20" : ""}`}
+                        onClick={() => {
+                          if (isSelected) { setPreviewTable(null); setPreviewData(null); }
+                          else loadPreview(displayLake, m.destinationTable);
+                        }}
+                        data-testid={`button-preview-table-${m.destinationTable}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Table2 className={`w-3.5 h-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`} />
+                          <span className={`text-sm font-mono font-medium truncate ${isSelected ? "text-primary" : ""}`}>{m.destinationTable}</span>
+                          {m.sourceTable !== m.destinationTable && (
+                            <span className="text-[10px] text-muted-foreground/50 shrink-0">← {m.sourceTable}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] text-muted-foreground">{m.columnCount} cols</span>
+                          {isSelected
+                            ? <ChevronUp className="w-3 h-3 text-muted-foreground" />
+                            : <ChevronDown className="w-3 h-3 text-muted-foreground" />}
+                        </div>
+                      </button>
+
+                      {/* Inline preview */}
+                      {isSelected && (
+                        <div className="border-t">
+                          {previewLoading ? (
+                            <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                              <Loader2 className="w-4 h-4 animate-spin" />Loading rows…
+                            </div>
+                          ) : previewError ? (
+                            <div className="px-3 py-4 text-sm text-destructive flex items-start gap-2">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                              <div>
+                                <div className="font-medium">Preview failed</div>
+                                <div className="text-xs text-muted-foreground mt-0.5">{previewError}</div>
+                              </div>
+                            </div>
+                          ) : previewData ? (
+                            <div>
+                              <div className="px-3 py-1.5 flex items-center justify-between text-[10px] text-muted-foreground bg-muted/10 border-b">
+                                <span>{previewData.rowCount} row{previewData.rowCount !== 1 ? "s" : ""} · {previewData.columns.length} column{previewData.columns.length !== 1 ? "s" : ""}</span>
+                                <span className="font-mono uppercase">{displayLake.destinationDbType || "postgresql"} destination</span>
+                              </div>
+                              {previewData.rows.length === 0 ? (
+                                <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                                  Table is empty — no rows found.
+                                </div>
+                              ) : (
+                                <ScrollArea className="w-full max-h-64">
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-xs min-w-max">
+                                      <thead>
+                                        <tr className="border-b bg-muted/20 sticky top-0">
+                                          {previewData.columns.map((col) => (
+                                            <th key={col} className="text-left px-3 py-1.5 font-medium text-muted-foreground whitespace-nowrap font-mono">
+                                              {col}
+                                            </th>
+                                          ))}
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {previewData.rows.map((row, ri) => (
+                                          <tr key={ri} className="border-b last:border-0 hover:bg-muted/10 transition-colors" data-testid={`preview-row-${ri}`}>
+                                            {previewData.columns.map((col) => {
+                                              const val = row[col];
+                                              const display = val === null || val === undefined ? <span className="italic opacity-30">null</span> : String(val);
+                                              return (
+                                                <td key={col} className="px-3 py-1.5 whitespace-nowrap max-w-[200px] truncate text-muted-foreground">
+                                                  {display}
+                                                </td>
+                                              );
+                                            })}
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </ScrollArea>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Column listing for all tables */}
+              {!previewTable && (
+                <div className="text-xs text-muted-foreground text-center py-2">
+                  Click a table above to preview its data from the destination database.
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Repository Detail Sheet ────────────────────────────────────────────────────
 function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () => void }) {
   const [activeTab, setActiveTab] = useState("schema");
@@ -1556,12 +1778,15 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
         </SheetHeader>
         <ScrollArea className="flex-1">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full">
-            <TabsList className="mb-4" data-testid="tabs-repo-detail">
+            <TabsList className="mb-4 flex-wrap h-auto gap-1" data-testid="tabs-repo-detail">
               <TabsTrigger value="schema" data-testid="tab-schema">
                 <Table2 className="w-3.5 h-3.5 mr-1.5" />Schema
               </TabsTrigger>
               <TabsTrigger value="semantic" data-testid="tab-semantic">
                 <Brain className="w-3.5 h-3.5 mr-1.5" />Semantic
+              </TabsTrigger>
+              <TabsTrigger value="lake-data" data-testid="tab-lake-data">
+                <Layers className="w-3.5 h-3.5 mr-1.5" />Lake Data
               </TabsTrigger>
               <TabsTrigger value="connection" data-testid="tab-connection">
                 <Link2 className="w-3.5 h-3.5 mr-1.5" />Connection
@@ -1575,6 +1800,9 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
             </TabsContent>
             <TabsContent value="semantic" className="pr-4">
               <SemanticTab repo={repo} />
+            </TabsContent>
+            <TabsContent value="lake-data" className="pr-4">
+              <LakeDataTab repo={repo} />
             </TabsContent>
             <TabsContent value="connection" className="pr-4">
               <ConnectionTab repo={repo} />
