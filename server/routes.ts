@@ -1262,6 +1262,17 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     return res.status(401).json({ message: "User not found" });
   });
 
+  // ── System: Current outbound IP ───────────────────────────────────────────
+  app.get("/api/system/outbound-ip", requireAdmin, async (_req, res) => {
+    try {
+      const resp = await fetch("https://api.ipify.org?format=json");
+      const data = await resp.json() as { ip: string };
+      res.json({ ip: data.ip });
+    } catch {
+      res.json({ ip: null });
+    }
+  });
+
   // --- Companies ---
   app.get("/api/companies", requireAdmin, async (req, res) => {
     const all = await storage.getCompanies();
@@ -11361,10 +11372,24 @@ function parseMssqlHost(rawHost: string, rawPort: number | string | undefined): 
   return { server: host, port };
 }
 
+/** Parse a SOCKS5 proxy URL: socks5://[user:pass@]host:port */
+function parseSocksProxy(proxyUrl: string): { host: string; port: number; userId?: string; password?: string } | null {
+  try {
+    const url = new URL(proxyUrl);
+    if (!url.protocol.startsWith("socks")) return null;
+    return {
+      host: url.hostname,
+      port: Number(url.port) || 1080,
+      userId: url.username || undefined,
+      password: url.password || undefined,
+    };
+  } catch { return null; }
+}
+
 async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
   const { server, port } = parseMssqlHost(cfg.host || "localhost", cfg.port);
-  // Always use new ConnectionPool() — mssqlLib.connect() uses a global singleton that caches bad config
-  const pool = new mssqlLib.ConnectionPool({
+
+  const poolConfig: Record<string, any> = {
     server,
     port,
     database: cfg.database,
@@ -11377,7 +11402,30 @@ async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<an
     },
     connectionTimeout: 20000,
     requestTimeout: 30000,
-  } as any);
+  };
+
+  // Route through SOCKS5 proxy for a static outbound IP
+  if (cfg.proxyUrl) {
+    const proxy = parseSocksProxy(String(cfg.proxyUrl));
+    if (proxy) {
+      const socksLib = await import("socks");
+      poolConfig.connector = (_opts: any, callback: (err: Error | null, socket?: any) => void) => {
+        socksLib.SocksClient.createConnection(
+          {
+            proxy: { host: proxy.host, port: proxy.port, type: 5, userId: proxy.userId, password: proxy.password },
+            command: "connect",
+            destination: { host: server, port },
+          },
+          (err: Error | null, info: any) => {
+            if (err) return callback(err);
+            callback(null, info?.socket);
+          }
+        );
+      };
+    }
+  }
+
+  const pool = new mssqlLib.ConnectionPool(poolConfig as any);
   await pool.connect();
   try {
     const result = await pool.request().query(query);

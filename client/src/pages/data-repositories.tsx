@@ -669,6 +669,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
     connectionType: "connection_string",
     host: "", port: "5432", database: "", user: "", password: "", ssl: false,
     connectionString: "",
+    proxyUrl: "",
     aiPrompt: "",
   });
   const [showPassword, setShowPassword] = useState(false);
@@ -795,8 +796,8 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
       return toast({ title: "Connection URI is required", variant: "destructive" });
     }
     const connectionConfig = isMongoUri
-      ? { connectionString: form.connectionString.trim() }
-      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
+      ? { connectionString: form.connectionString.trim(), ...(form.proxyUrl ? { proxyUrl: form.proxyUrl.trim() } : {}) }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl, ...(form.proxyUrl ? { proxyUrl: form.proxyUrl.trim() } : {}) };
     createMutation.mutate({
       name: form.name.trim(),
       description: form.description.trim(),
@@ -1121,6 +1122,15 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                           <Label htmlFor="ssl-toggle">Enable SSL / TLS</Label>
                         </div>
                       )}
+                      <div className="space-y-1.5 col-span-2">
+                        <Label>SOCKS5 Proxy URL <span className="text-muted-foreground text-xs font-normal">(optional — for a fixed outbound IP)</span></Label>
+                        <Input
+                          data-testid="input-proxy-url"
+                          placeholder="socks5://user:pass@proxy.host:1080"
+                          value={form.proxyUrl}
+                          onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1344,15 +1354,20 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
     password: cfg.password || "",
     ssl: cfg.ssl ?? false,
     connectionString: cfg.connectionString || "",
+    proxyUrl: cfg.proxyUrl || "",
   });
   const [showPw, setShowPw] = useState(false);
 
+  const buildConnCfg = () => {
+    const proxy = form.proxyUrl.trim() ? { proxyUrl: form.proxyUrl.trim() } : {};
+    return (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
+      ? { connectionString: form.connectionString.trim(), ...proxy }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl, ...proxy };
+  };
+
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const connectionConfig = (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
-        ? { connectionString: form.connectionString.trim() }
-        : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
-      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig });
+      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig: buildConnCfg() });
       return res.json();
     },
     onSuccess: () => {
@@ -1364,10 +1379,7 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
 
   const testMutation = useMutation({
     mutationFn: async () => {
-      const connectionConfig = (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
-        ? { connectionString: form.connectionString.trim() }
-        : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
-      await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig });
+      await apiRequest("PUT", `/api/data-repositories/${repo.id}`, { connectionConfig: buildConnCfg() });
       const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/test-connection`, {});
       return res.json();
     },
@@ -1495,6 +1507,15 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
               onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
             />
             <Label htmlFor="edit-ssl">Enable SSL / TLS</Label>
+          </div>
+          <div className="space-y-1.5 col-span-2">
+            <Label>SOCKS5 Proxy URL <span className="text-muted-foreground text-xs font-normal">(optional — for a fixed outbound IP)</span></Label>
+            <Input
+              data-testid="input-edit-proxy-url"
+              placeholder="socks5://user:pass@proxy.host:1080"
+              value={form.proxyUrl}
+              onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
+            />
           </div>
         </div>
       )}
@@ -1692,9 +1713,9 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
                       <div key={i} className="text-muted-foreground">
                         <div className="leading-relaxed">{err}</div>
                         {ipMatch && (
-                          <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400">
-                            <strong>Action required:</strong> Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL firewall
-                            (Azure Portal → SQL Server → Networking → Firewall rules).
+                          <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 space-y-1.5">
+                            <div><strong>Option A — Whitelist:</strong> Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL firewall (Azure Portal → SQL Server → Networking → Firewall rules).</div>
+                            <div><strong>Option B — SOCKS5 proxy (recommended):</strong> Set a SOCKS5 proxy URL in the Data Repository connection settings to route traffic through a fixed IP — no more firewall changes needed.</div>
                           </div>
                         )}
                       </div>
@@ -1715,8 +1736,9 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
                   <div key={i}>
                     <div className="text-muted-foreground">{line}</div>
                     {ipMatch && (
-                      <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 font-medium">
-                        Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL / DB firewall, then click Sync Now.
+                      <div className="mt-1 p-2 rounded bg-amber-500/10 border border-amber-500/20 font-medium space-y-1.5">
+                        <div><strong>Option A — Whitelist:</strong> Add IP <span className="font-mono font-bold">{ipMatch[1]}</span> to your Azure SQL / DB firewall, then click Sync Now.</div>
+                        <div><strong>Option B — SOCKS5 proxy (recommended):</strong> Open the source Data Repository → Connection Settings → set a SOCKS5 proxy URL to route traffic through a fixed static IP permanently.</div>
                       </div>
                     )}
                   </div>
