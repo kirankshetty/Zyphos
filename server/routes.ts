@@ -2344,6 +2344,12 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   "statutoryRequirements": [{ "name": "...", "description": "...", "frequency": "monthly|quarterly|annual", "deadline": "...", "applicability": "...", "penaltyForNonCompliance": "..." }]
 }
 
+IMPORTANT — salaryComponents must cover ALL four categories for the specified country:
+  a) Base earnings (ordinary time) with % of gross
+  b) Country-specific named allowances (e.g. for Australia: Shift Allowance, Tool Allowance, Meal Allowance; for India: HRA, DA, LTA; for USA: Housing/Car Allowance; etc.)
+  c) Variable/performance earnings: Overtime Pay (~5-10%), Commission (~5%), Performance Bonus (~5-10%) with country-appropriate names
+  d) Statutory earning components unique to that country (e.g. Australia: Leave Loading; India: Statutory Bonus; Singapore: AWS)
+
 Be accurate, comprehensive, and use real statutory rates and rules for the specified country.
 Return ONLY the JSON object, no markdown formatting, no code blocks.`;
 
@@ -2410,7 +2416,12 @@ Return a JSON object with exactly these keys:
 Requirements:
 1. **taxStructure**: Include all applicable income tax slabs/brackets with rates, any surcharges, cess, or additional taxes. Use the current/latest tax regime. Include fields: slabs (array of {from, to, rate}), standardDeduction, additionalTaxes (array).
 
-2. **salaryComponents**: Array of salary components typical for this country. Each component should have: {name, type: "earning"|"allowance"|"reimbursement", percentage (of gross/base), isStatutory: boolean, description, taxable: boolean}. Include at minimum: Basic Salary, HRA/Housing (if applicable), Transport/Conveyance, Medical, Special Allowance, and any country-specific components.
+2. **salaryComponents**: Comprehensive list of ALL earning pay component types for ${countryName}. MUST include ALL four categories:
+   a) BASE EARNINGS — core ordinary-time components (e.g. "Base Salary" / "Ordinary Time Earnings") with percentage of gross. Base + fixed allowances should sum to ~100%.
+   b) COUNTRY-SPECIFIC ALLOWANCES — named allowances that exist in ${countryName} law/practice (examples: Australia → Shift Allowance, Tool Allowance, Meal Allowance, Remote Area Allowance; India → HRA, DA, LTA, City Compensatory Allowance; USA → Housing Allowance, Car Allowance; UAE → Housing Allowance, Transport Allowance; UK → London Weighting, Car Allowance; Singapore → Transport Allowance, AWS). Use realistic percentages.
+   c) VARIABLE / PERFORMANCE EARNINGS — include at least: "Overtime Pay" (typical 5–10% of gross, type "earning"), "Commission" (5%, type "earning"), "Performance Bonus" (5–10%, type "earning"). Use country-appropriate naming.
+   d) STATUTORY EARNING COMPONENTS unique to ${countryName} (examples: Australia → Leave Loading at ~2% gross; India → Statutory Bonus ~8.33% of basic; Singapore → Annual Wage Supplement).
+   Each item: {name, type: "earning"|"allowance"|"reimbursement", percentage: <number>, isStatutory: boolean, description, taxable: boolean}.
 
 3. **deductions**: Array of statutory and common deductions. Each: {name, type: "statutory"|"voluntary", calculationMethod: "percentage"|"fixed"|"slab", rate (if percentage), maxLimit (if applicable), employeeContribution: number, employerContribution: number, description}. Include social security, pension, insurance, and any country-specific statutory deductions.
 
@@ -2605,6 +2616,40 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
     };
   }
 
+  /** Fetch country-specific earning components from AI when the stored config has sparse components */
+  async function enrichSalaryComponents(config: any, openaiClient: any): Promise<any[]> {
+    const existingEarnings = (Array.isArray(config.salaryComponents) ? config.salaryComponents : [])
+      .filter((c: any) => c.name && typeof c.percentage === "number" && c.percentage > 0);
+    // If already has 4+ earning components, no enrichment needed
+    if (existingEarnings.length >= 4) return config.salaryComponents as any[];
+
+    const enrichPrompt = `You are an expert payroll consultant. Return ONLY a JSON array of earning pay components for ${config.countryName} (${config.countryCode}).
+
+REQUIREMENTS — include ALL four categories:
+1. BASE EARNINGS: "Ordinary Time Earnings" or "Base Salary" as the main component (largest %).
+2. COUNTRY-SPECIFIC ALLOWANCES: at least 3 named allowances specific to ${config.countryName} (e.g. for Australia: Shift Allowance, Meal Allowance, Tool Allowance; for India: HRA, DA, LTA; for USA: Housing Allowance, Car Allowance; for UAE: Housing Allowance, Transport Allowance; for UK: London Weighting, Car Allowance; etc.)
+3. VARIABLE/PERFORMANCE EARNINGS: Overtime Pay, Commission, Performance Bonus — with ${config.countryName}-appropriate names and typical percentages (5–10% each).
+4. STATUTORY EARNING COMPONENTS unique to ${config.countryName} (e.g. Australia: Leave Loading; India: Statutory Bonus; Singapore: Annual Wage Supplement; New Zealand: Holiday Pay Loading).
+
+Each component: {"name":"...","type":"earning|allowance|reimbursement","percentage":<number>,"isStatutory":false,"description":"...","taxable":true}
+
+The base + fixed allowances should sum to approximately 100. Variable components (overtime, commission, bonus) can be listed additionally.
+Return ONLY the JSON array, no markdown, no code blocks.`;
+
+    const resp = await openaiClient.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: enrichPrompt }],
+      max_tokens: 1500,
+    });
+    const raw = resp.choices[0]?.message?.content?.trim() || "[]";
+    try {
+      const cleaned = raw.replace(/^```(?:json)?\n?/g, "").replace(/\n?```$/g, "");
+      const components = JSON.parse(cleaned);
+      if (Array.isArray(components) && components.length > 0) return components;
+    } catch { /* fall through */ }
+    return config.salaryComponents as any[] || [];
+  }
+
   app.post("/api/country-payroll/calculate-salary", requireAdmin, async (req, res) => {
     try {
       const { countryId, grossSalary, payFrequency } = req.body;
@@ -2622,24 +2667,30 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
       }
 
       const freq = payFrequency || config.payFrequency || "monthly";
+      const openaiClient = getOpenAIClient();
 
-      // Primary: deterministic calculation from stored config data
+      // Enrich sparse salary components with country-specific earning types
+      const enrichedComponents = await enrichSalaryComponents(config, openaiClient);
+      const enrichedConfig = { ...config, salaryComponents: enrichedComponents };
+
+      // Primary: deterministic calculation from (potentially enriched) config data
       try {
-        const result = computeSalaryDeterministic(config, numericGross, freq);
+        const result = computeSalaryDeterministic(enrichedConfig, numericGross, freq);
         return res.json(result);
       } catch (detErr: any) {
         // Fallback: AI-powered calculation if deterministic fails
       }
 
-      const openaiClient = getOpenAIClient();
-
       const prompt = `You are an expert payroll calculator for ${config.countryName} (${config.countryCode}).
 Calculate a complete salary breakdown for gross salary ${numericGross} ${config.currency} (${freq}).
 
+Country-Specific Earning Components (MUST use these — they are specific to ${config.countryName}):
+${JSON.stringify(enrichedComponents)}
+
 Tax Structure: ${JSON.stringify(config.taxStructure)}
-Salary Components: ${JSON.stringify(config.salaryComponents)}
 Deductions: ${JSON.stringify(config.deductions)}
 
+Return earnings that reflect ${config.countryName}-specific pay components (base salary, named allowances, overtime, commission, bonuses, statutory components).
 Return ONLY valid JSON (no markdown):
 {"summary":{"grossSalary":0,"totalEarnings":0,"totalDeductions":0,"totalTax":0,"netSalary":0,"employerCost":0,"currency":"${config.currency}","payFrequency":"${freq}"},"earnings":[{"name":"","amount":0,"type":"","taxable":true}],"employeeDeductions":[{"name":"","amount":0,"type":""}],"employerContributions":[{"name":"","amount":0}],"taxBreakdown":[{"description":"","amount":0}],"annualProjection":{"grossAnnual":0,"netAnnual":0,"totalTaxAnnual":0,"totalDeductionsAnnual":0}}`;
 
