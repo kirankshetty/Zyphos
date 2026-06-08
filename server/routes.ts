@@ -2616,24 +2616,55 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
     };
   }
 
-  /** Fetch country-specific earning components from AI when the stored config has sparse components */
+  /** Determine if stored salary components are country-appropriate or generic/mismatched */
+  function needsComponentEnrichment(config: any): boolean {
+    const stored: any[] = Array.isArray(config.salaryComponents) ? config.salaryComponents : [];
+    const withPct = stored.filter((c: any) => c.name && typeof c.percentage === "number" && c.percentage > 0);
+    if (withPct.length === 0) return true;
+
+    const names = withPct.map((c: any) => (c.name as string).toLowerCase());
+    const code = (config.countryCode || "").toUpperCase();
+
+    // India-specific component names that should NOT appear in other countries
+    const indiaSpecific = ["hra", "house rent allowance", "dearness allowance", " da ", "lta", "leave travel"];
+    const hasIndiaSpecific = indiaSpecific.some(term => names.some(n => n.includes(term)));
+    if (hasIndiaSpecific && code !== "IN") return true;
+
+    // Require at least one recognisably country-appropriate component for the selected country
+    const auTerms = ["ordinary time", "leave loading", "penalty", "award rate", "shift allowance"];
+    const usTerms = ["federal", "fica", "401", "social security", "state tax"];
+    const ukTerms = ["national insurance", "london weighting", "statutory sick"];
+    const aeTerms = ["basic pay", "housing allowance", "transport allowance"];
+    const sgTerms = ["aws", "annual wage supplement", "cpf"];
+
+    const countryTermMap: Record<string, string[]> = {
+      AU: auTerms, US: usTerms, GB: ukTerms, AE: aeTerms, SG: sgTerms,
+    };
+    const expectedTerms = countryTermMap[code];
+    if (expectedTerms) {
+      const hasCountryTerm = expectedTerms.some(term => names.some(n => n.includes(term)));
+      if (!hasCountryTerm) return true;
+    }
+
+    return false;
+  }
+
+  /** Generate country-specific earning components from AI for salary calculation display */
   async function enrichSalaryComponents(config: any, openaiClient: any): Promise<any[]> {
-    const existingEarnings = (Array.isArray(config.salaryComponents) ? config.salaryComponents : [])
-      .filter((c: any) => c.name && typeof c.percentage === "number" && c.percentage > 0);
-    // If already has 4+ earning components, no enrichment needed
-    if (existingEarnings.length >= 4) return config.salaryComponents as any[];
+    if (!needsComponentEnrichment(config)) return config.salaryComponents as any[];
 
     const enrichPrompt = `You are an expert payroll consultant. Return ONLY a JSON array of earning pay components for ${config.countryName} (${config.countryCode}).
 
 REQUIREMENTS — include ALL four categories:
-1. BASE EARNINGS: "Ordinary Time Earnings" or "Base Salary" as the main component (largest %).
-2. COUNTRY-SPECIFIC ALLOWANCES: at least 3 named allowances specific to ${config.countryName} (e.g. for Australia: Shift Allowance, Meal Allowance, Tool Allowance; for India: HRA, DA, LTA; for USA: Housing Allowance, Car Allowance; for UAE: Housing Allowance, Transport Allowance; for UK: London Weighting, Car Allowance; etc.)
-3. VARIABLE/PERFORMANCE EARNINGS: Overtime Pay, Commission, Performance Bonus — with ${config.countryName}-appropriate names and typical percentages (5–10% each).
-4. STATUTORY EARNING COMPONENTS unique to ${config.countryName} (e.g. Australia: Leave Loading; India: Statutory Bonus; Singapore: Annual Wage Supplement; New Zealand: Holiday Pay Loading).
+1. BASE EARNINGS: the primary ordinary-time component for ${config.countryName} (e.g. Australia: "Ordinary Time Earnings"; India: "Basic Salary"; USA: "Base Salary"; UAE: "Basic Pay"). This should be the largest single component (~50-60% of gross).
+2. COUNTRY-SPECIFIC ALLOWANCES: at least 3 named allowances that are legally or commonly used in ${config.countryName} (examples — Australia: Shift Allowance, Meal Allowance, Tool Allowance, Remote Area Allowance; India: HRA, Dearness Allowance, LTA, City Compensatory Allowance; USA: Housing Allowance, Car Allowance, Cellphone Allowance; UAE: Housing Allowance, Transport Allowance, Children Education Allowance; UK: London Weighting, Car Allowance; Singapore: Transport Allowance, Handphone Allowance). Use REAL names from ${config.countryName} payroll practice.
+3. VARIABLE / PERFORMANCE EARNINGS: include Overtime Pay (${config.countryName} name, ~7% of gross), Commission (~5%), Performance Bonus (~5%). Use ${config.countryName}-appropriate terminology (e.g. Australia uses "Overtime" under Fair Work Act, Singapore uses "Overtime Pay" under MOM rules).
+4. STATUTORY EARNING COMPONENTS unique to ${config.countryName}: e.g. Australia → Leave Loading (17.5% of ordinary time ≈ 2% of gross, isStatutory:true); India → Statutory Bonus (8.33%, isStatutory:true); Singapore → Annual Wage Supplement (AWS, isStatutory:true); NZ → Holiday Pay Loading (8%); UK → nothing statutory in earnings.
 
-Each component: {"name":"...","type":"earning|allowance|reimbursement","percentage":<number>,"isStatutory":false,"description":"...","taxable":true}
+Each item must be: {"name":"<country-appropriate name>","type":"earning|allowance|reimbursement","percentage":<positive number>,"isStatutory":false,"description":"<brief>","taxable":true|false}
 
-The base + fixed allowances should sum to approximately 100. Variable components (overtime, commission, bonus) can be listed additionally.
+Do NOT include components from other countries (e.g. do NOT include HRA or Dearness Allowance for Australia; do NOT include Leave Loading for India).
+Base + fixed allowances should sum to ~100. Variable components add on top.
 Return ONLY the JSON array, no markdown, no code blocks.`;
 
     const resp = await openaiClient.chat.completions.create({
