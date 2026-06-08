@@ -2,7 +2,9 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
-import { startScheduler } from './scheduler';
+import { startScheduler } from "./scheduler";
+import { initJobQueue, startJobWorker } from "./job-queue";
+import { generalApiLimiter } from "./rate-limit";
 
 const app = express();
 const httpServer = createServer(app);
@@ -21,6 +23,10 @@ export function log(message: string, source = "express") {
 app.use(express.json({ limit: "20mb" }));
 app.use(express.urlencoded({ extended: false }));
 
+// General API rate limit: 300 req / min per IP (req 4, 10)
+app.use(generalApiLimiter);
+
+// ── Request Logging ────────────────────────────────────────────────────────────
 const SENSITIVE_PATHS = [
   "/api/employees",
   "/api/payroll",
@@ -50,13 +56,18 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  // Initialize PostgreSQL job queue table + critical DB indexes (req 2, 7)
+  await initJobQueue();
+
   await registerRoutes(httpServer, app);
+
+  // Start the async job worker (req 2, 3)
+  startJobWorker();
   startScheduler();
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
 
-    // Build a human-readable message — prefer the error's own message over the generic fallback
     const isRateLimit = status === 429 || String(err?.code).includes("rate_limit") || String(err?.message).toLowerCase().includes("rate limit");
     const message = isRateLimit
       ? "AI rate limit reached. Please wait a moment and try again."

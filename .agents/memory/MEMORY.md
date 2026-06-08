@@ -1,3 +1,4 @@
 - [Semantic Layer Generation](semantic-layer.md) — generate-semantic-layer must wrap entire handler in try-catch; limit to 60 FK-rich tables; safeStr guards prevent Zod failures on null AI fields
 - [MSSQL SOCKS5 proxy](mssql-socks5-proxy.md) — use tedious `connector` callback + `socks` pkg to tunnel through SOCKS5; proxyUrl stored in connectionConfig jsonb
 - [Data Lake sync errors](data-lake-sync-errors.md) — Azure SQL firewall blocks Replit IP; sync errors surface IP address in errorMessage; queryMsSqlDb receives full cfg including proxyUrl
+- [Scalability infrastructure](scalability-infra.md) — 15-point infra: PG job queue, rate-limit tiers, DB pool limits, 15 indexes, in-memory cache, async orchestration, parallel step groups, pagination.

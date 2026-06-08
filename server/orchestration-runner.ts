@@ -174,93 +174,79 @@ export async function executeOrchestration(
 
   const platformData = await buildPlatformData();
 
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i];
+  // ── Parallel execution support (req 9) ────────────────────────────────────
+  // Steps with the same non-null `parallelGroup` string run concurrently.
+  // All other steps (no group, or solo) execute sequentially as before.
+  // This lets workflow designers mark independent AI steps to run at the same
+  // time, dramatically reducing total latency.
+  function groupConsecutiveParallel(steps: any[]): Array<{ parallel: boolean; items: any[]; indices: number[] }> {
+    const groups: Array<{ parallel: boolean; items: any[]; indices: number[] }> = [];
+    let i = 0;
+    while (i < steps.length) {
+      const group = steps[i].parallelGroup;
+      if (group) {
+        const items: any[] = [];
+        const indices: number[] = [];
+        while (i < steps.length && steps[i].parallelGroup === group) {
+          items.push(steps[i]);
+          indices.push(i);
+          i++;
+        }
+        groups.push({ parallel: true, items, indices });
+      } else {
+        groups.push({ parallel: false, items: [steps[i]], indices: [i] });
+        i++;
+      }
+    }
+    return groups;
+  }
+
+  async function executeOneStep(step: any, i: number): Promise<any> {
     const stepType: string = step.stepType || "agent";
 
     if (stepType === "orchestration") {
       const targetId = step.workflowId || step.serviceConfig?.orchestrationId;
-      if (!targetId) {
-        results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "No workflowId for orchestration step" });
-        continue;
-      }
-
+      if (!targetId) return { step: step.name, stepIndex: i, status: "skipped", reason: "No workflowId for orchestration step" };
       const stepLog = await storage.createAiExecutionLog({
-        agentId: null as any,
-        workflowId: wf.id,
-        agentName: `Sub-Orchestration: ${step.name}`,
-        module: "orchestrator",
-        action: step.action || "sub-orchestrate",
-        status: "running",
-        input: { targetWorkflowId: targetId, prompt: step.input?.prompt || "" },
-        triggeredBy: "workflow",
-        parentLogId: masterLog.id,
-        stepIndex: i,
+        agentId: null as any, workflowId: wf.id, agentName: `Sub-Orchestration: ${step.name}`,
+        module: "orchestrator", action: step.action || "sub-orchestrate", status: "running",
+        input: { targetWorkflowId: targetId }, triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
       } as any);
-
       log(`Step ${i + 1}/${steps.length}: [ORCHESTRATION] ${step.name} → ${targetId}`);
       try {
         const subResult = await executeOrchestration(targetId, "workflow", masterLog.id);
         stepOutputs[step.name] = subResult;
-        await storage.updateAiExecutionLog(stepLog.id, {
-          status: "completed",
-          output: { subOrchestrationStatus: subResult.overallStatus, masterLogId: subResult.masterLogId },
-          durationMs: 0,
-          completedAt: new Date(),
-        } as any);
-        results.push({ step: step.name, stepIndex: i, status: "completed", output: subResult, type: "orchestration" });
+        await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output: { subOrchestrationStatus: subResult.overallStatus }, durationMs: 0, completedAt: new Date() } as any);
+        return { step: step.name, stepIndex: i, status: "completed", output: subResult, type: "orchestration" };
       } catch (err: any) {
-        await storage.updateAiExecutionLog(stepLog.id, {
-          status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date(),
-        } as any);
-        results.push({ step: step.name, stepIndex: i, status: "failed", error: err.message, type: "orchestration" });
-        if (step.stopOnError && errorEscalation !== "skip") break;
+        await storage.updateAiExecutionLog(stepLog.id, { status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date() } as any);
+        return { step: step.name, stepIndex: i, status: "failed", error: err.message, type: "orchestration" };
       }
-      continue;
     }
 
     if (stepType === "service") {
       const stepLog = await storage.createAiExecutionLog({
-        agentId: null as any,
-        workflowId: wf.id,
-        agentName: `Service: ${step.serviceType || step.name}`,
-        module: "orchestrator",
-        action: step.action || "service-call",
-        status: "running",
+        agentId: null as any, workflowId: wf.id, agentName: `Service: ${step.serviceType || step.name}`,
+        module: "orchestrator", action: step.action || "service-call", status: "running",
         input: { serviceType: step.serviceType, serviceConfig: step.serviceConfig },
-        triggeredBy: "workflow",
-        parentLogId: masterLog.id,
-        stepIndex: i,
+        triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
       } as any);
-
       log(`Step ${i + 1}/${steps.length}: [SERVICE] ${step.name} (${step.serviceType})`);
       try {
         const { output, durationMs } = await executeServiceStep(step, stepOutputs, masterLog.id, wf.id, triggeredBy);
         stepOutputs[step.name] = output;
-        await storage.updateAiExecutionLog(stepLog.id, {
-          status: "completed", output, durationMs, completedAt: new Date(),
-        } as any);
-        results.push({ step: step.name, stepIndex: i, status: "completed", output, durationMs, type: "service" });
+        await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output, durationMs, completedAt: new Date() } as any);
+        return { step: step.name, stepIndex: i, status: "completed", output, durationMs, type: "service" };
       } catch (err: any) {
-        await storage.updateAiExecutionLog(stepLog.id, {
-          status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date(),
-        } as any);
-        results.push({ step: step.name, stepIndex: i, status: "failed", error: err.message, type: "service" });
-        if (step.stopOnError && errorEscalation !== "skip") break;
+        await storage.updateAiExecutionLog(stepLog.id, { status: "failed", errorMessage: err.message, durationMs: 0, completedAt: new Date() } as any);
+        return { step: step.name, stepIndex: i, status: "failed", error: err.message, type: "service" };
       }
-      continue;
     }
 
     // Default: agent step
-    if (!step.agentId) {
-      results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "No agent assigned" });
-      continue;
-    }
+    if (!step.agentId) return { step: step.name, stepIndex: i, status: "skipped", reason: "No agent assigned" };
     const agent = await storage.getAiAgent(step.agentId);
-    if (!agent || !agent.isActive) {
-      results.push({ step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive" });
-      continue;
-    }
+    if (!agent || !agent.isActive) return { step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive" };
 
     const previousOutputsSummary = Object.keys(stepOutputs).length > 0
       ? `\n\nOutputs from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`
@@ -270,36 +256,40 @@ export async function executeOrchestration(
     const stepRetries = step.retryOnFailure ? maxRetries : 0;
 
     const stepLog = await storage.createAiExecutionLog({
-      agentId: agent.id,
-      workflowId: wf.id,
-      agentName: agent.name,
-      module: agent.module,
-      action: step.action || "execute",
-      status: "running",
-      input: { prompt: stepPrompt },
-      triggeredBy: "workflow",
-      parentLogId: masterLog.id,
-      stepIndex: i,
+      agentId: agent.id, workflowId: wf.id, agentName: agent.name, module: agent.module,
+      action: step.action || "execute", status: "running", input: { prompt: stepPrompt },
+      triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
     } as any);
 
-    log(`Step ${i + 1}/${steps.length}: [AGENT] ${step.name} (${agent.name})`);
-
+    log(`Step ${i + 1}/${steps.length}: [AGENT] ${step.name} (${agent.name})${step.parallelGroup ? ` [parallel:${step.parallelGroup}]` : ""}`);
     try {
       const { output, durationMs, retryCount } = await executeStepWithRetry(agent, fullPrompt, stepRetries);
       stepOutputs[step.name] = output;
-      await storage.updateAiExecutionLog(stepLog.id, {
-        status: "completed", output, durationMs, completedAt: new Date(),
-        state: { accumulatedOutputs: { ...stepOutputs } },
-      } as any);
-      results.push({ step: step.name, stepIndex: i, status: "completed", output, durationMs, retryCount, type: "agent" });
+      await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output, durationMs, completedAt: new Date(), state: { accumulatedOutputs: { ...stepOutputs } } } as any);
       log(`  Step ${i + 1} completed in ${durationMs}ms`);
+      return { step: step.name, stepIndex: i, status: "completed", output, durationMs, retryCount, type: "agent" };
     } catch (error: any) {
-      await storage.updateAiExecutionLog(stepLog.id, {
-        status: "failed", errorMessage: error.message, durationMs: 0, completedAt: new Date(),
-      } as any);
-      results.push({ step: step.name, stepIndex: i, status: "failed", error: error.message, type: "agent" });
+      await storage.updateAiExecutionLog(stepLog.id, { status: "failed", errorMessage: error.message, durationMs: 0, completedAt: new Date() } as any);
       log(`  Step ${i + 1} FAILED: ${error.message}`);
-      if (step.stopOnError && errorEscalation !== "skip") break;
+      return { step: step.name, stepIndex: i, status: "failed", error: error.message, type: "agent" };
+    }
+  }
+
+  // Execute step groups — sequential groups run one-at-a-time,
+  // parallel groups (same parallelGroup label) fan out with Promise.all (req 9)
+  const stepGroups = groupConsecutiveParallel(steps);
+  for (const group of stepGroups) {
+    if (group.parallel) {
+      log(`Parallel group [${steps[group.indices[0]].parallelGroup}]: running ${group.items.length} steps concurrently`);
+      const groupResults = await Promise.all(group.items.map((step, gi) => executeOneStep(step, group.indices[gi])));
+      for (const r of groupResults) {
+        results.push(r);
+        if (r.status === "failed" && errorEscalation !== "skip") break;
+      }
+    } else {
+      const result = await executeOneStep(group.items[0], group.indices[0]);
+      results.push(result);
+      if (result.status === "failed" && (group.items[0].stopOnError) && errorEscalation !== "skip") break;
     }
   }
 

@@ -10,6 +10,9 @@ import path from "path";
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
+import { cacheGet, cacheSet, cacheDel } from "./cache";
+import { enqueueJob, getJob, hasRunningOrchestration } from "./job-queue";
+import { aiApiLimiter, orchestrationLimiter } from "./rate-limit";
 import {
   loginSchema, insertEmployeeSchema, insertLeaveRequestSchema,
   insertAttendanceSchema, insertJobPostingSchema,
@@ -650,10 +653,14 @@ export async function registerRoutes(
       store: new PgSession({
         pool: pool,
         createTableIfMissing: true,
+        // Prune expired sessions every 15 min — prevents table bloat (req 12)
+        pruneSessionInterval: 900,
       }),
       secret: process.env.SESSION_SECRET!,
       resave: false,
       saveUninitialized: false,
+      // Rolling: reset cookie TTL on every active request (req 12, 13)
+      rolling: true,
       cookie: {
         maxAge: 24 * 60 * 60 * 1000,
         httpOnly: true,
@@ -662,6 +669,15 @@ export async function registerRoutes(
       },
     })
   );
+
+  // Session audit middleware — records session creation so there is a trail (req 12)
+  app.use((req: any, _res: Response, next: NextFunction) => {
+    if (req.session && req.session.userId && !(req.session as any)._audited) {
+      (req.session as any)._audited = true;
+      (req.session as any)._createdAt = new Date().toISOString();
+    }
+    next();
+  });
 
   await seedDatabase();
 
@@ -770,7 +786,7 @@ export async function registerRoutes(
   });
 
   // --- AI: Generate prompt text helper (conversational, multi-turn) ---
-  app.post("/api/ai/generate-prompt", requireAdmin, async (req, res) => {
+  app.post("/api/ai/generate-prompt", requireAdmin, aiApiLimiter, async (req, res) => {
     const { type, instruction, context, history } = req.body as {
       type?: string; instruction?: string; context?: string;
       history?: Array<{ role: string; content: string }>;
@@ -1748,6 +1764,14 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   app.get("/api/employees", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const emps = await storage.getEmployees(companyId);
+    // Pagination support (req 8): ?page=1&limit=50
+    // Default returns all records (backwards-compatible); pass page+limit to paginate.
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      const start = (page - 1) * limit;
+      return res.json({ data: emps.slice(start, start + limit), total: emps.length, page, limit, pages: Math.ceil(emps.length / limit) });
+    }
     res.json(emps);
   });
 
@@ -2318,7 +2342,7 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
     res.json({ message: "Deleted" });
   });
 
-  app.post("/api/country-payroll/generate-from-prompt", requireAdmin, async (req, res) => {
+  app.post("/api/country-payroll/generate-from-prompt", requireAdmin, aiApiLimiter, async (req, res) => {
     try {
       const { prompt, documentContent } = req.body;
       if (!prompt && !documentContent) {
@@ -2394,7 +2418,7 @@ Return ONLY the JSON object, no markdown formatting, no code blocks.`;
     }
   });
 
-  app.post("/api/country-payroll/generate-engine", requireAdmin, async (req, res) => {
+  app.post("/api/country-payroll/generate-engine", requireAdmin, aiApiLimiter, async (req, res) => {
     try {
       const { countryCode, countryName, currency, payFrequency } = req.body;
       if (!countryCode || !countryName) {
@@ -3572,7 +3596,7 @@ Ticket Details:
     return lines.filter(Boolean).join("\n");
   }
 
-  app.post("/api/custom-pages/generate", requireAdmin, async (req, res) => {
+  app.post("/api/custom-pages/generate", requireAdmin, aiApiLimiter, async (req, res) => {
     const { prompt, pageType, imageBase64, figmaUrl } = req.body;
     if (!prompt && !imageBase64 && !figmaUrl) return res.status(400).json({ message: "Prompt, image, or Figma URL is required" });
 
@@ -4886,7 +4910,7 @@ RULES:
   });
 
   // ── App Builder — Modify existing agent system prompt with AI ──────────────
-  app.post("/api/ai-agents/:id/modify-with-ai", requireAdmin, async (req, res) => {
+  app.post("/api/ai-agents/:id/modify-with-ai", requireAdmin, aiApiLimiter, async (req, res) => {
     const { instruction } = req.body;
     if (!instruction) return res.status(400).json({ message: "instruction is required" });
 
@@ -5175,7 +5199,7 @@ RULES:
     res.json(agent);
   });
 
-  app.post("/api/ai-agents/generate", requireAdmin, async (req, res) => {
+  app.post("/api/ai-agents/generate", requireAdmin, aiApiLimiter, async (req, res) => {
     const { prompt, module } = req.body;
     if (!prompt || !module) return res.status(400).json({ message: "Prompt and module are required" });
 
@@ -5264,7 +5288,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
     res.json({ message: "Deleted" });
   });
 
-  app.post("/api/ai-agents/:id/execute", requireAdmin, async (req, res) => {
+  app.post("/api/ai-agents/:id/execute", requireAdmin, aiApiLimiter, async (req, res) => {
     const agent = await storage.getAiAgent(req.params.id);
     if (!agent) return res.status(404).json({ message: "Agent not found" });
     if (!agent.isActive) return res.status(400).json({ message: "Agent is inactive" });
@@ -5319,7 +5343,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
   });
 
   // Agent execute with file upload (for page-bound file-import actions)
-  app.post("/api/ai-agents/:id/execute-file", requireAdmin, importUpload.single("file"), async (req, res) => {
+  app.post("/api/ai-agents/:id/execute-file", requireAdmin, aiApiLimiter, importUpload.single("file"), async (req, res) => {
     const agent = await storage.getAiAgent(req.params.id);
     if (!agent) return res.status(404).json({ message: "Agent not found" });
     if (!agent.isActive) return res.status(400).json({ message: "Agent is inactive" });
@@ -5986,7 +6010,7 @@ Rules:
 
   // --- AI Orchestrator Workflows ---
 
-  app.post("/api/ai-workflows/generate", requireAdmin, async (req, res) => {
+  app.post("/api/ai-workflows/generate", requireAdmin, aiApiLimiter, async (req, res) => {
     const { prompt } = req.body;
     if (!prompt) return res.status(400).json({ message: "Prompt is required" });
 
@@ -6271,7 +6295,7 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
     throw lastError;
   }
 
-  app.post("/api/ai-workflows/:id/execute", requireAdmin, async (req, res) => {
+  app.post("/api/ai-workflows/:id/execute", requireAdmin, orchestrationLimiter, async (req, res) => {
     const wf = await storage.getAiWorkflow(req.params.id);
     if (!wf) return res.status(404).json({ message: "Workflow not found" });
     if (!wf.isActive) return res.status(400).json({ message: "Workflow is inactive" });
@@ -6284,18 +6308,23 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
       }
     }
 
+    // Concurrency guard — prevent orchestration spam per user (req 14)
+    const triggeredByKey = `user:${req.session.userId || "anon"}`;
+    const alreadyRunning = await hasRunningOrchestration(triggeredByKey);
+    if (alreadyRunning) {
+      return res.status(429).json({ message: "You already have an orchestration running. Please wait for it to complete before starting another." });
+    }
+
     const orchestrationType = (wf as any).orchestrationType || "sequential";
     const supervisorConfig = (wf as any).supervisorConfig || {};
     const steps = (wf.steps as any[]) || [];
-    const results: any[] = [];
-    const stepOutputs: Record<string, any> = {};
-    const platformData = await buildPlatformData();
 
     const maxRetries = supervisorConfig.maxRetries ?? 2;
     const humanReviewThreshold = supervisorConfig.humanReviewThreshold || "none";
     const errorEscalation = supervisorConfig.errorEscalation || "stop";
     const autoDecompose = supervisorConfig.autoDecompose || false;
 
+    // Create master log immediately so callers can track progress (req 3)
     const masterLog = await storage.createAiExecutionLog({
       agentId: null as any,
       workflowId: wf.id,
@@ -6306,6 +6335,21 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
       input: { orchestrationType, stepCount: steps.length, config: supervisorConfig },
       triggeredBy: "workflow",
     });
+
+    // ── NON-BLOCKING RESPONSE (req 3, 4) ──────────────────────────────────────
+    // Return immediately so the HTTP connection is freed. The heavy AI work
+    // continues asynchronously. The client polls GET /api/ai-execution-logs
+    // or uses masterLogId to track status.
+    res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, status: "running", message: "Orchestration started asynchronously. Poll masterLogId for status." });
+
+    // Also enqueue in background_jobs for durability and monitoring (req 2)
+    enqueueJob("orchestration", { workflowId: wf.id, triggeredBy: triggeredByKey }, triggeredByKey).catch(() => {});
+
+    // ── Background execution ──────────────────────────────────────────────────
+    (async () => {
+    const results: any[] = [];
+    const stepOutputs: Record<string, any> = {};
+    const platformData = await buildPlatformData();
 
     if (orchestrationType === "supervisor" && autoDecompose && steps.length > 0) {
       const firstAgent = await storage.getAiAgent(steps[0]?.agentId);
@@ -6504,14 +6548,28 @@ Provide a consolidated summary with key findings, recommendations, and any items
       durationMs: results.reduce((sum, r) => sum + (r.durationMs || 0), 0),
     } as any);
 
-    const companyId = await getSessionCompanyId(req);
-    if (companyId) {
+    if (companyIdExec) {
       const stepCost = 1.00;
       const totalCost = results.length * stepCost;
-      await deductCredits(companyId, totalCost, `Workflow Execution — "${wf.name}" (${results.length} steps)`, wf.id);
+      await deductCredits(companyIdExec, totalCost, `Workflow Execution — "${wf.name}" (${results.length} steps)`, wf.id);
     }
+    })().catch(async (err: any) => {
+      // If background execution crashes, mark master log as failed
+      try {
+        await storage.updateAiExecutionLog(masterLog.id, {
+          status: "failed",
+          errorMessage: err.message,
+          completedAt: new Date(),
+        } as any);
+      } catch (_) {}
+    });
+  });
 
-    res.json({ workflowId: wf.id, masterLogId: masterLog.id, orchestrationType, results });
+  // Job status endpoint — poll for background job result (req 2, 3)
+  app.get("/api/background-jobs/:id", requireAdmin, async (req, res) => {
+    const job = await getJob(req.params.id);
+    if (!job) return res.status(404).json({ message: "Job not found" });
+    res.json(job);
   });
 
   app.post("/api/ai-execution-logs", requireAdmin, async (req, res) => {
@@ -6657,6 +6715,13 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const logs = await storage.getAiExecutionLogs(companyId);
+    // Pagination support (req 8): ?page=1&limit=50
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      const start = (page - 1) * limit;
+      return res.json({ data: logs.slice(start, start + limit), total: logs.length, page, limit, pages: Math.ceil(logs.length / limit) });
+    }
     res.json(logs);
   });
 
@@ -7334,14 +7399,21 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/my-theme", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.json({});
+    // Cache theme per company — it changes rarely but is fetched on every page load (req 6)
+    const cacheKey = `theme:${companyId}`;
+    const cached = cacheGet<any>(cacheKey);
+    if (cached !== null) return res.json(cached);
     const company = await storage.getCompany(companyId);
-    res.json((company as any)?.themeSettings ?? {});
+    const theme = (company as any)?.themeSettings ?? {};
+    cacheSet(cacheKey, theme, 120_000); // 2 min TTL
+    res.json(theme);
   });
 
   app.patch("/api/my-theme", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const updated = await storage.updateCompany(companyId, { themeSettings: req.body } as any);
+    cacheDel(`theme:${companyId}`); // invalidate on write (req 6)
     res.json((updated as any)?.themeSettings ?? {});
   });
 
@@ -7815,7 +7887,7 @@ Be concise, action-oriented, and confirm resolution clearly.`;
   });
 
   // AI Payroll Command Centre — natural language command executor
-  app.post("/api/payroll-command/execute", requireAuth, async (req, res) => {
+  app.post("/api/payroll-command/execute", requireAuth, aiApiLimiter, async (req, res) => {
     try {
       const companyId = await getSessionCompanyId(req);
       const { command } = req.body;
