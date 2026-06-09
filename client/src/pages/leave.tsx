@@ -15,10 +15,12 @@ export default function LeavePage() {
 
   const { data: requests = [], isLoading: loadingRequests } = useQuery<LeaveRequest[]>({
     queryKey: ["/api/leave-requests"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const statusMutation = useMutation({

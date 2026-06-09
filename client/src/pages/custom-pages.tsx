@@ -566,6 +566,7 @@ export default function CustomPagesPage() {
 
   const { data: allPages = [], isLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
   // Templates is a native system page managed separately — exclude it from Pages admin
   const pages = allPages.filter((p: any) => p.slug !== "native-templates");
@@ -592,10 +593,12 @@ export default function CustomPagesPage() {
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: workflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: ["/api/ai-workflows"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: integrations = [] } = useQuery<Integration[]>({
@@ -604,6 +607,7 @@ export default function CustomPagesPage() {
 
   const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
     queryKey: ["/api/page-sections"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createMutation = useMutation({

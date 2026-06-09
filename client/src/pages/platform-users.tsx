@@ -81,18 +81,22 @@ export default function PlatformUsersPage() {
 
   const { data: users = [], isLoading } = useQuery<SafePlatformUser[]>({
     queryKey: ["/api/platform-users"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: roles = [] } = useQuery<Role[]>({
     queryKey: ["/api/roles"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: companies = [] } = useQuery<Company[]>({
     queryKey: ["/api/companies"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: subCompanies = [] } = useQuery<Company[]>({
     queryKey: ["/api/sub-companies"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createMutation = useMutation({
@@ -656,6 +660,7 @@ function RegistrationsTab() {
     staleTime: 0,
     refetchOnMount: true,
     refetchOnWindowFocus: true,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const patchMutation = useMutation({

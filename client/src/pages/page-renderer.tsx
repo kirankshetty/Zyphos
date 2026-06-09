@@ -52,6 +52,7 @@ function MonthlyAttendanceModal({ employeeId, employeeName, initialMonth, open, 
   const { data: allAttendance = [], refetch } = useQuery<any[]>({
     queryKey: ["/api/attendance"],
     enabled: open,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   // Reset state when a different employee's modal opens
@@ -232,6 +233,7 @@ function EmployeeDataTable({
 }) {
   const { data: employees = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/employees"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const filtered = employees.filter(emp => {
@@ -611,10 +613,12 @@ export default function PageRenderer({ slug }: { slug: string }) {
   const { data: allAttendanceRecords = [] } = useQuery<any[]>({
     queryKey: ["/api/attendance"],
     enabled: isAttendancePage,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
   const { data: allEmployeesForAttendance = [] } = useQuery<any[]>({
     queryKey: ["/api/employees"],
     enabled: isAttendancePage,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: pages = [], isLoading } = useQuery<CustomPage[]>({

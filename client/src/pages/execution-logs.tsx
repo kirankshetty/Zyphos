@@ -101,6 +101,7 @@ export default function ExecutionLogsPage() {
 
   const { data: logs, isLoading } = useQuery<AiExecutionLog[]>({
     queryKey: ["/api/ai-execution-logs"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const filteredLogs = (logs || []).filter((log) => {

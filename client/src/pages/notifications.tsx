@@ -65,6 +65,7 @@ export default function NotificationsPage() {
 
   const { data: notifications = [], isLoading } = useQuery<Notification[]>({
     queryKey: ["/api/notifications"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;

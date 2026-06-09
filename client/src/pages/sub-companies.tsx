@@ -95,6 +95,7 @@ export default function SubCompanies() {
 
   const { data: subCompanies, isLoading } = useQuery<Company[]>({
     queryKey: ["/api/sub-companies"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: parentCompany } = useQuery<Company>({

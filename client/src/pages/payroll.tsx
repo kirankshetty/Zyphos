@@ -11,10 +11,12 @@ import {
 export default function PayrollPage() {
   const { data: records = [], isLoading } = useQuery<PayrollRecord[]>({
     queryKey: ["/api/payroll"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const getEmployee = (id: string) => employees.find(e => e.id === id);

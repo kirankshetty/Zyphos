@@ -2,7 +2,7 @@
 - [MSSQL SOCKS5 proxy](mssql-socks5-proxy.md) — use tedious `connector` callback + `socks` pkg to tunnel through SOCKS5; proxyUrl stored in connectionConfig jsonb
 - [Data Lake sync errors](data-lake-sync-errors.md) — Azure SQL firewall blocks Replit IP; sync errors surface IP address in errorMessage; queryMsSqlDb receives full cfg including proxyUrl
 - [Scalability infrastructure](scalability-infra.md) — 15-point infra: PG job queue, rate-limit tiers, DB pool limits, 15 indexes, in-memory cache, async orchestration, parallel step groups, pagination.
-- [Pagination pattern](pagination-pattern.md) — DB-level LIMIT/OFFSET via *Paginated methods; ?page=N&limit=M opt-in, backwards-compatible full-list default.
+- [Pagination pattern](pagination-pattern.md) — All list endpoints always return bounded {data,total,page,limit,pages}; default limit=50 max=200; DB-level for large tables, paginateArray() for small/medium; frontend useQuery must add select: (res) => Array.isArray(res) ? res : (res?.data ?? []).
 - [Job queue architecture](job-queue-arch.md) — BullMQ when REDIS_URL set; PG polling fallback (5s). startJobWorker() self-skips when Redis detected.
 - [Orchestration parallel execution](orchestration-parallel.md) — All steps Promise.allSettled by default; step.sequential=true opts into chained ordering. stepOutputs capped 2KB.
 - [Cache two-tier](cache-two-tier.md) — Redis Tier 1 (async) when REDIS_URL set; in-process TTL Map Tier 2 always available.

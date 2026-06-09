@@ -33,6 +33,7 @@ export default function EmployeesPage() {
 
   const { data: employees = [], isLoading } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createMutation = useMutation({

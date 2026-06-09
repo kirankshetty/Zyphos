@@ -319,6 +319,7 @@ export default function HelpdeskPage() {
 
   const { data: tickets, isLoading: ticketsLoading } = useQuery<HelpdeskTicket[]>({
     queryKey: ["/api/helpdesk/tickets"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createTicketMutation = useMutation({

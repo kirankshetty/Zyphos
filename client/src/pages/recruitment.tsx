@@ -25,6 +25,7 @@ export default function RecruitmentPage() {
 
   const { data: jobs = [], isLoading } = useQuery<JobPosting[]>({
     queryKey: ["/api/job-postings"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createMutation = useMutation({

@@ -73,10 +73,12 @@ export default function PageSectionsPage() {
 
   const { data: sections = [], isLoading } = useQuery<PageSection[]>({
     queryKey: ["/api/page-sections"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: pages = [] } = useQuery<any[]>({
     queryKey: ["/api/custom-pages"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const filteredSections = useMemo(() => {

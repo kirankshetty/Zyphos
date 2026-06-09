@@ -63,6 +63,7 @@ function InvoicesTab() {
 
   const { data: invoices = [], isLoading } = useQuery<Invoice[]>({
     queryKey: ["/api/invoices"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const resetForm = useCallback(() => {
@@ -481,6 +482,7 @@ function TemplatesTab() {
 
   const { data: templates = [], isLoading } = useQuery<InvoiceTemplate[]>({
     queryKey: ["/api/invoice-templates"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const resetForm = useCallback(() => {

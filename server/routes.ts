@@ -482,6 +482,31 @@ function advanceMonth(date: Date, originalDay: number): Date {
   return next;
 }
 
+/**
+ * Parse ?page and ?limit query params.
+ * Defaults: page=1, limit=50. Hard cap: limit≤200.
+ */
+function parsePagination(req: Request, defaultLimit = 50) {
+  const page = Math.max(1, parseInt(req.query.page as string) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit as string) || defaultLimit));
+  return { page, limit };
+}
+
+/**
+ * Slice an already-fetched array into a bounded page.
+ * Used for small/medium collections where DB-level LIMIT/OFFSET isn't needed.
+ */
+function paginateArray<T>(arr: T[], page: number, limit: number) {
+  const total = arr.length;
+  return {
+    data: arr.slice((page - 1) * limit, page * limit),
+    total,
+    page,
+    limit,
+    pages: Math.ceil(total / limit) || 1,
+  };
+}
+
 async function generatePeriodicInvoices() {
   try {
     const companies = await storage.getCompanies();
@@ -1292,17 +1317,12 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   // --- Companies ---
   app.get("/api/companies", requireAdmin, async (req, res) => {
     const all = await storage.getCompanies();
-    // Super admins (users table, no companyId) see every company.
-    // Platform admins see only their own company and its direct sub-companies.
     const pu = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
-    if (!pu || !pu.companyId) {
-      return res.json(all);
-    }
-    const ownerCompanyId = pu.companyId;
-    const scoped = all.filter(
-      c => c.id === ownerCompanyId || c.parentCompanyId === ownerCompanyId
-    );
-    res.json(scoped);
+    const list = (!pu || !pu.companyId)
+      ? all
+      : all.filter(c => c.id === pu.companyId || c.parentCompanyId === pu.companyId);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.get("/api/companies/by-code/:shortCode", async (req, res) => {
@@ -1361,7 +1381,8 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   app.get("/api/roles", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getRoles(companyId);
-    res.json(list);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.post("/api/roles", requireAdmin, async (req, res) => {
@@ -1390,7 +1411,8 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getPlatformUsers(companyId);
     const safeList = list.map(({ password, ...rest }) => rest);
-    res.json(safeList);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(safeList, page, limit));
   });
 
   app.get("/api/platform-users/:id", requireAdmin, async (req, res) => {
@@ -1496,10 +1518,11 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // --- Registration Requests (admin) ---
-  app.get("/api/registrations", requireAdmin, async (_req, res) => {
+  app.get("/api/registrations", requireAdmin, async (req, res) => {
     try {
       const result = await db.select().from(registrationRequests).orderBy(registrationRequests.createdAt);
-      res.json(result);
+      const { page, limit } = parsePagination(req);
+      res.json(paginateArray(result, page, limit));
     } catch (error: any) {
       res.status(500).json({ message: "Failed to fetch registrations" });
     }
@@ -1763,12 +1786,8 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   // --- Employees ---
   app.get("/api/employees", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getEmployeesPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getEmployees(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getEmployeesPaginated(companyId, page, limit));
   });
 
   // AI Insights for employee data
@@ -2097,12 +2116,8 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Leave Requests ---
   app.get("/api/leave-requests", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getLeaveRequestsPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getLeaveRequests(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getLeaveRequestsPaginated(companyId, page, limit));
   });
 
   app.post("/api/leave-requests", requireAuth, async (req, res) => {
@@ -2125,12 +2140,8 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Attendance ---
   app.get("/api/attendance", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getAttendancePaginated(companyId, page, limit));
-    }
-    res.json(await storage.getAttendanceRecords(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getAttendancePaginated(companyId, page, limit));
   });
 
   app.post("/api/attendance", requireAuth, async (req, res) => {
@@ -2152,12 +2163,8 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Job Postings ---
   app.get("/api/job-postings", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getJobPostingsPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getJobPostings(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getJobPostingsPaginated(companyId, page, limit));
   });
 
   app.post("/api/job-postings", requireAuth, async (req, res) => {
@@ -2178,12 +2185,8 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Payroll ---
   app.get("/api/payroll", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getPayrollRecordsPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getPayrollRecords(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getPayrollRecordsPaginated(companyId, page, limit));
   });
 
   // --- Dashboard Stats ---
@@ -2223,7 +2226,8 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   app.get("/api/announcements", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getAnnouncements(companyId);
-    res.json(list);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.post("/api/announcements", requireAdmin, async (req, res) => {
@@ -2256,11 +2260,11 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   app.get("/api/country-payroll", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const all = await storage.getCountryPayrollConfigs();
-    if (companyId) {
-      res.json(all.filter((c: any) => c.companyId === companyId));
-    } else {
-      res.json(all.filter((c: any) => !c.companyId));
-    }
+    const filtered = companyId
+      ? all.filter((c: any) => c.companyId === companyId)
+      : all.filter((c: any) => !c.companyId);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(filtered, page, limit));
   });
 
   app.get("/api/country-payroll/published", requireAdmin, async (req, res) => {
@@ -2803,7 +2807,8 @@ Return ONLY valid JSON (no markdown):
   app.get("/api/invoice-templates", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getInvoiceTemplates(companyId);
-    res.json(list);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.post("/api/invoice-templates", requireAdmin, async (req, res) => {
@@ -2831,7 +2836,8 @@ Return ONLY valid JSON (no markdown):
   app.get("/api/invoices", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getInvoices(companyId);
-    res.json(list);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.get("/api/invoices/:id", requireAdmin, async (req, res) => {
@@ -2864,7 +2870,8 @@ Return ONLY valid JSON (no markdown):
   app.get("/api/payment-methods", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const list = await storage.getPaymentMethods(companyId);
-    res.json(list);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(list, page, limit));
   });
 
   app.post("/api/payment-methods", requireAdmin, async (req, res) => {
@@ -3003,12 +3010,8 @@ Return ONLY valid JSON (no markdown):
   const openai = getOpenAIClient();
 
   app.get("/api/helpdesk/tickets", requireAdmin, async (req, res) => {
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getHelpdeskTicketsPaginated(page, limit));
-    }
-    res.json(await storage.getHelpdeskTickets());
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getHelpdeskTicketsPaginated(page, limit));
   });
 
   app.get("/api/helpdesk/stats", requireAdmin, async (_req, res) => {
@@ -3185,7 +3188,8 @@ Ticket Details:
   app.get("/api/page-sections", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const sections = await storage.getPageSections(companyId);
-    res.json(sections);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(sections, page, limit));
   });
 
   app.post("/api/page-sections", requireAdmin, async (req, res) => {
@@ -3254,7 +3258,8 @@ Ticket Details:
   app.get("/api/custom-pages", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const pages = await storage.getCustomPages(companyId);
-    res.json(pages);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(pages, page, limit));
   });
 
   app.get("/api/custom-pages/published", requireAdmin, async (req, res) => {
@@ -5168,9 +5173,10 @@ RULES:
   });
 
   // --- AI Agent Modules ---
-  app.get("/api/ai-agent-modules", requireAdmin, async (_req, res) => {
+  app.get("/api/ai-agent-modules", requireAdmin, async (req, res) => {
     const modules = await storage.getAiAgentModules();
-    res.json(modules);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(modules, page, limit));
   });
 
   app.post("/api/ai-agent-modules", requireAdmin, async (req, res) => {
@@ -5198,9 +5204,10 @@ RULES:
   });
 
   // --- AI Agents ---
-  app.get("/api/ai-agents", requireAdmin, async (_req, res) => {
+  app.get("/api/ai-agents", requireAdmin, async (req, res) => {
     const agents = await storage.getAiAgents();
-    res.json(agents);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(agents, page, limit));
   });
 
   app.get("/api/ai-agents/module/:module", requireAdmin, async (req, res) => {
@@ -6170,7 +6177,8 @@ Respond ONLY with a valid JSON object. No markdown, no explanation, just the JSO
   app.get("/api/ai-workflows", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const workflows = await storage.getAiWorkflows(companyId);
-    res.json(workflows);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(workflows, page, limit));
   });
 
   app.get("/api/ai-workflows/published", requireAdmin, async (req, res) => {
@@ -6736,12 +6744,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
   // --- AI Execution Logs ---
   app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getAiExecutionLogsPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getAiExecutionLogs(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getAiExecutionLogsPaginated(companyId, page, limit));
   });
 
   // --- Email Service Configuration ---
@@ -6852,7 +6856,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const subs = await storage.getSubCompanies(companyId);
-    res.json(subs);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(subs, page, limit));
   });
 
   app.post("/api/sub-companies", requireAdmin, async (req, res) => {
@@ -6906,7 +6911,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const mappings = await storage.getOrchestratorRoleMappings(companyId);
-    res.json(mappings);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(mappings, page, limit));
   });
 
   app.get("/api/orchestrator-role-mappings/:workflowId", requireAdmin, async (req, res) => {
@@ -6932,17 +6938,15 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/resource-access-mappings", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const resourceType = req.query.resourceType as string | undefined;
+    const { page, limit } = parsePagination(req);
     if (companyId) {
-      if (resourceType) {
-        const mappings = await storage.getResourceAccessMappingsByType(companyId, resourceType);
-        return res.json(mappings);
-      }
-      const mappings = await storage.getResourceAccessMappings(companyId);
-      return res.json(mappings);
+      const mappings = resourceType
+        ? await storage.getResourceAccessMappingsByType(companyId, resourceType)
+        : await storage.getResourceAccessMappings(companyId);
+      return res.json(paginateArray(mappings, page, limit));
     }
-    // Super-admin: return all mappings (no company filter)
     const allMappings = await db.select().from(resourceAccessMappings);
-    res.json(allMappings);
+    res.json(paginateArray(allMappings, page, limit));
   });
 
   app.post("/api/resource-access-mappings", requireAdmin, async (req, res) => {
@@ -7082,12 +7086,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
   // --- Notifications ---
   app.get("/api/notifications", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getNotificationsPaginated(companyId || undefined, page, limit));
-    }
-    res.json(await storage.getNotifications(companyId || undefined));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getNotificationsPaginated(companyId || undefined, page, limit));
   });
 
   app.post("/api/notifications", requireAdmin, async (req, res) => {
@@ -7117,12 +7117,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/account-transactions", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
-    const page = parseInt(req.query.page as string) || 0;
-    const limit = parseInt(req.query.limit as string) || 0;
-    if (page > 0 && limit > 0) {
-      return res.json(await storage.getAccountTransactionsPaginated(companyId, page, limit));
-    }
-    res.json(await storage.getAccountTransactions(companyId));
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getAccountTransactionsPaginated(companyId, page, limit));
   });
 
   app.get("/api/account-statement", requireAdmin, async (req, res) => {
@@ -7324,7 +7320,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const notes = await storage.getCreditNotes(companyId);
-    res.json(notes);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(notes, page, limit));
   });
 
   app.get("/api/admin/credit-notes", requireAdmin, async (req, res) => {
@@ -7337,7 +7334,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
       allNotes.push(...notes.map((n: any) => ({ ...n, companyName: company.orgName })));
     }
     allNotes.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    res.json(allNotes);
+    const { page, limit } = parsePagination(req);
+    res.json(paginateArray(allNotes, page, limit));
   });
 
   app.post("/api/admin/credit-notes", requireAdmin, async (req, res) => {
@@ -8412,7 +8410,8 @@ Rules:
       const rows = await db.select().from(documentTemplates)
         .where(eq(documentTemplates.companyId, companyId))
         .orderBy(documentTemplates.createdAt);
-      res.json(rows);
+      const { page, limit } = parsePagination(req);
+      res.json(paginateArray(rows, page, limit));
     } catch (error: any) { res.status(500).json({ message: error.message }); }
   });
 

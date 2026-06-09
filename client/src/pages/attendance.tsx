@@ -11,10 +11,12 @@ import {
 export default function AttendancePage() {
   const { data: records = [], isLoading: loadingRecords } = useQuery<Attendance[]>({
     queryKey: ["/api/attendance"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const getEmployee = (id: string) => employees.find(e => e.id === id);

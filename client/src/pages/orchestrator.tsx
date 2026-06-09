@@ -476,6 +476,7 @@ function ExecutionHistorySection({ workflowId }: { workflowId: string }) {
   const { toast } = useToast();
   const { data: logs = [] } = useQuery<AiExecutionLog[]>({
     queryKey: ["/api/ai-execution-logs"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const stopMutation = useMutation({
@@ -566,6 +567,7 @@ export default function OrchestratorPage() {
 
   const { data: workflows = [], isLoading } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: [isPlatformUser ? "/api/ai-workflows/published" : "/api/ai-workflows"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const filteredWorkflows = useMemo(() => {
@@ -588,6 +590,7 @@ export default function OrchestratorPage() {
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: allIntegrations = [] } = useQuery<Integration[]>({
@@ -598,6 +601,7 @@ export default function OrchestratorPage() {
   const { data: allWorkflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
     queryKey: ["/api/ai-workflows"],
     enabled: !isPlatformUser,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: mySubscriptions = [] } = useQuery<WorkflowSubscription[]>({

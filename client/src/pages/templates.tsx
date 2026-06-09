@@ -76,6 +76,7 @@ export default function TemplatesPage() {
 
   const { data: templates = [], isLoading } = useQuery<DocumentTemplate[]>({
     queryKey: ["/api/templates"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const filteredTemplates = useMemo(() => {

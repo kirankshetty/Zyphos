@@ -147,6 +147,7 @@ function MethodsTab() {
 
   const { data: methods, isLoading } = useQuery<PaymentMethod[]>({
     queryKey: ["/api/payment-methods"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createMutation = useMutation({

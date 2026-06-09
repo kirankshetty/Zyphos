@@ -25,6 +25,7 @@ export default function RolesPage() {
 
   const { data: roles = [], isLoading } = useQuery<Role[]>({
     queryKey: ["/api/roles"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const createRoleMutation = useMutation({

@@ -152,7 +152,7 @@ function useResourceData(resourceType: ResourceType) {
     page: "/api/custom-pages/published",
     section: "/api/page-sections",
   };
-  return useQuery<ResourceItem[]>({ queryKey: [endpointMap[resourceType]] });
+  return useQuery<ResourceItem[]>({ queryKey: [endpointMap[resourceType]], select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []) });
 }
 
 // ── PermissionMatrix component ────────────────────────────────────────────────
@@ -489,6 +489,7 @@ export default function AccessControlPage() {
   const { data: companies = [] } = useQuery<{ id: string; orgName: string }[]>({
     queryKey: ["/api/companies"],
     enabled: !!isSuperAdmin,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   // Module permissions state
@@ -500,14 +501,17 @@ export default function AccessControlPage() {
 
   const { data: mappings = [], isLoading: mappingsLoading } = useQuery<Mapping[]>({
     queryKey: ["/api/resource-access-mappings"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: roles = [] } = useQuery<RoleItem[]>({
     queryKey: ["/api/roles"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: users = [] } = useQuery<UserItem[]>({
     queryKey: ["/api/platform-users"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: customPages = [] } = useQuery<CustomPage[]>({
@@ -516,6 +520,7 @@ export default function AccessControlPage() {
 
   const { data: pageSections = [] } = useQuery<PageSection[]>({
     queryKey: ["/api/page-sections"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const resourceQuery = useResourceData(resourceTab);

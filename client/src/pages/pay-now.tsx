@@ -69,6 +69,7 @@ export default function PayNowPage() {
 
   const { data: paymentMethods } = useQuery<PaymentMethod[]>({
     queryKey: ["/api/payment-methods"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const topUpMutation = useMutation({
