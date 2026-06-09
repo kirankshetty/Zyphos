@@ -119,6 +119,23 @@ export function applyTheme(settings: ThemeSettings) {
   }
 }
 
+const STORAGE_KEY = "zyphos_theme";
+
+export function saveThemeToStorage(settings: ThemeSettings) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
+}
+
+export function loadThemeFromStorage(): ThemeSettings | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as ThemeSettings) : null;
+  } catch { return null; }
+}
+
+export function clearThemeStorage() {
+  try { localStorage.removeItem(STORAGE_KEY); } catch {}
+}
+
 export function resetTheme() {
   const root = document.documentElement;
   root.classList.remove("dark");

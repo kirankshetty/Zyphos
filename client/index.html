@@ -1,6 +1,21 @@
 <!DOCTYPE html>
 <html lang="en">
   <head>
+    <script>
+      try {
+        var t = JSON.parse(localStorage.getItem("zyphos_theme") || "{}");
+        if (t.darkMode) document.documentElement.classList.add("dark");
+        if (t.primaryColor) {
+          document.documentElement.style.setProperty("--primary", t.primaryColor);
+          document.documentElement.style.setProperty("--sidebar-primary", t.primaryColor);
+          document.documentElement.style.setProperty("--ring", t.primaryColor);
+        }
+        if (t.borderRadius) {
+          var rm = { none:"0rem", sm:"0.25rem", md:"0.5rem", lg:"0.75rem", xl:"1rem" };
+          document.documentElement.style.setProperty("--radius", rm[t.borderRadius] || "0.5rem");
+        }
+      } catch(e) {}
+    </script>
     <meta charset="UTF-8" />
     <title>Zyphos</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />

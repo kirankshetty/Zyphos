@@ -3,7 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { applyTheme, resetTheme, hexToHsl, hslToHex, type ThemeSettings } from "@/lib/theme";
+import { applyTheme, resetTheme, saveThemeToStorage, loadThemeFromStorage, clearThemeStorage, hexToHsl, hslToHex, type ThemeSettings } from "@/lib/theme";
 import { Palette, Sun, Moon, RotateCcw, Save, Type, Circle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -72,11 +72,15 @@ export default function PortalThemePage() {
   const [theme, setTheme] = useState<ThemeSettings>(() => {
     const cached = queryClient.getQueryData<ThemeSettings>(["/api/my-theme"]);
     if (cached && Object.keys(cached).length > 0) return { ...DEFAULT_THEME, ...cached };
+    const stored = loadThemeFromStorage();
+    if (stored && Object.keys(stored).length > 0) return { ...DEFAULT_THEME, ...stored };
     return DEFAULT_THEME;
   });
   const [customHex, setCustomHex] = useState(() => {
     const cached = queryClient.getQueryData<ThemeSettings>(["/api/my-theme"]);
     if (cached?.primaryColor) return hslToHex(cached.primaryColor);
+    const stored = loadThemeFromStorage();
+    if (stored?.primaryColor) return hslToHex(stored.primaryColor);
     return "#1a4fa8";
   });
 
@@ -99,7 +103,8 @@ export default function PortalThemePage() {
       const res = await apiRequest("PATCH", "/api/my-theme", settings);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (_data, settings) => {
+      saveThemeToStorage(settings);
       queryClient.invalidateQueries({ queryKey: ["/api/my-theme"] });
       toast({ title: "Theme saved", description: "Your portal theme has been updated for all users." });
     },
@@ -112,6 +117,7 @@ export default function PortalThemePage() {
     setTheme(DEFAULT_THEME);
     setCustomHex("#1a4fa8");
     resetTheme();
+    clearThemeStorage();
     saveMutation.mutate(DEFAULT_THEME);
   };
 

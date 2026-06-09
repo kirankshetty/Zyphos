@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Switch, Route, Redirect, useLocation, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { applyTheme, type ThemeSettings } from "@/lib/theme";
+import { applyTheme, saveThemeToStorage, type ThemeSettings } from "@/lib/theme";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -154,6 +154,7 @@ function ThemeLoader() {
   useEffect(() => {
     if (themeSettings && Object.keys(themeSettings).length > 0) {
       applyTheme(themeSettings);
+      saveThemeToStorage(themeSettings);
     }
   }, [themeSettings]);
   return null;
