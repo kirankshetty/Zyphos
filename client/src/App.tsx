@@ -87,6 +87,7 @@ function PlatformHeaderBar() {
 
   const { data: notifications = [] } = useQuery<Array<{ id: string; read: boolean }>>({
     queryKey: ["/api/notifications"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const availableCredits = statementData?.summary?.totalCredits ?? 0;
