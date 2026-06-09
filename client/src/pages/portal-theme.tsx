@@ -67,17 +67,29 @@ export default function PortalThemePage() {
     enabled: isPlatformUser,
   });
 
-  const [theme, setTheme] = useState<ThemeSettings>(DEFAULT_THEME);
-  const [customHex, setCustomHex] = useState("#1a4fa8");
+  // Initialise from the already-cached query data (populated by ThemeLoader in App.tsx)
+  // so the local state is correct on the very first render, avoiding a flash to light mode.
+  const [theme, setTheme] = useState<ThemeSettings>(() => {
+    const cached = queryClient.getQueryData<ThemeSettings>(["/api/my-theme"]);
+    if (cached && Object.keys(cached).length > 0) return { ...DEFAULT_THEME, ...cached };
+    return DEFAULT_THEME;
+  });
+  const [customHex, setCustomHex] = useState(() => {
+    const cached = queryClient.getQueryData<ThemeSettings>(["/api/my-theme"]);
+    if (cached?.primaryColor) return hslToHex(cached.primaryColor);
+    return "#1a4fa8";
+  });
 
+  // Sync local state whenever the server data changes (save/reset from another tab, etc.)
   useEffect(() => {
-    if (savedTheme) {
+    if (savedTheme && Object.keys(savedTheme).length > 0) {
       const merged = { ...DEFAULT_THEME, ...savedTheme };
       setTheme(merged);
       if (merged.primaryColor) setCustomHex(hslToHex(merged.primaryColor));
     }
   }, [savedTheme]);
 
+  // Apply theme to DOM whenever local state changes
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);

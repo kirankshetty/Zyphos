@@ -150,9 +150,11 @@ function ThemeLoader() {
     enabled: isPlatformUser,
     staleTime: Infinity,
   });
-  if (themeSettings && Object.keys(themeSettings).length > 0) {
-    applyTheme(themeSettings);
-  }
+  useEffect(() => {
+    if (themeSettings && Object.keys(themeSettings).length > 0) {
+      applyTheme(themeSettings);
+    }
+  }, [themeSettings]);
   return null;
 }
 
