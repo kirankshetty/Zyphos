@@ -1763,16 +1763,12 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   // --- Employees ---
   app.get("/api/employees", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const emps = await storage.getEmployees(companyId);
-    // Pagination support (req 8): ?page=1&limit=50
-    // Default returns all records (backwards-compatible); pass page+limit to paginate.
     const page = parseInt(req.query.page as string) || 0;
     const limit = parseInt(req.query.limit as string) || 0;
     if (page > 0 && limit > 0) {
-      const start = (page - 1) * limit;
-      return res.json({ data: emps.slice(start, start + limit), total: emps.length, page, limit, pages: Math.ceil(emps.length / limit) });
+      return res.json(await storage.getEmployeesPaginated(companyId, page, limit));
     }
-    res.json(emps);
+    res.json(await storage.getEmployees(companyId));
   });
 
   // AI Insights for employee data
@@ -2101,8 +2097,12 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Leave Requests ---
   app.get("/api/leave-requests", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const requests = await storage.getLeaveRequests(companyId);
-    res.json(requests);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getLeaveRequestsPaginated(companyId, page, limit));
+    }
+    res.json(await storage.getLeaveRequests(companyId));
   });
 
   app.post("/api/leave-requests", requireAuth, async (req, res) => {
@@ -2125,8 +2125,12 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Attendance ---
   app.get("/api/attendance", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const records = await storage.getAttendanceRecords(companyId);
-    res.json(records);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getAttendancePaginated(companyId, page, limit));
+    }
+    res.json(await storage.getAttendanceRecords(companyId));
   });
 
   app.post("/api/attendance", requireAuth, async (req, res) => {
@@ -2148,8 +2152,12 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Job Postings ---
   app.get("/api/job-postings", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const jobs = await storage.getJobPostings(companyId);
-    res.json(jobs);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getJobPostingsPaginated(companyId, page, limit));
+    }
+    res.json(await storage.getJobPostings(companyId));
   });
 
   app.post("/api/job-postings", requireAuth, async (req, res) => {
@@ -2170,8 +2178,12 @@ Return ONLY valid JSON: { "OriginalHeader": "targetField" } — null value means
   // --- Payroll ---
   app.get("/api/payroll", requireAuth, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const records = await storage.getPayrollRecords(companyId);
-    res.json(records);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getPayrollRecordsPaginated(companyId, page, limit));
+    }
+    res.json(await storage.getPayrollRecords(companyId));
   });
 
   // --- Dashboard Stats ---
@@ -2990,9 +3002,13 @@ Return ONLY valid JSON (no markdown):
   // --- Helpdesk ---
   const openai = getOpenAIClient();
 
-  app.get("/api/helpdesk/tickets", requireAdmin, async (_req, res) => {
-    const tickets = await storage.getHelpdeskTickets();
-    res.json(tickets);
+  app.get("/api/helpdesk/tickets", requireAdmin, async (req, res) => {
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getHelpdeskTicketsPaginated(page, limit));
+    }
+    res.json(await storage.getHelpdeskTickets());
   });
 
   app.get("/api/helpdesk/stats", requireAdmin, async (_req, res) => {
@@ -6720,15 +6736,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
   // --- AI Execution Logs ---
   app.get("/api/ai-execution-logs", requireAdmin, requirePermission("execution-logs"), async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const logs = await storage.getAiExecutionLogs(companyId);
-    // Pagination support (req 8): ?page=1&limit=50
     const page = parseInt(req.query.page as string) || 0;
     const limit = parseInt(req.query.limit as string) || 0;
     if (page > 0 && limit > 0) {
-      const start = (page - 1) * limit;
-      return res.json({ data: logs.slice(start, start + limit), total: logs.length, page, limit, pages: Math.ceil(logs.length / limit) });
+      return res.json(await storage.getAiExecutionLogsPaginated(companyId, page, limit));
     }
-    res.json(logs);
+    res.json(await storage.getAiExecutionLogs(companyId));
   });
 
   // --- Email Service Configuration ---
@@ -7069,8 +7082,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
   // --- Notifications ---
   app.get("/api/notifications", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
-    const list = await storage.getNotifications(companyId || undefined);
-    res.json(list);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getNotificationsPaginated(companyId || undefined, page, limit));
+    }
+    res.json(await storage.getNotifications(companyId || undefined));
   });
 
   app.post("/api/notifications", requireAdmin, async (req, res) => {
@@ -7100,8 +7117,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/account-transactions", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
-    const txs = await storage.getAccountTransactions(companyId);
-    res.json(txs);
+    const page = parseInt(req.query.page as string) || 0;
+    const limit = parseInt(req.query.limit as string) || 0;
+    if (page > 0 && limit > 0) {
+      return res.json(await storage.getAccountTransactionsPaginated(companyId, page, limit));
+    }
+    res.json(await storage.getAccountTransactions(companyId));
   });
 
   app.get("/api/account-statement", requireAdmin, async (req, res) => {

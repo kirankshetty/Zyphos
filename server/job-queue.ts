@@ -18,6 +18,7 @@
 
 import { pool } from "./db";
 import { executeOrchestration } from "./orchestration-runner";
+import { getBullQueue } from "./bull-worker";
 
 // ── Table bootstrap ────────────────────────────────────────────────────────────
 
@@ -92,6 +93,13 @@ export async function enqueueJob(
   payload: Record<string, any>,
   triggeredBy = "system"
 ): Promise<string> {
+  // When Redis is available, route through BullMQ for push-based processing
+  const bullQueue = getBullQueue();
+  if (bullQueue) {
+    const job = await bullQueue.add(type, { type, ...payload, triggeredBy });
+    return `bull:${job.id}`;
+  }
+  // PG polling fallback
   const { rows } = await pool.query(
     `INSERT INTO background_jobs (type, payload, triggered_by) VALUES ($1, $2, $3) RETURNING id`,
     [type, JSON.stringify(payload), triggeredBy]
@@ -182,6 +190,11 @@ async function runJob(job: { id: string; type: string; payload: any; triggeredBy
 // ── Start worker ───────────────────────────────────────────────────────────────
 
 export function startJobWorker(): void {
+  // When Redis is available, BullMQ handles processing — skip PG polling
+  if (getBullQueue()) {
+    console.log("[job-queue] Redis detected — PG polling worker skipped (BullMQ active)");
+    return;
+  }
   // Wrap each tick in .catch() so a DB timeout or network blip never
   // produces an unhandled promise rejection that crashes Node.js (req 2).
   const interval = setInterval(() => {

@@ -4,6 +4,7 @@ import { serveStatic } from "./static";
 import { createServer } from "http";
 import { startScheduler } from "./scheduler";
 import { initJobQueue, startJobWorker } from "./job-queue";
+import { startBullWorker } from "./bull-worker";
 import { generalApiLimiter } from "./rate-limit";
 
 const app = express();
@@ -61,7 +62,9 @@ app.use((req, res, next) => {
 
   await registerRoutes(httpServer, app);
 
-  // Start the async job worker (req 2, 3)
+  // Start BullMQ worker (active when REDIS_URL set, no-op otherwise)
+  startBullWorker();
+  // Start the PG-backed job worker (fallback when no Redis)
   startJobWorker();
   startScheduler();
 

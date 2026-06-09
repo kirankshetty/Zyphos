@@ -1,5 +1,23 @@
+/**
+ * Orchestration runner.
+ *
+ * Execution model (v2 — full parallel):
+ *  • All steps without `step.sequential = true` start simultaneously via Promise.allSettled.
+ *  • Steps with `step.sequential = true` run AFTER all parallel steps complete,
+ *    one-by-one, with accumulated context from completed parallel steps.
+ *  • This removes the old sequential-by-default model and enables full concurrency.
+ *
+ * AI prompt hygiene:
+ *  • buildContextSummary() replaces buildPlatformData() — uses SQL aggregations
+ *    instead of loading full employee + attendance arrays (prevents memory bloat).
+ *  • stepOutputs passed between steps are capped at 2 KB to keep prompts lean.
+ */
+
 import { storage } from "./storage";
+import { pool } from "./db";
 import OpenAI from "openai";
+
+const STEP_OUTPUT_CAP = 2_048; // bytes
 
 function getOpenAIClient(): OpenAI {
   const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
@@ -11,18 +29,88 @@ function getOpenAIClient(): OpenAI {
 }
 
 function log(message: string, source = "orchestration") {
-  const formattedTime = new Date().toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: true,
+  const t = new Date().toLocaleTimeString("en-US", {
+    hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true,
   });
-  console.log(`${formattedTime} [${source}] ${message}`);
+  console.log(`${t} [${source}] ${message}`);
 }
 
-export async function callAgent(agent: any, prompt: string): Promise<{ output: any; durationMs: number }> {
+// ── AI context helpers ────────────────────────────────────────────────────────
+
+/**
+ * Cap accumulated step outputs to STEP_OUTPUT_CAP bytes so that each
+ * agent prompt stays lean even when many prior steps have run.
+ */
+function capOutputs(outputs: Record<string, any>): string {
+  const full = JSON.stringify(outputs);
+  if (full.length <= STEP_OUTPUT_CAP) return full;
+
+  const capped = Object.fromEntries(
+    Object.entries(outputs).map(([k, v]) => {
+      const s = JSON.stringify(v);
+      return [k, s.length > 400 ? `[truncated ${s.length} chars]` : v];
+    })
+  );
+  return JSON.stringify(capped);
+}
+
+/**
+ * Build a lightweight platform context string using SQL aggregations.
+ * Replaces the old buildPlatformData() which fetched FULL employee + attendance
+ * arrays — this version costs two cheap COUNT/GROUP-BY queries instead.
+ */
+async function buildContextSummary(companyId?: string | null): Promise<string> {
+  try {
+    const cond = companyId ? "WHERE company_id = $1" : "";
+    const params = companyId ? [companyId] : [];
+
+    const [empStats, deptStats, attStats] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+                COUNT(*) FILTER (WHERE status = 'inactive')::int AS inactive
+         FROM employees ${cond}`,
+        params
+      ),
+      pool.query(
+        `SELECT COALESCE(department,'Unassigned') AS dept, COUNT(*)::int AS cnt
+         FROM employees ${cond}
+         GROUP BY dept ORDER BY cnt DESC LIMIT 8`,
+        params
+      ),
+      pool.query(
+        `SELECT status, COUNT(*)::int AS cnt
+         FROM attendance
+         WHERE date >= NOW() - INTERVAL '7 days'
+         ${companyId ? "AND company_id = $1" : ""}
+         GROUP BY status`,
+        params
+      ),
+    ]);
+
+    const e = empStats.rows[0] ?? { total: 0, active: 0, inactive: 0 };
+    const depts = deptStats.rows.map((r: any) => `${r.dept}(${r.cnt})`).join(", ") || "none";
+    const att = attStats.rows.map((r: any) => `${r.status}:${r.cnt}`).join(", ") || "no data";
+
+    return (
+      `\n\n--- PLATFORM CONTEXT (summary) ---` +
+      `\nEmployees: total=${e.total}, active=${e.active}, inactive=${e.inactive}` +
+      `\nDepartments: ${depts}` +
+      `\nAttendance last 7 days: ${att}`
+    );
+  } catch {
+    return "\n\n--- PLATFORM CONTEXT: unavailable ---";
+  }
+}
+
+// ── Agent call ────────────────────────────────────────────────────────────────
+
+export async function callAgent(
+  agent: any,
+  prompt: string
+): Promise<{ output: any; durationMs: number }> {
   const openai = getOpenAIClient();
-  const startTime = Date.now();
+  const start = Date.now();
   const response = await openai.chat.completions.create({
     model: agent.model,
     messages: [
@@ -31,7 +119,7 @@ export async function callAgent(agent: any, prompt: string): Promise<{ output: a
     ],
     max_tokens: agent.maxTokens,
   });
-  const durationMs = Date.now() - startTime;
+  const durationMs = Date.now() - start;
   const content = response.choices[0]?.message?.content || "";
   let output: any;
   try {
@@ -42,23 +130,10 @@ export async function callAgent(agent: any, prompt: string): Promise<{ output: a
   return { output, durationMs };
 }
 
-async function buildPlatformData(): Promise<string> {
-  const allEmployees = await storage.getEmployees();
-  const allAttendance = await storage.getAttendanceRecords();
-  const employeeData = allEmployees.map(e => ({
-    id: e.id, firstName: e.firstName, lastName: e.lastName,
-    department: e.department, salary: e.salary,
-    employmentType: e.employmentType, status: e.status,
-  }));
-  const attendanceData = allAttendance.map(a => ({
-    employeeId: a.employeeId, date: a.date, checkIn: a.checkIn,
-    checkOut: a.checkOut, status: a.status,
-  }));
-  return `\n\n--- PLATFORM DATA ---\nEmployees:\n${JSON.stringify(employeeData, null, 2)}\n\nAttendance Records:\n${JSON.stringify(attendanceData, null, 2)}`;
-}
-
 async function executeStepWithRetry(
-  agent: any, fullPrompt: string, maxRetries: number
+  agent: any,
+  fullPrompt: string,
+  maxRetries: number
 ): Promise<{ output: any; durationMs: number; retryCount: number }> {
   let lastError: any;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -67,13 +142,13 @@ async function executeStepWithRetry(
       return { ...result, retryCount: attempt };
     } catch (error: any) {
       lastError = error;
-      if (attempt < maxRetries) {
-        await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
-      }
+      if (attempt < maxRetries) await new Promise(r => setTimeout(r, 1_000 * (attempt + 1)));
     }
   }
   throw lastError;
 }
+
+// ── Service step ──────────────────────────────────────────────────────────────
 
 async function executeServiceStep(
   step: any,
@@ -82,37 +157,32 @@ async function executeServiceStep(
   workflowId: string,
   triggeredBy: string
 ): Promise<{ output: any; durationMs: number }> {
-  const startTime = Date.now();
+  const start = Date.now();
   const serviceType = step.serviceType || step.serviceConfig?.type;
-
   if (!serviceType) throw new Error("Service step has no serviceType defined");
 
   if (serviceType === "trigger-payroll-run") {
     const PAYROLL_ORCH_ID = step.serviceConfig?.orchestrationId || "1e457df5-9dcb-4914-98e5-b482a677c6cf";
     const SCHEDULER_AGENT_ID = step.serviceConfig?.agentId || "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
     const today = new Date().toISOString().split("T")[0];
-
     const agent = await storage.getAiAgent(SCHEDULER_AGENT_ID);
     if (agent && agent.isActive) {
-      const prompt = `Run the daily payroll scheduling task for ${today}. Context from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`;
+      const prompt = `Run the daily payroll scheduling task for ${today}. Context:\n${capOutputs(stepOutputs)}`;
       const { output: agentOutput } = await callAgent(agent, prompt);
-      log(`  Service: payroll scheduler agent completed`);
       const orchResult = await executeOrchestration(PAYROLL_ORCH_ID, triggeredBy, parentLogId);
-      log(`  Service: payroll orchestration ${orchResult.overallStatus}`);
       return {
-        output: { agentOutput, orchestrationStatus: orchResult.overallStatus, orchestrationResults: orchResult.results },
-        durationMs: Date.now() - startTime,
+        output: { agentOutput, orchestrationStatus: orchResult.overallStatus },
+        durationMs: Date.now() - start,
       };
     }
     throw new Error("Payroll scheduler agent not found or inactive");
   }
 
   if (serviceType === "trigger-orchestration") {
-    const targetWorkflowId = step.serviceConfig?.orchestrationId || step.workflowId;
-    if (!targetWorkflowId) throw new Error("trigger-orchestration requires an orchestrationId");
-    log(`  Service: triggering sub-orchestration ${targetWorkflowId}`);
-    const result = await executeOrchestration(targetWorkflowId, triggeredBy, parentLogId);
-    return { output: result, durationMs: Date.now() - startTime };
+    const targetId = step.serviceConfig?.orchestrationId || step.workflowId;
+    if (!targetId) throw new Error("trigger-orchestration requires an orchestrationId");
+    const result = await executeOrchestration(targetId, triggeredBy, parentLogId);
+    return { output: result, durationMs: Date.now() - start };
   }
 
   if (serviceType === "trigger-agent") {
@@ -120,27 +190,28 @@ async function executeServiceStep(
     if (!agentId) throw new Error("trigger-agent requires an agentId");
     const agent = await storage.getAiAgent(agentId);
     if (!agent || !agent.isActive) throw new Error(`Agent ${agentId} not found or inactive`);
-    const prompt = (step.serviceConfig?.prompt || step.input?.prompt || step.input || "Execute your task") +
-      `\n\nContext from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`;
+    const prompt = (step.serviceConfig?.prompt || step.input?.prompt || "Execute your task") +
+      `\n\nContext: ${capOutputs(stepOutputs)}`;
     const result = await callAgent(agent, prompt);
-    return { output: result.output, durationMs: Date.now() - startTime };
+    return { output: result.output, durationMs: Date.now() - start };
   }
 
   if (serviceType === "http-request") {
     const { url, method = "GET", headers = {}, body } = step.serviceConfig || {};
     if (!url) throw new Error("http-request requires a url");
-    log(`  Service: HTTP ${method} ${url}`);
     const fetchRes = await fetch(url, {
       method,
       headers: { "Content-Type": "application/json", ...headers },
       ...(body && method !== "GET" ? { body: JSON.stringify(body) } : {}),
     });
-    const responseData = await fetchRes.json().catch(() => ({ status: fetchRes.status, statusText: fetchRes.statusText }));
-    return { output: { status: fetchRes.status, data: responseData }, durationMs: Date.now() - startTime };
+    const data = await fetchRes.json().catch(() => ({ status: fetchRes.status }));
+    return { output: { status: fetchRes.status, data }, durationMs: Date.now() - start };
   }
 
   throw new Error(`Unknown service type: ${serviceType}`);
 }
+
+// ── Main orchestration ────────────────────────────────────────────────────────
 
 export async function executeOrchestration(
   workflowId: string,
@@ -154,11 +225,9 @@ export async function executeOrchestration(
   const steps = (wf.steps as any[]) || [];
   const supervisorConfig = (wf as any).supervisorConfig || {};
   const maxRetries = supervisorConfig.maxRetries ?? 2;
-  const errorEscalation = supervisorConfig.errorEscalation || "stop";
   const results: any[] = [];
-  const stepOutputs: Record<string, any> = {};
 
-  log(`Starting ${wf.name} — ${steps.length} steps`);
+  log(`Starting ${wf.name} — ${steps.length} steps (parallel-first)`);
 
   const masterLog = await storage.createAiExecutionLog({
     agentId: null as any,
@@ -167,55 +236,35 @@ export async function executeOrchestration(
     module: "orchestrator",
     action: "execute",
     status: "running",
-    input: { triggeredBy, stepCount: steps.length, orchestrationType: "sequential" },
+    input: { triggeredBy, stepCount: steps.length, orchestrationType: "parallel" },
     triggeredBy,
     ...(parentLogId ? { parentLogId } : {}),
   } as any);
 
-  const platformData = await buildPlatformData();
+  // Build lightweight platform context once (shared across all steps)
+  const platformContext = await buildContextSummary();
 
-  // ── Parallel execution support (req 9) ────────────────────────────────────
-  // Steps with the same non-null `parallelGroup` string run concurrently.
-  // All other steps (no group, or solo) execute sequentially as before.
-  // This lets workflow designers mark independent AI steps to run at the same
-  // time, dramatically reducing total latency.
-  function groupConsecutiveParallel(steps: any[]): Array<{ parallel: boolean; items: any[]; indices: number[] }> {
-    const groups: Array<{ parallel: boolean; items: any[]; indices: number[] }> = [];
-    let i = 0;
-    while (i < steps.length) {
-      const group = steps[i].parallelGroup;
-      if (group) {
-        const items: any[] = [];
-        const indices: number[] = [];
-        while (i < steps.length && steps[i].parallelGroup === group) {
-          items.push(steps[i]);
-          indices.push(i);
-          i++;
-        }
-        groups.push({ parallel: true, items, indices });
-      } else {
-        groups.push({ parallel: false, items: [steps[i]], indices: [i] });
-        i++;
-      }
-    }
-    return groups;
-  }
+  // ── Execute one step ───────────────────────────────────────────────────────
 
-  async function executeOneStep(step: any, i: number): Promise<any> {
+  async function executeOneStep(
+    step: any,
+    i: number,
+    sharedOutputs: Record<string, any>
+  ): Promise<any> {
     const stepType: string = step.stepType || "agent";
 
     if (stepType === "orchestration") {
       const targetId = step.workflowId || step.serviceConfig?.orchestrationId;
-      if (!targetId) return { step: step.name, stepIndex: i, status: "skipped", reason: "No workflowId for orchestration step" };
+      if (!targetId) return { step: step.name, stepIndex: i, status: "skipped", reason: "No workflowId" };
       const stepLog = await storage.createAiExecutionLog({
         agentId: null as any, workflowId: wf.id, agentName: `Sub-Orchestration: ${step.name}`,
         module: "orchestrator", action: step.action || "sub-orchestrate", status: "running",
-        input: { targetWorkflowId: targetId }, triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
+        input: { targetWorkflowId: targetId }, triggeredBy: "workflow",
+        parentLogId: masterLog.id, stepIndex: i,
       } as any);
       log(`Step ${i + 1}/${steps.length}: [ORCHESTRATION] ${step.name} → ${targetId}`);
       try {
         const subResult = await executeOrchestration(targetId, "workflow", masterLog.id);
-        stepOutputs[step.name] = subResult;
         await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output: { subOrchestrationStatus: subResult.overallStatus }, durationMs: 0, completedAt: new Date() } as any);
         return { step: step.name, stepIndex: i, status: "completed", output: subResult, type: "orchestration" };
       } catch (err: any) {
@@ -228,13 +277,12 @@ export async function executeOrchestration(
       const stepLog = await storage.createAiExecutionLog({
         agentId: null as any, workflowId: wf.id, agentName: `Service: ${step.serviceType || step.name}`,
         module: "orchestrator", action: step.action || "service-call", status: "running",
-        input: { serviceType: step.serviceType, serviceConfig: step.serviceConfig },
-        triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
+        input: { serviceType: step.serviceType }, triggeredBy: "workflow",
+        parentLogId: masterLog.id, stepIndex: i,
       } as any);
       log(`Step ${i + 1}/${steps.length}: [SERVICE] ${step.name} (${step.serviceType})`);
       try {
-        const { output, durationMs } = await executeServiceStep(step, stepOutputs, masterLog.id, wf.id, triggeredBy);
-        stepOutputs[step.name] = output;
+        const { output, durationMs } = await executeServiceStep(step, sharedOutputs, masterLog.id, wf.id, triggeredBy);
         await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output, durationMs, completedAt: new Date() } as any);
         return { step: step.name, stepIndex: i, status: "completed", output, durationMs, type: "service" };
       } catch (err: any) {
@@ -248,11 +296,11 @@ export async function executeOrchestration(
     const agent = await storage.getAiAgent(step.agentId);
     if (!agent || !agent.isActive) return { step: step.name, stepIndex: i, status: "skipped", reason: "Agent not found or inactive" };
 
-    const previousOutputsSummary = Object.keys(stepOutputs).length > 0
-      ? `\n\nOutputs from previous steps:\n${JSON.stringify(stepOutputs, null, 2)}`
+    const priorCtx = Object.keys(sharedOutputs).length > 0
+      ? `\n\nOutputs from completed steps (capped):\n${capOutputs(sharedOutputs)}`
       : "";
     const stepPrompt = step.input?.prompt || (typeof step.input === "string" ? step.input : "");
-    const fullPrompt = stepPrompt + previousOutputsSummary + platformData;
+    const fullPrompt = stepPrompt + priorCtx + platformContext;
     const stepRetries = step.retryOnFailure ? maxRetries : 0;
 
     const stepLog = await storage.createAiExecutionLog({
@@ -261,11 +309,10 @@ export async function executeOrchestration(
       triggeredBy: "workflow", parentLogId: masterLog.id, stepIndex: i,
     } as any);
 
-    log(`Step ${i + 1}/${steps.length}: [AGENT] ${step.name} (${agent.name})${step.parallelGroup ? ` [parallel:${step.parallelGroup}]` : ""}`);
+    log(`Step ${i + 1}/${steps.length}: [AGENT] ${step.name} (${agent.name})${step.sequential ? " [sequential]" : " [parallel]"}`);
     try {
       const { output, durationMs, retryCount } = await executeStepWithRetry(agent, fullPrompt, stepRetries);
-      stepOutputs[step.name] = output;
-      await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output, durationMs, completedAt: new Date(), state: { accumulatedOutputs: { ...stepOutputs } } } as any);
+      await storage.updateAiExecutionLog(stepLog.id, { status: "completed", output, durationMs, completedAt: new Date() } as any);
       log(`  Step ${i + 1} completed in ${durationMs}ms`);
       return { step: step.name, stepIndex: i, status: "completed", output, durationMs, retryCount, type: "agent" };
     } catch (error: any) {
@@ -275,23 +322,49 @@ export async function executeOrchestration(
     }
   }
 
-  // Execute step groups — sequential groups run one-at-a-time,
-  // parallel groups (same parallelGroup label) fan out with Promise.all (req 9)
-  const stepGroups = groupConsecutiveParallel(steps);
-  for (const group of stepGroups) {
-    if (group.parallel) {
-      log(`Parallel group [${steps[group.indices[0]].parallelGroup}]: running ${group.items.length} steps concurrently`);
-      const groupResults = await Promise.all(group.items.map((step, gi) => executeOneStep(step, group.indices[gi])));
-      for (const r of groupResults) {
-        results.push(r);
-        if (r.status === "failed" && errorEscalation !== "skip") break;
-      }
-    } else {
-      const result = await executeOneStep(group.items[0], group.indices[0]);
-      results.push(result);
-      if (result.status === "failed" && (group.items[0].stopOnError) && errorEscalation !== "skip") break;
+  // ── Parallel-first execution model ────────────────────────────────────────
+  //
+  // Phase 1: All steps WITHOUT sequential=true run concurrently via Promise.allSettled.
+  //          Parallel steps receive empty sharedOutputs (they are independent by design).
+  //
+  // Phase 2: Steps WITH sequential=true run one-at-a-time AFTER phase 1 completes,
+  //          receiving accumulated outputs from completed steps.
+
+  const parallelItems = steps.map((s, i) => ({ step: s, i })).filter(x => !x.step.sequential);
+  const sequentialItems = steps.map((s, i) => ({ step: s, i })).filter(x => x.step.sequential);
+
+  if (parallelItems.length > 0) {
+    log(`Running ${parallelItems.length} steps in parallel`);
+    const settled = await Promise.allSettled(
+      parallelItems.map(({ step, i }) => executeOneStep(step, i, {}))
+    );
+    for (const r of settled) {
+      const res = r.status === "fulfilled" ? r.value : { status: "failed", error: (r as any).reason?.message };
+      results.push(res);
     }
   }
+
+  // Accumulated outputs from all completed parallel steps
+  const accumulated: Record<string, any> = {};
+  for (const r of results) {
+    if (r.status === "completed" && r.output !== undefined) {
+      accumulated[r.step] = r.output;
+    }
+  }
+
+  if (sequentialItems.length > 0) {
+    log(`Running ${sequentialItems.length} sequential steps in order`);
+    for (const { step, i } of sequentialItems) {
+      const r = await executeOneStep(step, i, accumulated);
+      results.push(r);
+      if (r.status === "completed" && r.output !== undefined) {
+        accumulated[r.step] = r.output;
+      }
+    }
+  }
+
+  // Sort results by original step index for consistent ordering in logs
+  results.sort((a, b) => (a.stepIndex ?? 0) - (b.stepIndex ?? 0));
 
   const failedCount = results.filter(r => r.status === "failed").length;
   const overallStatus = failedCount === 0 ? "completed" : failedCount === results.length ? "failed" : "completed_with_errors";
@@ -303,6 +376,8 @@ export async function executeOrchestration(
       stepCount: steps.length,
       completedSteps: results.filter(r => r.status === "completed").length,
       failedSteps: failedCount,
+      parallelSteps: parallelItems.length,
+      sequentialSteps: sequentialItems.length,
     },
     completedAt: new Date(),
   } as any);

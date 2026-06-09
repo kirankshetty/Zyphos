@@ -1,4 +1,4 @@
-import { eq, and, desc, or, isNull } from "drizzle-orm";
+import { eq, and, desc, or, isNull, count } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
@@ -68,6 +68,14 @@ import {
   type PayrollAdjustment, type InsertPayrollAdjustment,
 } from "@shared/schema";
 
+export interface PaginatedResult<T> {
+  data: T[];
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+}
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
@@ -103,6 +111,7 @@ export interface IStorage {
   createHashcode(hashcode: InsertUserHashcode): Promise<UserHashcode>;
 
   getEmployees(companyId?: string | null): Promise<Employee[]>;
+  getEmployeesPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<Employee>>;
   getEmployee(id: string): Promise<Employee | undefined>;
   createEmployee(emp: InsertEmployee): Promise<Employee>;
   updateEmployee(id: string, emp: Partial<InsertEmployee>): Promise<Employee | undefined>;
@@ -110,21 +119,25 @@ export interface IStorage {
   getEmployeeCount(): Promise<number>;
 
   getLeaveRequests(companyId?: string | null): Promise<LeaveRequest[]>;
+  getLeaveRequestsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<LeaveRequest>>;
   getLeaveRequestsByEmployee(employeeId: string): Promise<LeaveRequest[]>;
   createLeaveRequest(req: InsertLeaveRequest): Promise<LeaveRequest>;
   updateLeaveRequestStatus(id: string, status: string): Promise<LeaveRequest | undefined>;
 
   getAttendanceRecords(companyId?: string | null): Promise<Attendance[]>;
+  getAttendancePaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<Attendance>>;
   getAttendanceByEmployee(employeeId: string): Promise<Attendance[]>;
   createAttendance(att: InsertAttendance): Promise<Attendance>;
   updateAttendance(id: string, data: Partial<InsertAttendance>): Promise<Attendance | undefined>;
 
   getJobPostings(companyId?: string | null): Promise<JobPosting[]>;
+  getJobPostingsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<JobPosting>>;
   getJobPosting(id: string): Promise<JobPosting | undefined>;
   createJobPosting(job: InsertJobPosting): Promise<JobPosting>;
   updateJobPosting(id: string, job: Partial<InsertJobPosting>): Promise<JobPosting | undefined>;
 
   getPayrollRecords(companyId?: string | null): Promise<PayrollRecord[]>;
+  getPayrollRecordsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<PayrollRecord>>;
   getPayrollByEmployee(employeeId: string): Promise<PayrollRecord[]>;
   createPayrollRecord(rec: InsertPayrollRecord): Promise<PayrollRecord>;
 
@@ -164,6 +177,7 @@ export interface IStorage {
   resolveAlert(id: string): Promise<PlatformAlert | undefined>;
 
   getHelpdeskTickets(): Promise<HelpdeskTicket[]>;
+  getHelpdeskTicketsPaginated(page: number, limit: number): Promise<PaginatedResult<HelpdeskTicket>>;
   getHelpdeskTicket(id: string): Promise<HelpdeskTicket | undefined>;
   createHelpdeskTicket(ticket: InsertHelpdeskTicket): Promise<HelpdeskTicket>;
   updateHelpdeskTicket(id: string, ticket: Partial<InsertHelpdeskTicket>): Promise<HelpdeskTicket | undefined>;
@@ -213,6 +227,7 @@ export interface IStorage {
   deleteAiWorkflow(id: string): Promise<void>;
 
   getAiExecutionLogs(companyId?: string | null): Promise<AiExecutionLog[]>;
+  getAiExecutionLogsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<AiExecutionLog>>;
   getAiExecutionLog(id: string): Promise<AiExecutionLog | undefined>;
   getChildExecutionLogs(parentLogId: string): Promise<AiExecutionLog[]>;
   createAiExecutionLog(log: InsertAiExecutionLog): Promise<AiExecutionLog>;
@@ -245,11 +260,13 @@ export interface IStorage {
   deleteResourceAccessMappingsByResource(companyId: string, resourceType: string, resourceId: string): Promise<void>;
 
   getNotifications(companyId?: string): Promise<Notification[]>;
+  getNotificationsPaginated(companyId: string | undefined, page: number, limit: number): Promise<PaginatedResult<Notification>>;
   createNotification(notification: InsertNotification): Promise<Notification>;
   markNotificationRead(id: string): Promise<void>;
   deleteNotification(id: string): Promise<void>;
 
   getAccountTransactions(companyId: string): Promise<AccountTransaction[]>;
+  getAccountTransactionsPaginated(companyId: string, page: number, limit: number): Promise<PaginatedResult<AccountTransaction>>;
   createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction>;
 
   getAutopayCards(companyId: string): Promise<AutopayCard[]>;
@@ -458,6 +475,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(employees);
   }
 
+  async getEmployeesPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<Employee>> {
+    const cond = companyId ? eq(employees.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(employees).where(cond);
+    const data = await db.select().from(employees).where(cond).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
   async getEmployee(id: string): Promise<Employee | undefined> {
     const [emp] = await db.select().from(employees).where(eq(employees.id, id));
     return emp;
@@ -487,6 +511,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(leaveRequests);
   }
 
+  async getLeaveRequestsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<LeaveRequest>> {
+    const cond = companyId ? eq(leaveRequests.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(leaveRequests).where(cond);
+    const data = await db.select().from(leaveRequests).where(cond).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
   async getLeaveRequestsByEmployee(employeeId: string): Promise<LeaveRequest[]> {
     return db.select().from(leaveRequests).where(eq(leaveRequests.employeeId, employeeId));
   }
@@ -504,6 +535,13 @@ export class DatabaseStorage implements IStorage {
   async getAttendanceRecords(companyId?: string | null): Promise<Attendance[]> {
     if (companyId) return db.select().from(attendance).where(eq(attendance.companyId, companyId));
     return db.select().from(attendance);
+  }
+
+  async getAttendancePaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<Attendance>> {
+    const cond = companyId ? eq(attendance.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(attendance).where(cond);
+    const data = await db.select().from(attendance).where(cond).orderBy(desc(attendance.date)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
   async getAttendanceByEmployee(employeeId: string): Promise<Attendance[]> {
@@ -525,6 +563,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(jobPostings);
   }
 
+  async getJobPostingsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<JobPosting>> {
+    const cond = companyId ? eq(jobPostings.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(jobPostings).where(cond);
+    const data = await db.select().from(jobPostings).where(cond).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
   async getJobPosting(id: string): Promise<JobPosting | undefined> {
     const [job] = await db.select().from(jobPostings).where(eq(jobPostings.id, id));
     return job;
@@ -543,6 +588,13 @@ export class DatabaseStorage implements IStorage {
   async getPayrollRecords(companyId?: string | null): Promise<PayrollRecord[]> {
     if (companyId) return db.select().from(payrollRecords).where(eq(payrollRecords.companyId, companyId));
     return db.select().from(payrollRecords);
+  }
+
+  async getPayrollRecordsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<PayrollRecord>> {
+    const cond = companyId ? eq(payrollRecords.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(payrollRecords).where(cond);
+    const data = await db.select().from(payrollRecords).where(cond).orderBy(desc(payrollRecords.createdAt)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
   async getPayrollByEmployee(employeeId: string): Promise<PayrollRecord[]> {
@@ -698,6 +750,12 @@ export class DatabaseStorage implements IStorage {
 
   async getHelpdeskTickets(): Promise<HelpdeskTicket[]> {
     return db.select().from(helpdeskTickets).orderBy(desc(helpdeskTickets.createdAt));
+  }
+
+  async getHelpdeskTicketsPaginated(page: number, limit: number): Promise<PaginatedResult<HelpdeskTicket>> {
+    const [{ total }] = await db.select({ total: count() }).from(helpdeskTickets);
+    const data = await db.select().from(helpdeskTickets).orderBy(desc(helpdeskTickets.createdAt)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
   async getHelpdeskTicket(id: string): Promise<HelpdeskTicket | undefined> {
@@ -932,6 +990,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(aiExecutionLogs).orderBy(desc(aiExecutionLogs.startedAt));
   }
 
+  async getAiExecutionLogsPaginated(companyId: string | null | undefined, page: number, limit: number): Promise<PaginatedResult<AiExecutionLog>> {
+    const cond = companyId ? eq(aiExecutionLogs.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(aiExecutionLogs).where(cond);
+    const data = await db.select().from(aiExecutionLogs).where(cond).orderBy(desc(aiExecutionLogs.startedAt)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
   async getAiExecutionLog(id: string): Promise<AiExecutionLog | undefined> {
     const [log] = await db.select().from(aiExecutionLogs).where(eq(aiExecutionLogs.id, id));
     return log;
@@ -1062,6 +1127,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(notifications).orderBy(desc(notifications.createdAt));
   }
 
+  async getNotificationsPaginated(companyId: string | undefined, page: number, limit: number): Promise<PaginatedResult<Notification>> {
+    const cond = companyId ? eq(notifications.companyId, companyId) : undefined;
+    const [{ total }] = await db.select({ total: count() }).from(notifications).where(cond);
+    const data = await db.select().from(notifications).where(cond).orderBy(desc(notifications.createdAt)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
+  }
+
   async createNotification(notification: InsertNotification): Promise<Notification> {
     const [created] = await db.insert(notifications).values(notification).returning();
     return created;
@@ -1077,6 +1149,13 @@ export class DatabaseStorage implements IStorage {
 
   async getAccountTransactions(companyId: string): Promise<AccountTransaction[]> {
     return db.select().from(accountTransactions).where(eq(accountTransactions.companyId, companyId)).orderBy(desc(accountTransactions.createdAt));
+  }
+
+  async getAccountTransactionsPaginated(companyId: string, page: number, limit: number): Promise<PaginatedResult<AccountTransaction>> {
+    const cond = eq(accountTransactions.companyId, companyId);
+    const [{ total }] = await db.select({ total: count() }).from(accountTransactions).where(cond);
+    const data = await db.select().from(accountTransactions).where(cond).orderBy(desc(accountTransactions.createdAt)).limit(limit).offset((page - 1) * limit);
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
   async createAccountTransaction(tx: InsertAccountTransaction): Promise<AccountTransaction> {
