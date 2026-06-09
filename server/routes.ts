@@ -12,7 +12,7 @@ import { storage } from "./storage";
 import { seedDatabase } from "./seed";
 import { cacheGet, cacheSet, cacheDel } from "./cache";
 import { enqueueJob, getJob, hasRunningOrchestration } from "./job-queue";
-import { aiApiLimiter, orchestrationLimiter } from "./rate-limit";
+import { aiApiLimiter, orchestrationLimiter, loginRateLimiter } from "./rate-limit";
 import {
   loginSchema, insertEmployeeSchema, insertLeaveRequestSchema,
   insertAttendanceSchema, insertJobPostingSchema,
@@ -30,18 +30,21 @@ import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { executeOrchestration } from "./orchestration-runner";
 
+const AI_CALL_TIMEOUT_MS = 45_000;
+
 function getOpenAIClient() {
   const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
   const baseURL = process.env.OPENAI_API_KEY
     ? undefined
     : process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
-  return new OpenAI({ apiKey, baseURL });
+  return new OpenAI({ apiKey, baseURL, timeout: AI_CALL_TIMEOUT_MS });
 }
 
 function getAnthropicClient() {
   return new Anthropic({
     apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
     baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+    timeout: AI_CALL_TIMEOUT_MS,
   });
 }
 
@@ -50,6 +53,12 @@ declare module "express-session" {
     userId: string;
   }
 }
+
+// Allowed image MIME types and extensions for logo uploads
+const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"]);
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/svg+xml", "image/webp",
+]);
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -61,11 +70,29 @@ const upload = multer({
   }),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const allowed = [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"];
     const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, allowed.includes(ext));
+    if (ALLOWED_IMAGE_EXTS.has(ext) && ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only image files (PNG, JPG, GIF, SVG, WebP) are allowed"));
+    }
   },
 });
+
+// Allowed spreadsheet/CSV MIME types for bulk import uploads
+const ALLOWED_IMPORT_EXTS = new Set([".xlsx", ".xls", ".csv"]);
+const ALLOWED_IMPORT_MIMES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "text/csv",
+  "application/csv",
+  "text/plain", // some OS/browsers send CSV as text/plain
+]);
+
+// In-memory account lockout tracker (keyed by email)
+const loginFailures = new Map<string, { count: number; lockedUntil: number }>();
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60_000;
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.session.userId) {
@@ -295,8 +322,15 @@ function normalizePageEventBindings(
 
 
 async function getPlatformUserPermissions(userId: string): Promise<string[]> {
+  const cacheKey = `perms:${userId}`;
+  const cached = await cacheGet(cacheKey);
+  if (Array.isArray(cached)) return cached as string[];
+
   const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, userId));
-  if (userRoleRows.length === 0) return [];
+  if (userRoleRows.length === 0) {
+    await cacheSet(cacheKey, [], 300);
+    return [];
+  }
   const roleIds = userRoleRows.map(r => r.roleId);
   const allRoles = await storage.getRoles();
   const matchedRoles = allRoles.filter(r => roleIds.includes(r.id) && r.status === "active");
@@ -306,7 +340,9 @@ async function getPlatformUserPermissions(userId: string): Promise<string[]> {
       for (const p of role.permissions) perms.add(p);
     }
   }
-  return [...perms];
+  const result = [...perms];
+  await cacheSet(cacheKey, result, 300);
+  return result;
 }
 
 async function requireAdmin(req: Request, res: Response, next: NextFunction) {
@@ -1013,17 +1049,39 @@ YOUR RULES:
     }
   });
 
-  app.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", loginRateLimiter, async (req, res) => {
     try {
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Invalid credentials format" });
       }
 
-      const user = await storage.getUserByEmail(parsed.data.email);
+      const email = parsed.data.email.toLowerCase().trim();
+
+      // Account lockout check
+      const now = Date.now();
+      const failures = loginFailures.get(email);
+      if (failures && failures.count >= LOGIN_MAX_FAILURES && now < failures.lockedUntil) {
+        const remaining = Math.ceil((failures.lockedUntil - now) / 60_000);
+        return res.status(429).json({
+          message: `Account temporarily locked due to too many failed attempts. Try again in ${remaining} minute(s).`,
+        });
+      }
+
+      const recordFailure = () => {
+        const f = loginFailures.get(email) ?? { count: 0, lockedUntil: 0 };
+        f.count += 1;
+        f.lockedUntil = f.count >= LOGIN_MAX_FAILURES ? now + LOGIN_LOCKOUT_MS : f.lockedUntil;
+        loginFailures.set(email, f);
+      };
+
+      const clearFailures = () => loginFailures.delete(email);
+
+      const user = await storage.getUserByEmail(email);
       if (user) {
         const valid = await bcrypt.compare(parsed.data.password, user.password);
         if (valid) {
+          clearFailures();
           req.session.userId = user.id;
           const { password, ...safeUser } = user;
           return res.json(safeUser);
@@ -1031,10 +1089,11 @@ YOUR RULES:
         // Password didn't match the platform-admin record — fall through to check company users
       }
 
-      const platformUser = await storage.getPlatformUserByEmail(parsed.data.email);
+      const platformUser = await storage.getPlatformUserByEmail(email);
       if (platformUser) {
         const valid = await bcrypt.compare(parsed.data.password, platformUser.password);
         if (!valid) {
+          recordFailure();
           return res.status(401).json({ message: "Invalid email or password" });
         }
         if (platformUser.status !== "active") {
@@ -1043,12 +1102,13 @@ YOUR RULES:
         if (parsed.data.shortCode) {
           const company = await storage.getCompanyByShortCode(parsed.data.shortCode);
           if (!company || company.id !== platformUser.companyId) {
+            recordFailure();
             return res.status(401).json({ message: "Invalid email or password" });
           }
         } else if (platformUser.companyId) {
-          // Platform users with a company must log in via their company URL
           return res.status(403).json({ message: "Please log in using your company URL (e.g. /your-company-code)", requiresCompanyUrl: true });
         }
+        clearFailures();
         req.session.userId = platformUser.id;
         const perms = await getPlatformUserPermissions(platformUser.id);
         const normalized = normalizePlatformUser(platformUser, perms);
@@ -1056,6 +1116,7 @@ YOUR RULES:
         return res.json(safeUser);
       }
 
+      recordFailure();
       return res.status(401).json({ message: "Invalid email or password" });
     } catch (error) {
       return res.status(500).json({ message: "Login failed" });
@@ -1441,11 +1502,13 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       return res.status(409).json({ message: "Role already assigned" });
     }
     const userRole = await storage.assignRole({ userId: req.params.id, roleId });
+    await cacheDel(`perms:${req.params.id}`);
     res.status(201).json(userRole);
   });
 
   app.delete("/api/platform-users/:userId/roles/:roleId", requireAdmin, async (req, res) => {
     await storage.removeRole(req.params.userId, req.params.roleId);
+    await cacheDel(`perms:${req.params.userId}`);
     res.json({ message: "Role removed" });
   });
 
@@ -1791,7 +1854,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   // AI Insights for employee data
-  app.get("/api/employees/ai-insights", requireAuth, async (req, res) => {
+  app.get("/api/employees/ai-insights", requireAuth, aiApiLimiter, async (req, res) => {
     try {
       const companyId = await getSessionCompanyId(req);
       const employees = await storage.getEmployees(companyId);
@@ -1885,6 +1948,14 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   const importUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      if (ALLOWED_IMPORT_EXTS.has(ext) && ALLOWED_IMPORT_MIMES.has(file.mimetype)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only .xlsx, .xls, and .csv files are allowed for import"));
+      }
+    },
   });
 
   app.post("/api/employees/import", requireAuth, importUpload.single("file"), async (req, res) => {
@@ -8099,6 +8170,7 @@ Rules:
             }
 
           } else if (action.type === "generate_report") {
+            const ExcelJS = await import("exceljs");
             const xlsxMod = await import("xlsx");
             const XLSX = (xlsxMod as any).default ?? xlsxMod;
             const fs = await import("fs");
@@ -8204,41 +8276,30 @@ Rules:
               return fn ? fn() : "";
             };
 
-            // Build output workbook starting from the template (preserves header styling)
-            const outWb = XLSX.utils.book_new();
-            // Start with just the header row copied from the template
-            const outWs: any = {};
-            // Copy header row cells (row 0) from the template including any cell styles
-            for (let C = templateRange.s.c; C <= templateRange.e.c; C++) {
-              const srcAddr = XLSX.utils.encode_cell({ r: 0, c: C });
-              const dstAddr = XLSX.utils.encode_cell({ r: 0, c: C });
-              outWs[dstAddr] = { ...templateWs[srcAddr] };
-            }
+            // Build output workbook with exceljs (avoids SheetJS prototype-pollution CVEs)
+            const wb = new (ExcelJS as any).Workbook();
+            const ws = wb.addWorksheet(templateSheetName);
 
-            // Fill data rows starting from row 2 (index 1)
-            scopedEmps.forEach((e, rowIdx) => {
-              for (let C = 0; C < templateHeaders.length; C++) {
-                const cellAddr = XLSX.utils.encode_cell({ r: rowIdx + 1, c: C });
-                const value = mapColumnToValue(templateHeaders[C], e);
-                outWs[cellAddr] = { v: value, t: "s" };
-              }
+            // Header row (bold)
+            const headerRow = ws.addRow(templateHeaders);
+            headerRow.font = { bold: true };
+
+            // Data rows
+            scopedEmps.forEach(e => {
+              ws.addRow(templateHeaders.map(h => mapColumnToValue(h, e)));
             });
 
-            // Set sheet range and column widths
-            outWs["!ref"] = XLSX.utils.encode_range({
-              s: { r: 0, c: 0 },
-              e: { r: scopedEmps.length, c: templateHeaders.length - 1 },
-            });
-            if (templateWs["!cols"]) outWs["!cols"] = templateWs["!cols"];
-            if (templateWs["!rows"]) outWs["!rows"] = templateWs["!rows"];
-
-            XLSX.utils.book_append_sheet(outWb, outWs, templateSheetName);
+            // Auto-width columns (approx)
+            ws.columns = templateHeaders.map((h: string) => ({
+              header: h,
+              width: Math.max(h.length + 2, 14),
+            }));
 
             const safeName = templateRecord.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
             const fileName = `report-${safeName}-${Date.now()}.xlsx`;
             const outputPath = path.join(process.cwd(), "client/public/uploads", fileName);
-            const outBuffer = XLSX.write(outWb, { bookType: "xlsx", type: "buffer" });
-            fs.writeFileSync(outputPath, outBuffer);
+            const outBuffer = await wb.xlsx.writeBuffer();
+            fs.writeFileSync(outputPath, Buffer.from(outBuffer as ArrayBuffer));
 
             results.push({
               ...action,
@@ -8387,6 +8448,18 @@ Rules:
     }
   });
 
+  const ALLOWED_TEMPLATE_EXTS = new Set([".xlsx", ".xls", ".docx", ".doc", ".csv", ".pdf"]);
+  const ALLOWED_TEMPLATE_MIMES = new Set([
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "text/csv",
+    "application/csv",
+    "text/plain",
+    "application/pdf",
+  ]);
+
   const templateUpload = multer({
     storage: multer.diskStorage({
       destination: path.join(process.cwd(), "client/public/uploads"),
@@ -8397,9 +8470,12 @@ Rules:
     }),
     limits: { fileSize: 20 * 1024 * 1024 },
     fileFilter: (_req, file, cb) => {
-      const allowed = [".xlsx", ".xls", ".docx", ".doc", ".csv", ".pdf"];
       const ext = path.extname(file.originalname).toLowerCase();
-      cb(null, allowed.includes(ext));
+      if (ALLOWED_TEMPLATE_EXTS.has(ext) && ALLOWED_TEMPLATE_MIMES.has(file.mimetype)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only .xlsx, .xls, .docx, .doc, .csv, and .pdf files are allowed"));
+      }
     },
   });
 
