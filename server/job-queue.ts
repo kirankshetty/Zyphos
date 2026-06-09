@@ -118,8 +118,16 @@ let activeJobs = 0;
 async function processNextJob(): Promise<void> {
   if (activeJobs >= MAX_CONCURRENT) return;
 
+  // Fast-path check — avoids acquiring a client when there's nothing to do.
+  // pool.query() auto-acquires and releases a connection for this single query.
+  const { rows: peek } = await pool.query(
+    `SELECT 1 FROM background_jobs WHERE status = 'pending' LIMIT 1`
+  );
+  if (peek.length === 0) return;
+
+  // Claim the job inside a transaction using FOR UPDATE SKIP LOCKED so
+  // multiple server instances never pick the same job (req 1, 15).
   const client = await pool.connect();
-  let jobId: string | null = null;
   try {
     await client.query("BEGIN");
     const { rows } = await client.query(`
@@ -130,14 +138,12 @@ async function processNextJob(): Promise<void> {
       LIMIT 1
       FOR UPDATE SKIP LOCKED
     `);
-    if (rows.length === 0) { await client.query("ROLLBACK"); return; }
+    if (rows.length === 0) { await client.query("ROLLBACK"); client.release(); return; }
 
     const job = rows[0];
-    jobId = job.id;
-
     await client.query(
       `UPDATE background_jobs SET status = 'running', started_at = NOW() WHERE id = $1`,
-      [jobId]
+      [job.id]
     );
     await client.query("COMMIT");
     client.release();
@@ -146,7 +152,7 @@ async function processNextJob(): Promise<void> {
     runJob(job).finally(() => { activeJobs--; });
   } catch (err) {
     try { await client.query("ROLLBACK"); } catch (_) {}
-    client.release();
+    try { client.release(); } catch (_) {}
   }
 }
 
@@ -176,7 +182,13 @@ async function runJob(job: { id: string; type: string; payload: any; triggeredBy
 // ── Start worker ───────────────────────────────────────────────────────────────
 
 export function startJobWorker(): void {
-  const interval = setInterval(processNextJob, 5_000);
+  // Wrap each tick in .catch() so a DB timeout or network blip never
+  // produces an unhandled promise rejection that crashes Node.js (req 2).
+  const interval = setInterval(() => {
+    processNextJob().catch((err: any) => {
+      console.error("[job-queue] Worker tick error (non-fatal):", err.message);
+    });
+  }, 5_000);
   interval.unref(); // don't keep process alive for worker alone
   console.log("[job-queue] Worker started — polling every 5 s");
 }
