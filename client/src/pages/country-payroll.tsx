@@ -114,7 +114,10 @@ function SalaryCalculatorDialog({
       setResult(data);
     },
     onError: (err: Error) => {
-      toast({ title: "Calculation failed", description: err.message, variant: "destructive" });
+      const desc = err.message && err.message.length > 200
+        ? err.message.slice(0, 200) + "…"
+        : (err.message || "Please try again.");
+      toast({ title: "Calculation failed", description: desc, variant: "destructive" });
     },
   });
 

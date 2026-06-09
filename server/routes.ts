@@ -2753,6 +2753,7 @@ Return ONLY valid JSON (no markdown):
         model: "gpt-4o-mini",
         messages: [{ role: "user", content: prompt }],
         max_tokens: 2000,
+        response_format: { type: "json_object" },
       });
 
       const content = response.choices[0]?.message?.content?.trim();
@@ -2777,7 +2778,12 @@ Return ONLY valid JSON (no markdown):
 
       res.json(parsed);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      // Sanitize the error message — OpenAI API errors can carry large raw
+      // response bodies with special/binary characters that flood the client UI.
+      const raw: string = typeof error?.message === "string" ? error.message : String(error);
+      const safe = raw.replace(/[^\x20-\x7E]/g, "").slice(0, 250).trim();
+      const msg = safe.length > 10 ? safe : "Salary calculation failed. Please try again.";
+      res.status(500).json({ message: msg });
     }
   });
 
