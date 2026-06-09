@@ -7495,13 +7495,12 @@ Provide a consolidated summary with key findings, recommendations, and any items
   app.get("/api/my-theme", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.json({});
-    // Cache theme per company — it changes rarely but is fetched on every page load (req 6)
     const cacheKey = `theme:${companyId}`;
-    const cached = cacheGet<any>(cacheKey);
+    const cached = await cacheGet<any>(cacheKey);
     if (cached !== null) return res.json(cached);
     const company = await storage.getCompany(companyId);
     const theme = (company as any)?.themeSettings ?? {};
-    cacheSet(cacheKey, theme, 120_000); // 2 min TTL
+    await cacheSet(cacheKey, theme, 120_000);
     res.json(theme);
   });
 
@@ -7509,7 +7508,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const companyId = await getSessionCompanyId(req);
     if (!companyId) return res.status(400).json({ message: "No company context" });
     const updated = await storage.updateCompany(companyId, { themeSettings: req.body } as any);
-    cacheDel(`theme:${companyId}`); // invalidate on write (req 6)
+    await cacheDel(`theme:${companyId}`);
     res.json((updated as any)?.themeSettings ?? {});
   });
 
