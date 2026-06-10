@@ -696,7 +696,15 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   });
 
   const { data: ipData, isLoading: ipLoading } = useQuery<{ ip: string | null }>({
-    queryKey: ["/api/system/outbound-ip"],
+    queryKey: ["client-ipv4"],
+    queryFn: async () => {
+      try {
+        const res = await fetch("https://api.ipify.org?format=json");
+        return (await res.json()) as { ip: string };
+      } catch {
+        return { ip: null };
+      }
+    },
     enabled: open && !isSpecialType,
     staleTime: 5 * 60 * 1000,
   });
@@ -1134,7 +1142,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                                   {ipData.ip}
                                 </span>
                                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  IPv4 Address — whitelist on your cloud database before connecting
+                                  Your public IPv4 — whitelist this on your cloud database before connecting
                                 </p>
                               </div>
                               <button
