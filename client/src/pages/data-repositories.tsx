@@ -676,6 +676,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [aiMode, setAiMode] = useState(false);
   const [useConnString, setUseConnString] = useState(false);
   const [parsingAi, setParsingAi] = useState(false);
+  const [copiedIp, setCopiedIp] = useState(false);
 
   // API Integrator state
   const [selectedIntegratorId, setSelectedIntegratorId] = useState("");
@@ -692,6 +693,12 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   const { data: integrators = [] } = useQuery<Integration[]>({
     queryKey: ["/api/integrations"],
     enabled: isApiIntegrator && open,
+  });
+
+  const { data: ipData, isLoading: ipLoading } = useQuery<{ ip: string | null }>({
+    queryKey: ["/api/system/outbound-ip"],
+    enabled: open && !isSpecialType,
+    staleTime: 5 * 60 * 1000,
   });
 
   const selectedIntegrator = integrators.find((i: Integration) => i.id === selectedIntegratorId);
@@ -1010,6 +1017,45 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
           /* ── Standard DB connection ──────────────────────────────────── */
           ) : (
             <>
+              {/* ── Outbound IP / Whitelist Banner ─────────────────────── */}
+              <div className="rounded-lg border bg-blue-500/5 border-blue-500/20 p-3 flex items-start gap-3" data-testid="banner-outbound-ip">
+                <Network className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-semibold text-foreground mb-0.5">Server outbound IP — whitelist before connecting</div>
+                  <div className="flex items-center gap-2 min-h-[22px]">
+                    {ipLoading ? (
+                      <span className="text-xs text-muted-foreground flex items-center gap-1.5">
+                        <Loader2 className="w-3 h-3 animate-spin" />Detecting IP…
+                      </span>
+                    ) : ipData?.ip ? (
+                      <>
+                        <span className="font-mono text-sm font-bold text-blue-600 dark:text-blue-400 tracking-wide select-all" data-testid="text-outbound-ip">
+                          {ipData.ip}
+                        </span>
+                        <button
+                          type="button"
+                          title="Copy IP"
+                          className="text-muted-foreground hover:text-foreground transition-colors"
+                          onClick={() => {
+                            navigator.clipboard.writeText(ipData.ip!);
+                            setCopiedIp(true);
+                            setTimeout(() => setCopiedIp(false), 2000);
+                          }}
+                          data-testid="button-copy-ip"
+                        >
+                          {copiedIp ? <Check className="w-3.5 h-3.5 text-green-500" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground italic">IP unavailable — check network/proxy settings</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1 leading-relaxed">
+                    Add this IP to your cloud database's allowlist so Zyphos can establish a connection.
+                  </p>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium">Connection Details</span>
                 {!USES_URI.includes(form.dbType) && (
