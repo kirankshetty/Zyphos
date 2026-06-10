@@ -669,6 +669,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
     connectionType: "connection_string",
     host: "", port: "5432", database: "", user: "", password: "", ssl: false,
     connectionString: "",
+    proxyUrl: "",
     aiPrompt: "",
   });
   const [showPassword, setShowPassword] = useState(false);
@@ -695,7 +696,15 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   });
 
   const { data: ipData, isLoading: ipLoading } = useQuery<{ ip: string | null }>({
-    queryKey: ["/api/system/outbound-ip"],
+    queryKey: ["client-ipv4"],
+    queryFn: async () => {
+      try {
+        const res = await fetch("https://api.ipify.org?format=json");
+        return (await res.json()) as { ip: string };
+      } catch {
+        return { ip: null };
+      }
+    },
     enabled: open && !isSpecialType,
     staleTime: 5 * 60 * 1000,
   });
@@ -801,9 +810,10 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
     if (isMongoUri && !form.connectionString.trim()) {
       return toast({ title: "Connection URI is required", variant: "destructive" });
     }
+    const proxy = form.proxyUrl.trim() ? { proxyUrl: form.proxyUrl.trim() } : {};
     const connectionConfig = isMongoUri
-      ? { connectionString: form.connectionString.trim() }
-      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
+      ? { connectionString: form.connectionString.trim(), ...proxy }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl, ...proxy };
     createMutation.mutate({
       name: form.name.trim(),
       description: form.description.trim(),
@@ -1133,7 +1143,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                                   {ipData.ip}
                                 </span>
                                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  Zyphos server IPv4 — whitelist this on your cloud database
+                                  Your device IPv4 — whitelist this, then use "Route via your device" below to connect from this IP
                                 </p>
                               </div>
                               <button
@@ -1167,6 +1177,19 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                           <Label htmlFor="ssl-toggle">Enable SSL / TLS</Label>
                         </div>
                       )}
+                      <div className="col-span-2 rounded-lg border border-dashed border-muted-foreground/30 p-3 space-y-2">
+                        <div>
+                          <p className="text-xs font-medium">Route via your device <span className="text-muted-foreground font-normal">(optional)</span></p>
+                          <p className="text-[11px] text-muted-foreground mt-0.5">Connections normally come from the Zyphos server. To route them through your device instead, run a local proxy then paste the address here.</p>
+                          <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 1080 -f -C -q -N localhost</code>
+                        </div>
+                        <Input
+                          data-testid="input-proxy-url"
+                          placeholder="socks5://127.0.0.1:1080"
+                          value={form.proxyUrl}
+                          onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1390,13 +1413,15 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
     password: cfg.password || "",
     ssl: cfg.ssl ?? false,
     connectionString: cfg.connectionString || "",
+    proxyUrl: cfg.proxyUrl || "",
   });
   const [showPw, setShowPw] = useState(false);
 
   const buildConnCfg = () => {
+    const proxy = form.proxyUrl.trim() ? { proxyUrl: form.proxyUrl.trim() } : {};
     return (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
-      ? { connectionString: form.connectionString.trim() }
-      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
+      ? { connectionString: form.connectionString.trim(), ...proxy }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl, ...proxy };
   };
 
   const saveMutation = useMutation({
@@ -1541,6 +1566,19 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
               onCheckedChange={v => setForm(p => ({ ...p, ssl: v }))}
             />
             <Label htmlFor="edit-ssl">Enable SSL / TLS</Label>
+          </div>
+          <div className="col-span-2 rounded-lg border border-dashed border-muted-foreground/30 p-3 space-y-2">
+            <div>
+              <p className="text-xs font-medium">Route via your device <span className="text-muted-foreground font-normal">(optional)</span></p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Connections normally come from the Zyphos server. To route them through your device instead, run a local proxy then paste the address here.</p>
+              <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 1080 -f -C -q -N localhost</code>
+            </div>
+            <Input
+              data-testid="input-edit-proxy-url"
+              placeholder="socks5://127.0.0.1:1080"
+              value={form.proxyUrl}
+              onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
+            />
           </div>
         </div>
       )}
