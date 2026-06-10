@@ -695,15 +695,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
   });
 
   const { data: ipData, isLoading: ipLoading } = useQuery<{ ip: string | null }>({
-    queryKey: ["client-ipv4"],
-    queryFn: async () => {
-      try {
-        const res = await fetch("https://api.ipify.org?format=json");
-        return (await res.json()) as { ip: string };
-      } catch {
-        return { ip: null };
-      }
-    },
+    queryKey: ["/api/system/outbound-ip"],
     enabled: open && !isSpecialType,
     staleTime: 5 * 60 * 1000,
   });
@@ -1141,7 +1133,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                                   {ipData.ip}
                                 </span>
                                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  Your public IPv4 — whitelist this on your cloud database before connecting
+                                  Zyphos server IPv4 — whitelist this on your cloud database
                                 </p>
                               </div>
                               <button
