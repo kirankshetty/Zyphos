@@ -827,12 +827,12 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-lg" data-testid="dialog-add-repository">
-        <DialogHeader>
+      <DialogContent className="max-w-lg flex flex-col max-h-[90vh]" data-testid="dialog-add-repository">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Connect Data Source</DialogTitle>
           <DialogDescription>Add a database, API, or file to start building a data lake.</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-2">
+        <div className="space-y-4 py-2 overflow-y-auto flex-1 min-h-0 pr-1">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Repository Name</Label>
@@ -1197,7 +1197,7 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
             </>
           )}
         </div>
-        <DialogFooter>
+        <DialogFooter className="shrink-0 pt-2 border-t">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button onClick={handleSubmit} disabled={isPending} data-testid="button-create-repository">
             {isPending
