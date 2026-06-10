@@ -10412,6 +10412,9 @@ Return JSON exactly:
   });
 
   app.post("/api/data-repositories/:id/generate-semantic-layer", requireAdmin, async (req, res) => {
+    // Semantic layer generation fires large parallel Claude calls — allow up to 3 minutes
+    req.setTimeout(180_000);
+    res.setTimeout(180_000);
     try {
       const repo = await storage.getDataRepository(req.params.id);
       if (!repo) return res.status(404).json({ message: "Not found" });
@@ -10483,19 +10486,34 @@ Return JSON exactly:
       });
 
       const fullSchemaText = buildSchemaText(sorted);
-      console.log(`[semantic-layer] Schema text: ${fullSchemaText.length} chars total`);
+      console.log(`[semantic-layer] Schema text: ${fullSchemaText.length} chars | ${allSchemas.length} tables`);
 
-      // Claude input budget: 130K chars safely within 200K token context
-      // For entities we want FK-heavy tables first; for relationships we need all
-      const INPUT_BUDGET = 130000;
-      const schemaForEntities = fullSchemaText.length <= INPUT_BUDGET
-        ? fullSchemaText
-        : buildSchemaText(sorted.slice(0, Math.ceil(allSchemas.length * 0.65)));
-      const schemaForRels = fullSchemaText.length <= INPUT_BUDGET
-        ? fullSchemaText
-        : buildSchemaText(sorted.slice(Math.ceil(allSchemas.length * 0.35)));
+      // Hard-cap schema text to budget, always cutting at a newline boundary so no line is broken
+      const capToInputBudget = (text: string, budget: number): string => {
+        if (text.length <= budget) return text;
+        const lastNl = text.lastIndexOf("\n", budget);
+        return lastNl > 0 ? text.slice(0, lastNl) : text.slice(0, budget);
+      };
 
-      const anthropic = getAnthropicClient();
+      // Claude input budget: 80K chars (~300–400 tables) keeps calls well under 60s
+      // Call 1 (entities): FK-richest tables first (already sorted)
+      // Call 2 (relationships): middle slice to complement call 1
+      const INPUT_BUDGET = 80_000;
+      const schemaForEntities = capToInputBudget(fullSchemaText, INPUT_BUDGET);
+      const schemaForRels = capToInputBudget(
+        fullSchemaText.length <= INPUT_BUDGET
+          ? fullSchemaText
+          : buildSchemaText(sorted.slice(Math.ceil(allSchemas.length * 0.30))),
+        INPUT_BUDGET
+      );
+      console.log(`[semantic-layer] Sending ${schemaForEntities.length} chars to call1, ${schemaForRels.length} chars to call2`);
+
+      // Use a dedicated long-timeout client for semantic layer (parallel large AI calls)
+      const anthropic = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+        timeout: 170_000,
+      });
       const dbCtx = `Database: ${repo.name} (${repo.dbType}) | Domain: ${(repo as any).semanticContext || "HR and payroll management"} | Total tables: ${allSchemas.length}`;
 
       // ── CALL 1 (parallel with Call 2): Business Entities + Star Schema ───────
