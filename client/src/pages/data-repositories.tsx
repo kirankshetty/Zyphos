@@ -1404,6 +1404,17 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
   const cfg = (repo.connectionConfig || {}) as Record<string, any>;
   const hasConnString = !!cfg.connectionString;
 
+  const { data: ipData } = useQuery<{ ip: string | null }>({
+    queryKey: ["client-ipv4"],
+    queryFn: async () => {
+      try {
+        const res = await fetch("https://api.ipify.org?format=json");
+        return (await res.json()) as { ip: string };
+      } catch { return { ip: null }; }
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
   const [useConnStr, setUseConnStr] = useState(hasConnString);
   const [form, setForm] = useState({
     host: cfg.host || "",
@@ -1416,6 +1427,13 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
     proxyUrl: cfg.proxyUrl || "",
   });
   const [showPw, setShowPw] = useState(false);
+
+  // Auto-fill proxy URL with device IP once fetched (only if not already set)
+  useEffect(() => {
+    if (ipData?.ip && !form.proxyUrl) {
+      setForm(p => ({ ...p, proxyUrl: `socks5://${ipData.ip}:1080` }));
+    }
+  }, [ipData?.ip]);
 
   const buildConnCfg = () => {
     const proxy = form.proxyUrl.trim() ? { proxyUrl: form.proxyUrl.trim() } : {};

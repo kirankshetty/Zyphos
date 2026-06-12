@@ -9270,8 +9270,6 @@ Rules:
   });
 
   app.put("/api/data-repositories/:id", requireAdmin, async (req, res) => {
-    const cfg = req.body?.connectionConfig;
-    process.stderr.write(`[dr-put] proxyUrl=${cfg?.proxyUrl ?? "NONE"} keys=${Object.keys(cfg || {}).join(",")}\n`);
     const repo = await storage.updateDataRepository(req.params.id, req.body);
     res.json(repo);
   });
@@ -9286,7 +9284,6 @@ Rules:
     const repo = await storage.getDataRepository(req.params.id);
     if (!repo) return res.status(404).json({ message: "Not found" });
     const cfg = repo.connectionConfig || {};
-    const debugPrefix = `[proxy:${(cfg as any).proxyUrl ?? "NONE"}]`;
     try {
       if (repo.dbType === "mongodb") {
         const info = await testMongoConnection(cfg);
@@ -9311,7 +9308,7 @@ Rules:
       }
     } catch (err: any) {
       await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
-      res.status(400).json({ success: false, message: `${debugPrefix} ${err.message}` });
+      res.status(400).json({ success: false, message: err.message });
     }
   });
 
