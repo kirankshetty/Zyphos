@@ -11678,23 +11678,20 @@ async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<an
   };
 
   // Route through SOCKS5 proxy for a static outbound IP
+  // NOTE: tedious reads connector from config.options.connector, NOT config.connector
   if (cfg.proxyUrl) {
     const proxy = parseSocksProxy(String(cfg.proxyUrl));
     if (proxy) {
       const socksLib = await import("socks");
-      poolConfig.connector = (_opts: any, callback: (err: Error | null, socket?: any) => void) => {
-        socksLib.SocksClient.createConnection(
-          {
-            proxy: { host: proxy.host, port: proxy.port, type: 5, userId: proxy.userId, password: proxy.password },
-            command: "connect",
-            destination: { host: server, port },
-          },
-          (err: Error | null, info: any) => {
-            if (err) return callback(err);
-            callback(null, info?.socket);
-          }
-        );
+      poolConfig.options.connector = async () => {
+        const info = await socksLib.SocksClient.createConnection({
+          proxy: { host: proxy.host, port: proxy.port, type: 5, userId: proxy.userId, password: proxy.password },
+          command: "connect",
+          destination: { host: server, port },
+        });
+        return info.socket;
       };
+      console.log(`[mssql] routing via SOCKS5 proxy ${proxy.host}:${proxy.port} → ${server}:${port}`);
     }
   }
 
