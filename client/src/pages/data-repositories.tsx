@@ -1180,12 +1180,12 @@ function AddRepositoryDialog({ open, onClose }: { open: boolean; onClose: () => 
                       <div className="col-span-2 rounded-lg border border-dashed border-muted-foreground/30 p-3 space-y-2">
                         <div>
                           <p className="text-xs font-medium">Route via your device <span className="text-muted-foreground font-normal">(optional)</span></p>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">Connections normally come from the Zyphos server. To route them through your device instead, run a local proxy then paste the address here.</p>
-                          <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 1080 -f -C -q -N localhost</code>
+                          <p className="text-[11px] text-muted-foreground mt-0.5">Run this command on your device to start a proxy, then enter <span className="font-mono">socks5://YOUR_DEVICE_IP:1080</span> below (use your actual IP, not 127.0.0.1).</p>
+                          <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 0.0.0.0:1080 -f -C -q -N localhost</code>
                         </div>
                         <Input
                           data-testid="input-proxy-url"
-                          placeholder="socks5://127.0.0.1:1080"
+                          placeholder="socks5://171.76.80.6:1080"
                           value={form.proxyUrl}
                           onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
                         />
@@ -1570,12 +1570,12 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
           <div className="col-span-2 rounded-lg border border-dashed border-muted-foreground/30 p-3 space-y-2">
             <div>
               <p className="text-xs font-medium">Route via your device <span className="text-muted-foreground font-normal">(optional)</span></p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Connections normally come from the Zyphos server. To route them through your device instead, run a local proxy then paste the address here.</p>
-              <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 1080 -f -C -q -N localhost</code>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Run this command on your device to start a proxy, then enter <span className="font-mono">socks5://YOUR_DEVICE_IP:1080</span> below (use your actual IP, not 127.0.0.1).</p>
+              <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 0.0.0.0:1080 -f -C -q -N localhost</code>
             </div>
             <Input
               data-testid="input-edit-proxy-url"
-              placeholder="socks5://127.0.0.1:1080"
+              placeholder="socks5://171.76.80.6:1080"
               value={form.proxyUrl}
               onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
             />
