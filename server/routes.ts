@@ -9284,6 +9284,7 @@ Rules:
     const repo = await storage.getDataRepository(req.params.id);
     if (!repo) return res.status(404).json({ message: "Not found" });
     const cfg = repo.connectionConfig || {};
+    console.log(`[test-conn] dbType=${repo.dbType} proxyUrl=${(cfg as any).proxyUrl ?? "(none)"} host=${(cfg as any).host}`);
     try {
       if (repo.dbType === "mongodb") {
         const info = await testMongoConnection(cfg);
