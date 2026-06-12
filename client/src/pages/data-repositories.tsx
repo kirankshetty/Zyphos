@@ -1933,7 +1933,7 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
 
   return (
     <Sheet open onOpenChange={onClose}>
-      <SheetContent className="w-full sm:max-w-2xl overflow-hidden flex flex-col" data-testid="sheet-repository-detail">
+      <SheetContent className="w-full sm:max-w-5xl overflow-hidden flex flex-col" data-testid="sheet-repository-detail">
         <SheetHeader className="pb-4">
           <div className="flex items-center gap-2">
             <StatusIcon status={repo.status} />
