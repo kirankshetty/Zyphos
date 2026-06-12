@@ -9270,6 +9270,8 @@ Rules:
   });
 
   app.put("/api/data-repositories/:id", requireAdmin, async (req, res) => {
+    const cfg = req.body?.connectionConfig;
+    process.stderr.write(`[dr-put] proxyUrl=${cfg?.proxyUrl ?? "NONE"} keys=${Object.keys(cfg || {}).join(",")}\n`);
     const repo = await storage.updateDataRepository(req.params.id, req.body);
     res.json(repo);
   });
