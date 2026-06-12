@@ -9284,7 +9284,7 @@ Rules:
     const repo = await storage.getDataRepository(req.params.id);
     if (!repo) return res.status(404).json({ message: "Not found" });
     const cfg = repo.connectionConfig || {};
-    console.log(`[test-conn] dbType=${repo.dbType} proxyUrl=${(cfg as any).proxyUrl ?? "(none)"} host=${(cfg as any).host}`);
+    const debugPrefix = `[proxy:${(cfg as any).proxyUrl ?? "NONE"}]`;
     try {
       if (repo.dbType === "mongodb") {
         const info = await testMongoConnection(cfg);
@@ -9309,7 +9309,7 @@ Rules:
       }
     } catch (err: any) {
       await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
-      res.status(400).json({ success: false, message: err.message });
+      res.status(400).json({ success: false, message: `${debugPrefix} ${err.message}` });
     }
   });
 
