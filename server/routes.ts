@@ -11532,9 +11532,11 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
 async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Promise<void> {
   const mssqlMod = await import("mssql");
   const mssql = (mssqlMod as any).default ?? mssqlMod;
+  const rawHost = cfg.host || cfg.server || "localhost";
+  const { server, port } = parseMssqlHost(rawHost, cfg.port);
   const pool = new mssql.ConnectionPool({
-    server: cfg.host || cfg.server || "localhost",
-    port: cfg.port ? Number(cfg.port) : 1433,
+    server,
+    port,
     database: cfg.database,
     user: cfg.user,
     password: cfg.password,
