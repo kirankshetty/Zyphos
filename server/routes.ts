@@ -9322,6 +9322,15 @@ Rules:
           message.includes("ENOTFOUND");
         if (isFirewall && !isRelayActive(repo.id)) {
           const blockedIp = message.match(/IP address '([^']+)'/)?.[1];
+          // Persist the server IP so the Connection tab can show it for whitelisting
+          if (blockedIp) {
+            const existingCfg = (repo.connectionConfig || {}) as Record<string, any>;
+            if (existingCfg.lastKnownServerIp !== blockedIp) {
+              await storage.updateDataRepository(repo.id, {
+                connectionConfig: { ...existingCfg, lastKnownServerIp: blockedIp },
+              });
+            }
+          }
           message =
             `Connection blocked${blockedIp ? ` — server IP ${blockedIp} is not whitelisted` : ""} by the database firewall. ` +
             `Start the Local Connector on your device (see the command in the Connection tab) so queries route through your machine's IP instead.`;
@@ -9355,14 +9364,18 @@ Rules:
       const wsProto = proto === "https" ? "wss" : "ws";
       const host = req.headers.host || "localhost:5000";
 
-      // Fetch the server's outbound IP so the user can whitelist it in their DB firewall
-      let serverIp: string | null = null;
-      try {
-        const ipRes = await fetch("https://api.ipify.org?format=json", {
-          signal: AbortSignal.timeout(4000),
-        });
-        serverIp = ((await ipRes.json()) as any).ip ?? null;
-      } catch {}
+      // Resolve the server's outbound IP for Option B (whitelist in DB firewall).
+      // Primary: use the IP Azure already told us when the last test-connection was blocked.
+      // Fallback: ask ipify (may be blocked by Replit network policies).
+      let serverIp: string | null = (cfg.lastKnownServerIp as string | undefined) ?? null;
+      if (!serverIp) {
+        try {
+          const ipRes = await fetch("https://api.ipify.org?format=json", {
+            signal: AbortSignal.timeout(4000),
+          });
+          serverIp = ((await ipRes.json()) as any).ip ?? null;
+        } catch {}
+      }
 
       return res.json({
         token,
