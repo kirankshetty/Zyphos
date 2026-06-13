@@ -972,6 +972,8 @@ export const dataLakeSyncSchedules = pgTable("data_lake_sync_schedules", {
   cronExpression: text("cron_expression"),
   syncMode: text("sync_mode").notNull().default("incremental"),
   isActive: boolean("is_active").notNull().default(false),
+  startTime: text("start_time"),
+  startDate: text("start_date"),
   lastRunAt: timestamp("last_run_at"),
   lastRunStatus: text("last_run_status"),
   lastRunLog: text("last_run_log"),

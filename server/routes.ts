@@ -11495,6 +11495,39 @@ async function deployToMongoDB(
   return result;
 }
 
+// ── Exported: run a full data sync for a lake (used by scheduler) ─────────
+export async function runDataLakeSync(lakeId: string): Promise<{ success: boolean; message: string; tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[] }> {
+  const lake = await storage.getDataLake(lakeId);
+  if (!lake) return { success: false, message: "Lake not found", tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: ["Lake not found"] };
+
+  const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+  const cfg = ((lake as any).destinationConfig as Record<string, any>) || {};
+  const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
+    ? (lake as any).repositoryIds as string[]
+    : [lake.repositoryId];
+  const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
+  const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
+
+  const isMongo = dbType === "mongodb";
+  if (!isMongo) {
+    return { success: false, message: `Scheduled sync only supported for MongoDB destinations (lake uses "${dbType}")`, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [`Unsupported destination type: ${dbType}`] };
+  }
+
+  try {
+    const result = await deployToMongoDB(cfg, repos, tableMapping);
+    const success = result.errors.length === 0;
+    const message = success
+      ? `Sync complete — ${result.tablesSynced} table(s) loaded`
+      : `Sync finished with ${result.errors.length} error(s). ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped`;
+    await storage.updateDataLake(lakeId, { errorMessage: success ? null : result.errors.join("\n") });
+    return { success, message, ...result };
+  } catch (err: any) {
+    const msg = err?.message || String(err);
+    await storage.updateDataLake(lakeId, { errorMessage: msg });
+    return { success: false, message: msg, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [msg] };
+  }
+}
+
 // Execute DDL statements on a SQL Server destination (mssql/tedious)
 async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Promise<void> {
   const mssqlMod = await import("mssql");

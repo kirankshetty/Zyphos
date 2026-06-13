@@ -1,4 +1,4 @@
-import { eq, and, desc, or, isNull, count } from "drizzle-orm";
+import { eq, and, desc, asc, or, isNull, count } from "drizzle-orm";
 import { db } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
@@ -1567,6 +1567,10 @@ export class DatabaseStorage implements IStorage {
 
   async getDataLakeSyncSchedules(lakeId: string): Promise<DataLakeSyncSchedule[]> {
     return db.select().from(dataLakeSyncSchedules).where(eq(dataLakeSyncSchedules.lakeId, lakeId)).orderBy(desc(dataLakeSyncSchedules.createdAt));
+  }
+
+  async getAllActiveDataLakeSyncSchedules(): Promise<DataLakeSyncSchedule[]> {
+    return db.select().from(dataLakeSyncSchedules).where(eq(dataLakeSyncSchedules.isActive, true)).orderBy(asc(dataLakeSyncSchedules.createdAt));
   }
 
   async createDataLakeSyncSchedule(data: InsertDataLakeSyncSchedule): Promise<DataLakeSyncSchedule> {
