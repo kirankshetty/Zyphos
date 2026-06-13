@@ -10266,8 +10266,11 @@ ${schemaText}`,
     if (!lake) return res.status(404).json({ message: "Lake not found" });
 
     const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
-    if (dbType !== "mongodb") {
-      return res.status(400).json({ message: "Manual sync is only supported for MongoDB destinations." });
+    const isMongo = dbType === "mongodb";
+    const isMssql = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
+
+    if (!isMongo && !isMssql) {
+      return res.status(400).json({ message: `Manual sync is not yet supported for "${dbType}" destinations.` });
     }
 
     const cfg = ((lake as any).destinationConfig as Record<string, any>) || {};
@@ -10278,8 +10281,9 @@ ${schemaText}`,
     const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
 
     try {
-      const result = await deployToMongoDB(cfg, repos, tableMapping);
-      // Persist sync outcome
+      const result = isMssql
+        ? await deployToMssql(cfg, repos, tableMapping)
+        : await deployToMongoDB(cfg, repos, tableMapping);
       if (result.errors.length > 0) {
         await storage.updateDataLake(lake.id, { errorMessage: result.errors.join("\n") });
       } else {
@@ -11509,12 +11513,17 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
   const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
 
   const isMongo = dbType === "mongodb";
-  if (!isMongo) {
-    return { success: false, message: `Scheduled sync only supported for MongoDB destinations (lake uses "${dbType}")`, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [`Unsupported destination type: ${dbType}`] };
-  }
+  const isMssql = dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server";
 
   try {
-    const result = await deployToMongoDB(cfg, repos, tableMapping);
+    let result: { tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[] };
+    if (isMongo) {
+      result = await deployToMongoDB(cfg, repos, tableMapping);
+    } else if (isMssql) {
+      result = await deployToMssql(cfg, repos, tableMapping);
+    } else {
+      return { success: false, message: `Scheduled sync not yet supported for "${dbType}" destinations`, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [`Unsupported destination type: ${dbType}`] };
+    }
     const success = result.errors.length === 0;
     const message = success
       ? `Sync complete — ${result.tablesSynced} table(s) loaded`
@@ -11526,6 +11535,163 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
     await storage.updateDataLake(lakeId, { errorMessage: msg });
     return { success: false, message: msg, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [msg] };
   }
+}
+
+// ── MSSQL destination sync ──────────────────────────────────────────────────
+async function deployToMssql(
+  destCfg: Record<string, any>,
+  repos: any[],
+  tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }>,
+): Promise<{ tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[] }> {
+  const mssqlMod = await import("mssql");
+  const mssql = (mssqlMod as any).default ?? mssqlMod;
+  const { server, port } = parseMssqlHost(destCfg.host || destCfg.server || "localhost", destCfg.port);
+
+  const destPool = new mssql.ConnectionPool({
+    server, port,
+    database: destCfg.database,
+    user: destCfg.user,
+    password: destCfg.password,
+    options: { encrypt: destCfg.ssl ?? true, trustServerCertificate: destCfg.ssl == null ? true : !destCfg.ssl, enableArithAbort: true },
+    connectionTimeout: 20000,
+    requestTimeout: 120000,
+  });
+  await destPool.connect();
+
+  const result = { tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [] as string[] };
+
+  try {
+    // Get all tables that exist in the destination DB
+    const destTablesRes = await destPool.request().query(
+      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'`
+    );
+    const destTableSet = new Set<string>((destTablesRes.recordset as any[]).map((r: any) => r.TABLE_NAME));
+
+    // Get non-IDENTITY columns for each destination table
+    async function getDestColumns(tableName: string): Promise<string[]> {
+      const colRes = await destPool.request().query(`
+        SELECT c.COLUMN_NAME
+        FROM INFORMATION_SCHEMA.COLUMNS c
+        LEFT JOIN (
+          SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_NAME = '${tableName}'
+            AND COLUMNPROPERTY(OBJECT_ID('${tableName}'), COLUMN_NAME, 'IsIdentity') = 1
+        ) id ON c.COLUMN_NAME = id.COLUMN_NAME
+        WHERE c.TABLE_NAME = '${tableName}' AND id.COLUMN_NAME IS NULL
+        ORDER BY c.ORDINAL_POSITION
+      `);
+      return (colRes.recordset as any[]).map((r: any) => r.COLUMN_NAME);
+    }
+
+    // Deduplicate: process each unique destinationTable only once (use first mapping that has source data)
+    const seen = new Map<string, string>(); // destTable → sourceTable
+    const deduped: Array<{ sourceTable: string; destinationTable: string }> = [];
+    for (const m of tableMapping) {
+      if (!seen.has(m.destinationTable)) {
+        seen.set(m.destinationTable, m.sourceTable);
+        deduped.push(m);
+      }
+    }
+
+    for (const mapping of deduped) {
+      const { sourceTable, destinationTable } = mapping;
+      if (!destTableSet.has(destinationTable)) {
+        result.tablesSkipped++;
+        continue;
+      }
+
+      // Find which repo has this source table
+      let sourceRows: Record<string, any>[] = [];
+      let sourceFound = false;
+      for (const repo of repos) {
+        try {
+          const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+          const repoDbType = (repo.dbType || "postgresql").toLowerCase();
+          if (repoDbType === "mssql" || repoDbType === "sqlserver") {
+            if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
+            sourceRows = await queryMsSqlDb(cfg, `SELECT TOP 50000 * FROM [${sourceTable}]`, repo.id);
+          } else {
+            sourceRows = await queryExternalDb(cfg, `SELECT * FROM "${sourceTable}" LIMIT 50000`);
+          }
+          sourceFound = true;
+          break;
+        } catch { /* table not in this repo, try next */ }
+      }
+
+      if (!sourceFound || sourceRows.length === 0) {
+        result.tablesSkipped++;
+        continue;
+      }
+
+      // Get writable destination columns
+      const destCols = await getDestColumns(destinationTable);
+      if (destCols.length === 0) { result.tablesSkipped++; continue; }
+
+      // Only keep columns that exist in both source rows and destination
+      const sourceCols = Object.keys(sourceRows[0]);
+      const insertCols = destCols.filter(c => sourceCols.includes(c));
+      if (insertCols.length === 0) { result.tablesSkipped++; continue; }
+
+      // Insert in batches of 100 rows
+      const BATCH = 100;
+      let inserted = 0;
+      const now = new Date();
+      const repoName = repos[0]?.name || "source";
+
+      for (let i = 0; i < sourceRows.length; i += BATCH) {
+        const batch = sourceRows.slice(i, i + BATCH);
+        const req = destPool.request();
+        const valuePlaceholders: string[] = [];
+
+        batch.forEach((row, rowIdx) => {
+          const rowPlaceholders: string[] = [];
+          insertCols.forEach(col => {
+            const paramName = `p${rowIdx}_${col}`;
+            const val = row[col] ?? null;
+            req.input(paramName, val);
+            rowPlaceholders.push(`@${paramName}`);
+          });
+          // Add inserted_at / source_system if destination has them
+          if (destCols.includes("inserted_at")) {
+            const p = `p${rowIdx}_inserted_at`;
+            req.input(p, now);
+            rowPlaceholders.push(`@${p}`);
+          }
+          if (destCols.includes("source_system")) {
+            const p = `p${rowIdx}_source_system`;
+            req.input(p, repoName);
+            rowPlaceholders.push(`@${p}`);
+          }
+          valuePlaceholders.push(`(${rowPlaceholders.join(",")})`);
+        });
+
+        const allInsertCols = [
+          ...insertCols,
+          ...(destCols.includes("inserted_at") ? ["inserted_at"] : []),
+          ...(destCols.includes("source_system") ? ["source_system"] : []),
+        ];
+        const sql = `INSERT INTO [${destinationTable}] ([${allInsertCols.join("],[")}]) VALUES ${valuePlaceholders.join(",")}`;
+
+        try {
+          await req.query(sql);
+          inserted += batch.length;
+        } catch (batchErr: any) {
+          result.errors.push(`[${destinationTable}] batch insert error: ${batchErr?.message}`);
+        }
+      }
+
+      if (inserted > 0) {
+        result.tablesSynced++;
+        console.log(`[deployToMssql] ${destinationTable}: inserted ${inserted} rows from ${sourceTable}`);
+      } else {
+        result.tablesSkipped++;
+      }
+    }
+  } finally {
+    await destPool.close().catch(() => {});
+  }
+
+  return result;
 }
 
 // Execute DDL statements on a SQL Server destination (mssql/tedious)
