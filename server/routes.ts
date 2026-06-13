@@ -9310,7 +9310,25 @@ Rules:
       }
     } catch (err: any) {
       await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
-      res.status(400).json({ success: false, message: err.message });
+      let message = err.message as string;
+
+      // For MSSQL firewall errors, give actionable guidance about the Local Connector
+      if (repo.dbType === "mssql") {
+        const isFirewall =
+          message.includes("not allowed to access") ||
+          message.includes("firewall") ||
+          message.includes("Cannot open server") ||
+          message.includes("ECONNREFUSED") ||
+          message.includes("ENOTFOUND");
+        if (isFirewall && !isRelayActive(repo.id)) {
+          const blockedIp = message.match(/IP address '([^']+)'/)?.[1];
+          message =
+            `Connection blocked${blockedIp ? ` — server IP ${blockedIp} is not whitelisted` : ""} by the database firewall. ` +
+            `Start the Local Connector on your device (see the command in the Connection tab) so queries route through your machine's IP instead.`;
+        }
+      }
+
+      res.status(400).json({ success: false, message });
     }
   });
 

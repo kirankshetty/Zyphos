@@ -1581,42 +1581,46 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
             />
             <Label htmlFor="edit-ssl">Enable SSL / TLS</Label>
           </div>
-          <div className="col-span-2 rounded-lg border border-muted-foreground/20 bg-muted/10 p-3 space-y-2.5">
+          <div className={`col-span-2 rounded-lg border p-3 space-y-2.5 transition-colors ${relayInfo?.connected ? "border-green-500/30 bg-green-500/5" : "border-amber-500/30 bg-amber-500/5"}`}>
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-medium">Local Connector</p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Routes queries through your machine — the database sees your IP, not the server's.
-                  No router or firewall config needed.
+                  {relayInfo?.connected
+                    ? "Active — queries route through your machine. The database sees your IP."
+                    : "Required for IP-restricted databases. Routes queries through your machine — no firewall rules needed."}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <div
                   data-testid="status-relay-indicator"
-                  className={`w-2 h-2 rounded-full transition-colors ${relayInfo?.connected ? "bg-green-500" : "bg-muted-foreground/30"}`}
+                  className={`w-2 h-2 rounded-full transition-colors ${relayInfo?.connected ? "bg-green-500 shadow-[0_0_6px_1px_rgba(34,197,94,0.5)]" : "bg-amber-500/70"}`}
                 />
-                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                <span className={`text-[11px] font-medium whitespace-nowrap ${relayInfo?.connected ? "text-green-500" : "text-amber-500"}`}>
                   {relayInfo?.connected ? "Connected" : "Not running"}
                 </span>
               </div>
             </div>
-            {relayInfo && (
+            {relayInfo && !relayInfo.connected && (
               <div className="space-y-1.5">
-                <p className="text-[11px] text-muted-foreground">
-                  Run this command once on your device (Node.js 14+ required, no npm install):
+                <p className="text-[11px] text-muted-foreground font-medium">
+                  Run this in a terminal on your device (Node.js 14+, no install needed):
                 </p>
-                <div className="relative">
-                  <code
-                    data-testid="code-relay-command"
-                    className="text-[11px] bg-muted/60 border border-muted-foreground/20 text-foreground px-2.5 py-2 rounded font-mono block select-all break-all leading-relaxed"
-                  >
-                    {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
-                  </code>
-                </div>
+                <code
+                  data-testid="code-relay-command"
+                  className="text-[11px] bg-background border border-muted-foreground/20 text-foreground px-2.5 py-2 rounded font-mono block select-all break-all leading-relaxed"
+                >
+                  {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
+                </code>
                 <p className="text-[11px] text-muted-foreground/60">
-                  Keep the terminal running while working. It reconnects automatically if interrupted.
+                  Keep the terminal open while working. The indicator above turns green once connected.
                 </p>
               </div>
+            )}
+            {relayInfo?.connected && (
+              <p className="text-[11px] text-green-600 dark:text-green-400">
+                ✓ Next test connection will route through your machine.
+              </p>
             )}
           </div>
         </div>
