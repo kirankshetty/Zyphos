@@ -1404,15 +1404,20 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
   const cfg = (repo.connectionConfig || {}) as Record<string, any>;
   const hasConnString = !!cfg.connectionString;
 
-  const { data: ipData } = useQuery<{ ip: string | null }>({
-    queryKey: ["client-ipv4"],
+  const { data: relayInfo, refetch: refetchRelay } = useQuery<{
+    token: string;
+    connected: boolean;
+    wsUrl: string;
+    scriptUrl: string;
+  }>({
+    queryKey: ["/api/data-repositories", repo.id, "relay-info"],
     queryFn: async () => {
-      try {
-        const res = await fetch("https://api.ipify.org?format=json");
-        return (await res.json()) as { ip: string };
-      } catch { return { ip: null }; }
+      const res = await fetch(`/api/data-repositories/${repo.id}/relay-info`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load relay info");
+      return res.json();
     },
-    staleTime: 5 * 60 * 1000,
+    refetchInterval: 3000,
+    staleTime: 0,
   });
 
   const [useConnStr, setUseConnStr] = useState(hasConnString);
@@ -1424,22 +1429,13 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
     password: cfg.password || "",
     ssl: cfg.ssl ?? false,
     connectionString: cfg.connectionString || "",
-    proxyUrl: cfg.proxyUrl || "",
   });
   const [showPw, setShowPw] = useState(false);
 
-  // Auto-fill proxy URL with device IP once fetched (only if not already set)
-  useEffect(() => {
-    if (ipData?.ip && !form.proxyUrl) {
-      setForm(p => ({ ...p, proxyUrl: `socks5://${ipData.ip}:1080` }));
-    }
-  }, [ipData?.ip]);
-
   const buildConnCfg = () => {
-    const proxy = form.proxyUrl.trim() ? { proxyUrl: form.proxyUrl.trim() } : {};
     return (USES_CONN_STRING.includes(repo.dbType) && useConnStr)
-      ? { connectionString: form.connectionString.trim(), ...proxy }
-      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl, ...proxy };
+      ? { connectionString: form.connectionString.trim() }
+      : { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl };
   };
 
   const saveMutation = useMutation({
@@ -1585,18 +1581,43 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
             />
             <Label htmlFor="edit-ssl">Enable SSL / TLS</Label>
           </div>
-          <div className="col-span-2 rounded-lg border border-dashed border-muted-foreground/30 p-3 space-y-2">
-            <div>
-              <p className="text-xs font-medium">Route via your device <span className="text-muted-foreground font-normal">(optional)</span></p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Run this command on your device to start a proxy, then enter <span className="font-mono">socks5://YOUR_DEVICE_IP:1080</span> below (use your actual IP, not 127.0.0.1).</p>
-              <code className="text-[11px] bg-muted text-muted-foreground px-2 py-1 rounded font-mono block mt-1.5 select-all">ssh -D 0.0.0.0:1080 -f -C -q -N localhost</code>
+          <div className="col-span-2 rounded-lg border border-muted-foreground/20 bg-muted/10 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium">Local Connector</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Routes queries through your machine — the database sees your IP, not the server's.
+                  No router or firewall config needed.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div
+                  data-testid="status-relay-indicator"
+                  className={`w-2 h-2 rounded-full transition-colors ${relayInfo?.connected ? "bg-green-500" : "bg-muted-foreground/30"}`}
+                />
+                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                  {relayInfo?.connected ? "Connected" : "Not running"}
+                </span>
+              </div>
             </div>
-            <Input
-              data-testid="input-edit-proxy-url"
-              placeholder="socks5://171.76.80.6:1080"
-              value={form.proxyUrl}
-              onChange={e => setForm(p => ({ ...p, proxyUrl: e.target.value }))}
-            />
+            {relayInfo && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] text-muted-foreground">
+                  Run this command once on your device (Node.js 14+ required, no npm install):
+                </p>
+                <div className="relative">
+                  <code
+                    data-testid="code-relay-command"
+                    className="text-[11px] bg-muted/60 border border-muted-foreground/20 text-foreground px-2.5 py-2 rounded font-mono block select-all break-all leading-relaxed"
+                  >
+                    {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
+                  </code>
+                </div>
+                <p className="text-[11px] text-muted-foreground/60">
+                  Keep the terminal running while working. It reconnects automatically if interrupted.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}

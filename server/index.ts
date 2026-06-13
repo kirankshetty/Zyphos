@@ -5,6 +5,7 @@ import { createServer } from "http";
 import { startScheduler } from "./scheduler";
 import { initJobQueue, startJobWorker } from "./job-queue";
 import { startBullWorker } from "./bull-worker";
+import { attachRelayServer } from "./relay";
 import { generalApiLimiter } from "./rate-limit";
 
 const app = express();
@@ -61,6 +62,9 @@ app.use((req, res, next) => {
   await initJobQueue();
 
   await registerRoutes(httpServer, app);
+
+  // Attach WebSocket relay for Local Connector feature
+  attachRelayServer(httpServer);
 
   // Start BullMQ worker (active when REDIS_URL set, no-op otherwise)
   startBullWorker();

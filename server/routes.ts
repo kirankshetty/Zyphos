@@ -10,6 +10,7 @@ import path from "path";
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
+import { registerToken, generateToken, isRelayActive, openRelaySocket, getRelayScript } from "./relay";
 import { cacheGet, cacheSet, cacheDel } from "./cache";
 import { enqueueJob, getJob, hasRunningOrchestration } from "./job-queue";
 import { aiApiLimiter, orchestrationLimiter, loginRateLimiter } from "./rate-limit";
@@ -9294,7 +9295,8 @@ Rules:
         await storage.updateDataRepository(repo.id, { status: "connected" });
         return res.json({ success: true, database: (rows[0] as any)?.db, version: (rows[0] as any)?.version });
       } else if (repo.dbType === "mssql") {
-        const rows = await queryMsSqlDb(cfg, "SELECT DB_NAME() AS db, @@VERSION AS version");
+        if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
+        const rows = await queryMsSqlDb(cfg, "SELECT DB_NAME() AS db, @@VERSION AS version", repo.id);
         await storage.updateDataRepository(repo.id, { status: "connected" });
         return res.json({ success: true, database: (rows[0] as any)?.db, version: (rows[0] as any)?.version });
       } else if (repo.dbType === "oracle") {
@@ -9310,6 +9312,49 @@ Rules:
       await storage.updateDataRepository(repo.id, { status: "error", scanLog: err.message });
       res.status(400).json({ success: false, message: err.message });
     }
+  });
+
+  // ── Local Connector: relay info (token + live status) ────────────────────────
+  app.get("/api/data-repositories/:id/relay-info", requireAdmin, async (req, res) => {
+    try {
+      const repo = await storage.getDataRepository(req.params.id);
+      if (!repo) return res.status(404).json({ message: "Repository not found" });
+
+      let cfg = (repo.connectionConfig || {}) as Record<string, any>;
+      let token = cfg.relayToken as string | undefined;
+
+      if (!token) {
+        token = generateToken();
+        cfg = { ...cfg, relayToken: token };
+        await storage.updateDataRepository(repo.id, { connectionConfig: cfg });
+      }
+
+      // Re-register after server restart so relay lookups still work
+      registerToken(repo.id, token);
+
+      const fwdProto = req.headers["x-forwarded-proto"];
+      const proto = (Array.isArray(fwdProto) ? fwdProto[0] : fwdProto) || (req.secure ? "https" : "http");
+      const wsProto = proto === "https" ? "wss" : "ws";
+      const host = req.headers.host || "localhost:5000";
+
+      return res.json({
+        token,
+        connected: isRelayActive(repo.id),
+        wsUrl: `${wsProto}://${host}/ws/relay/${token}`,
+        scriptUrl: `${proto}://${host}/api/data-repositories/${repo.id}/relay-script`,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ message: err.message });
+    }
+  });
+
+  // ── Local Connector: serve relay.js script ────────────────────────────────
+  app.get("/api/data-repositories/:id/relay-script", requireAdmin, async (req, res) => {
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Repository not found" });
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="relay.js"');
+    res.send(getRelayScript());
   });
 
   // AI prompt → parse connection config
@@ -9513,6 +9558,7 @@ Rules:
     if (repo.dbType === "mssql") {
       const cfg = repo.connectionConfig || {};
       await storage.updateDataRepository(repo.id, { status: "scanning" });
+      if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
       try {
         // 1. Fetch tables + views (INFORMATION_SCHEMA only — no elevated perms needed)
         const tablesRows = await queryMsSqlDb(cfg, `
@@ -9520,7 +9566,7 @@ Rules:
           FROM INFORMATION_SCHEMA.TABLES
           WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA','guest','db_owner','db_accessadmin','db_securityadmin','db_ddladmin','db_backupoperator','db_datareader','db_datawriter','db_denydatareader','db_denydatawriter')
           ORDER BY TABLE_SCHEMA, TABLE_NAME
-        `);
+        `, repo.id);
 
         // 2. Fetch columns (INFORMATION_SCHEMA only)
         const columnsRows = await queryMsSqlDb(cfg, `
@@ -9548,7 +9594,7 @@ Rules:
           ) fk ON c.TABLE_NAME = fk.TABLE_NAME AND c.COLUMN_NAME = fk.COLUMN_NAME
           WHERE c.TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA','guest')
           ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION
-        `);
+        `, repo.id);
 
         // Group columns by table
         const tableColumns: Record<string, any[]> = {};
@@ -10992,8 +11038,9 @@ Rules:
             const cfg = repo.connectionConfig as Record<string, any>;
             const dbType = ((repo as any).dbType || "postgresql").toLowerCase();
             if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
+              if (cfg.relayToken) registerToken((repo as any).id, cfg.relayToken);
               try {
-                rows = await queryMsSqlDb(cfg, q.sql);
+                rows = await queryMsSqlDb(cfg, q.sql, (repo as any).id);
               } catch (mssqlErr: any) {
                 const msg = mssqlErr.message || "";
                 if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
@@ -11280,7 +11327,8 @@ async function fetchSourceTableRows(repo: any, tableName: string, limit = 50000)
   const dbType = (repo.dbType || "postgresql").toLowerCase();
 
   if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
-    return queryMsSqlDb(cfg, `SELECT TOP ${limit} * FROM [${tableName}]`);
+    if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
+    return queryMsSqlDb(cfg, `SELECT TOP ${limit} * FROM [${tableName}]`, repo.id);
   }
   if (dbType === "mysql") {
     // mysql2 is already imported elsewhere; reuse the pattern
@@ -11348,7 +11396,8 @@ async function deployToMongoDB(
       try {
         let tables: string[] = [];
         if (dbType === "mssql" || dbType === "sqlserver") {
-          const rows = await queryMsSqlDb(cfg, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA')`);
+          if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
+          const rows = await queryMsSqlDb(cfg, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA NOT IN ('sys','INFORMATION_SCHEMA')`, repo.id);
           tables = rows.map((r: any) => r.TABLE_NAME || r.table_name);
         } else if (dbType === "mongodb") {
           const src = await makeMongoClient(buildMongoUri(cfg), 10000);
@@ -11659,7 +11708,7 @@ function parseSocksProxy(proxyUrl: string): { host: string; port: number; userId
   } catch { return null; }
 }
 
-async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<any[]> {
+async function queryMsSqlDb(cfg: Record<string, any>, query: string, repoId?: string): Promise<any[]> {
   const { server, port } = parseMssqlHost(cfg.host || "localhost", cfg.port);
 
   const poolConfig: Record<string, any> = {
@@ -11677,22 +11726,10 @@ async function queryMsSqlDb(cfg: Record<string, any>, query: string): Promise<an
     requestTimeout: 30000,
   };
 
-  // Route through SOCKS5 proxy for a static outbound IP
-  // NOTE: tedious reads connector from config.options.connector, NOT config.connector
-  if (cfg.proxyUrl) {
-    const proxy = parseSocksProxy(String(cfg.proxyUrl));
-    if (proxy) {
-      const socksLib = await import("socks");
-      poolConfig.options.connector = async () => {
-        const info = await socksLib.SocksClient.createConnection({
-          proxy: { host: proxy.host, port: proxy.port, type: 5, userId: proxy.userId, password: proxy.password },
-          command: "connect",
-          destination: { host: server, port },
-        });
-        return info.socket;
-      };
-      console.log(`[mssql] routing via SOCKS5 proxy ${proxy.host}:${proxy.port} → ${server}:${port}`);
-    }
+  // Route through Local Connector (relay) when active — DB sees user's machine IP
+  if (repoId && isRelayActive(repoId)) {
+    poolConfig.options.connector = async () => openRelaySocket(repoId, server, port);
+    console.log(`[mssql] routing via Local Connector for repo ${repoId} → ${server}:${port}`);
   }
 
   const pool = new mssqlLib.ConnectionPool(poolConfig as any);
