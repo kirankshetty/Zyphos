@@ -2101,11 +2101,14 @@ function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () 
 export default function DataRepositoriesPage() {
   const { toast } = useToast();
   const [showAdd, setShowAdd] = useState(false);
-  const [selectedRepo, setSelectedRepo] = useState<DataRepository | null>(null);
+  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
 
   const { data: repos = [], isLoading } = useQuery<DataRepository[]>({
     queryKey: ["/api/data-repositories"],
   });
+
+  // Always derive from live query data so status badge refreshes after test-connection
+  const selectedRepo = selectedRepoId ? (repos.find(r => r.id === selectedRepoId) ?? null) : null;
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -2114,7 +2117,7 @@ export default function DataRepositoriesPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
-      if (selectedRepo) setSelectedRepo(null);
+      setSelectedRepoId(null);
       toast({ title: "Repository removed" });
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
@@ -2175,7 +2178,7 @@ export default function DataRepositoriesPage() {
             <Card
               key={repo.id}
               className="cursor-pointer hover:border-primary/40 transition-colors"
-              onClick={() => setSelectedRepo(repo)}
+              onClick={() => setSelectedRepoId(repo.id)}
               data-testid={`card-repo-${repo.id}`}
             >
               <CardHeader className="pb-2">
@@ -2213,7 +2216,7 @@ export default function DataRepositoriesPage() {
       )}
 
       <AddRepositoryDialog open={showAdd} onClose={() => setShowAdd(false)} />
-      {selectedRepo && <RepositorySheet repo={selectedRepo} onClose={() => setSelectedRepo(null)} />}
+      {selectedRepo && <RepositorySheet repo={selectedRepo} onClose={() => setSelectedRepoId(null)} />}
     </div>
   );
 }
