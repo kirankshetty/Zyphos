@@ -9355,11 +9355,21 @@ Rules:
       const wsProto = proto === "https" ? "wss" : "ws";
       const host = req.headers.host || "localhost:5000";
 
+      // Fetch the server's outbound IP so the user can whitelist it in their DB firewall
+      let serverIp: string | null = null;
+      try {
+        const ipRes = await fetch("https://api.ipify.org?format=json", {
+          signal: AbortSignal.timeout(4000),
+        });
+        serverIp = ((await ipRes.json()) as any).ip ?? null;
+      } catch {}
+
       return res.json({
         token,
         connected: isRelayActive(repo.id),
         wsUrl: `${wsProto}://${host}/ws/relay/${token}`,
         scriptUrl: `${proto}://${host}/api/data-repositories/${repo.id}/relay-script`,
+        serverIp,
       });
     } catch (err: any) {
       return res.status(500).json({ message: err.message });
