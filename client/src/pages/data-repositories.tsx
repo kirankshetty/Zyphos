@@ -1613,39 +1613,44 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
             {!relayInfo?.connected && (
               <div className="space-y-3">
                 {/* Option A — Local Connector */}
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-foreground/80 uppercase tracking-wide">Option A — Run connector on your device</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Run this once in a terminal (Node.js 14+, no npm install needed). Keep it open while working.
-                  </p>
-                  {relayInfo ? (
-                    <div className="relative group">
-                      <pre
-                        data-testid="code-relay-command"
-                        className="text-[11px] bg-black/80 border border-white/10 text-green-300 px-3 py-2.5 rounded font-mono break-all whitespace-pre-wrap leading-relaxed pr-20"
-                      >
-                        {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
-                      </pre>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        data-testid="button-copy-relay-command"
-                        className="absolute top-1.5 right-1.5 h-6 px-2 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity bg-white/10 hover:bg-white/20 text-white"
-                        onClick={() => {
-                          navigator.clipboard.writeText(`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`);
-                          toast({ title: "Copied to clipboard" });
-                        }}
-                      >
-                        Copy
-                      </Button>
+                {(() => {
+                  const origin = window.location.origin;
+                  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+                  const scriptUrl = `${origin}/api/data-repositories/${repo.id}/relay-script`;
+                  const wsUrl = relayInfo?.wsUrl ?? `${wsProto}//${window.location.host}/ws/relay/${relayInfo?.token ?? "…"}`;
+                  const cmd = `curl -fsSL "${scriptUrl}" -o relay.js && node relay.js "${wsUrl}"`;
+                  return (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold text-foreground/80 uppercase tracking-wide">Option A — Run connector on your device</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Run this once in a terminal (Node.js 14+, no npm install needed). Keep it open while working.
+                      </p>
+                      <div className="relative group">
+                        <pre
+                          data-testid="code-relay-command"
+                          className="text-[11px] bg-black border border-white/10 text-green-400 px-3 py-2.5 rounded font-mono break-all whitespace-pre-wrap leading-relaxed pr-16"
+                        >
+                          {cmd}
+                        </pre>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-testid="button-copy-relay-command"
+                          className="absolute top-1.5 right-1.5 h-6 px-2 text-[10px] opacity-0 group-hover:opacity-100 transition-opacity bg-white/10 hover:bg-white/20 text-white"
+                          onClick={() => {
+                            navigator.clipboard.writeText(cmd);
+                            toast({ title: "Copied to clipboard" });
+                          }}
+                        >
+                          Copy
+                        </Button>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground/60">
+                        The indicator turns green once connected. Then click Save &amp; Test.
+                      </p>
                     </div>
-                  ) : (
-                    <div className="h-12 rounded bg-black/40 border border-white/10 animate-pulse" />
-                  )}
-                  <p className="text-[11px] text-muted-foreground/60">
-                    The indicator turns green once connected. Then click Save &amp; Test.
-                  </p>
-                </div>
+                  );
+                })()}
 
                 {/* Divider */}
                 <div className="flex items-center gap-2">
@@ -1660,14 +1665,14 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
                   <p className="text-[11px] text-muted-foreground">
                     Add this IP to your database firewall. Zyphos will connect directly without any connector.
                   </p>
-                  {relayInfo?.serverIp ? (
-                    <div className="flex items-center gap-2">
-                      <code
-                        data-testid="code-server-ip"
-                        className="flex-1 text-sm font-mono font-semibold bg-black/80 border border-white/10 text-amber-300 px-3 py-2 rounded"
-                      >
-                        {relayInfo.serverIp}
-                      </code>
+                  <div className="flex items-center gap-2">
+                    <code
+                      data-testid="code-server-ip"
+                      className="flex-1 text-sm font-mono font-semibold bg-black border border-white/10 text-amber-400 px-3 py-2 rounded"
+                    >
+                      {relayInfo?.serverIp ?? "Fetching server IP…"}
+                    </code>
+                    {relayInfo?.serverIp && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -1680,10 +1685,8 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
                       >
                         Copy IP
                       </Button>
-                    </div>
-                  ) : (
-                    <div className="h-9 rounded bg-black/40 border border-white/10 animate-pulse" />
-                  )}
+                    )}
+                  </div>
                   <p className="text-[11px] text-muted-foreground/60">
                     In Azure SQL: go to your server → Networking → Firewall rules → add the IP above → Save.
                   </p>
