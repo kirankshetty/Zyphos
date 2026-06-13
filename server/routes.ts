@@ -10,7 +10,7 @@ import path from "path";
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
 import { seedDatabase } from "./seed";
-import { registerToken, generateToken, isRelayActive, openRelaySocket, getRelayScript } from "./relay";
+import { registerToken, generateToken, isRelayActive, openRelaySocket, getRelayScript, getServerIp } from "./relay";
 import { cacheGet, cacheSet, cacheDel } from "./cache";
 import { enqueueJob, getJob, hasRunningOrchestration } from "./job-queue";
 import { aiApiLimiter, orchestrationLimiter, loginRateLimiter } from "./rate-limit";
@@ -9314,6 +9314,7 @@ Rules:
 
       // For MSSQL firewall errors, give actionable guidance about the Local Connector
       if (repo.dbType === "mssql") {
+        console.log(`[mssql] test-connection error: ${message.slice(0, 300)}`);
         const isFirewall =
           message.includes("not allowed to access") ||
           message.includes("firewall") ||
@@ -9365,17 +9366,10 @@ Rules:
       const host = req.headers.host || "localhost:5000";
 
       // Resolve the server's outbound IP for Option B (whitelist in DB firewall).
-      // Primary: use the IP Azure already told us when the last test-connection was blocked.
-      // Fallback: ask ipify (may be blocked by Replit network policies).
-      let serverIp: string | null = (cfg.lastKnownServerIp as string | undefined) ?? null;
-      if (!serverIp) {
-        try {
-          const ipRes = await fetch("https://api.ipify.org?format=json", {
-            signal: AbortSignal.timeout(4000),
-          });
-          serverIp = ((await ipRes.json()) as any).ip ?? null;
-        } catch {}
-      }
+      // Tier 1: IP Azure told us when the last test-connection was blocked (stored in DB).
+      // Tier 2: IP cached at server startup by relay.ts (tries 4 services).
+      const serverIp: string | null =
+        (cfg.lastKnownServerIp as string | undefined) ?? getServerIp() ?? null;
 
       return res.json({
         token,

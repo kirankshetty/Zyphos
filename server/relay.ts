@@ -3,6 +3,37 @@ import { Duplex } from "stream";
 import crypto from "crypto";
 import type { Server as HttpServer } from "http";
 
+/* ── Server outbound IP (for Option B whitelist UI) ──────────────────────── */
+let _serverIp: string | null = null;
+
+export function getServerIp(): string | null { return _serverIp; }
+
+async function resolveServerIp(): Promise<void> {
+  const apis: Array<{ url: string; parse: (t: string) => string }> = [
+    { url: "https://api.ipify.org?format=json",  parse: (t) => JSON.parse(t).ip },
+    { url: "https://checkip.amazonaws.com/",     parse: (t) => t.trim() },
+    { url: "https://api4.my-ip.io/ip.json",      parse: (t) => JSON.parse(t).ip },
+    { url: "https://ifconfig.me/ip",             parse: (t) => t.trim() },
+  ];
+  for (const api of apis) {
+    try {
+      const r = await fetch(api.url, { signal: AbortSignal.timeout(5000) });
+      const ip = api.parse(await r.text());
+      if (ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
+        _serverIp = ip;
+        console.log(`[relay] server outbound IP cached: ${ip}`);
+        return;
+      }
+    } catch { /* try next */ }
+  }
+  console.warn("[relay] could not resolve server outbound IP from any service");
+}
+
+// Kick off non-blocking; retry once after 10 s if first attempt fails
+resolveServerIp().catch(() => {
+  setTimeout(() => resolveServerIp().catch(() => {}), 10_000);
+});
+
 /* ── Token / session registry ─────────────────────────────────────────────── */
 const repoTokens = new Map<string, string>();        // repoId  → token
 const activeSessions = new Map<string, RelaySession>(); // token → session
