@@ -1601,25 +1601,29 @@ function ConnectionTab({ repo }: { repo: DataRepository }) {
                 </span>
               </div>
             </div>
-            {relayInfo && !relayInfo.connected && (
+            {!relayInfo?.connected && (
               <div className="space-y-1.5">
                 <p className="text-[11px] text-muted-foreground font-medium">
-                  Run this in a terminal on your device (Node.js 14+, no install needed):
+                  Run this in a terminal on your device (Node.js 14+, no npm install needed):
                 </p>
-                <code
-                  data-testid="code-relay-command"
-                  className="text-[11px] bg-background border border-muted-foreground/20 text-foreground px-2.5 py-2 rounded font-mono block select-all break-all leading-relaxed"
-                >
-                  {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
-                </code>
+                {relayInfo ? (
+                  <code
+                    data-testid="code-relay-command"
+                    className="text-[11px] bg-background border border-muted-foreground/20 text-foreground px-2.5 py-2 rounded font-mono block select-all break-all leading-relaxed"
+                  >
+                    {`curl -fsSL "${relayInfo.scriptUrl}" -o relay.js && node relay.js "${relayInfo.wsUrl}"`}
+                  </code>
+                ) : (
+                  <div className="h-9 rounded bg-muted/40 border border-muted-foreground/20 animate-pulse" />
+                )}
                 <p className="text-[11px] text-muted-foreground/60">
-                  Keep the terminal open while working. The indicator above turns green once connected.
+                  Keep the terminal open while working. The indicator above turns green once connected, then click Save &amp; Test.
                 </p>
               </div>
             )}
             {relayInfo?.connected && (
               <p className="text-[11px] text-green-600 dark:text-green-400">
-                ✓ Next test connection will route through your machine.
+                ✓ Queries will route through your machine — click Save &amp; Test now.
               </p>
             )}
           </div>
