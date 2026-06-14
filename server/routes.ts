@@ -10800,7 +10800,7 @@ Return ONLY raw JSON, no markdown:
     const companyId = await getSessionCompanyId(req);
     const userId = req.session.userId;
     if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
-    const { prompt } = req.body;
+    const { prompt, scopeLakeId } = req.body;
     if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
 
     const startTime = Date.now();
@@ -10816,8 +10816,9 @@ Return ONLY raw JSON, no markdown:
     // Build repoId → active lake map. When a lake is active its data has been
     // deployed to the destination DB — we query there, not the source server.
     const allLakes = await storage.getAllDataLakes(companyId!);
+    const activeLakes = allLakes.filter((l: any) => l.status === "active");
     const repoLakeMap: Record<string, any> = {};
-    for (const lake of allLakes.filter((l: any) => l.status === "active")) {
+    for (const lake of activeLakes) {
       const lakeRepoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
         ? (lake as any).repositoryIds as string[]
         : [(lake as any).repositoryId];
@@ -10825,6 +10826,19 @@ Return ONLY raw JSON, no markdown:
         if (!repoLakeMap[rid]) repoLakeMap[rid] = lake; // most-recently-active lake wins
       }
     }
+
+    // ── Scoped mode: when a specific lake is requested, restrict context to it ──
+    const scopedLake = scopeLakeId ? activeLakes.find((l: any) => l.id === scopeLakeId) : null;
+    const isScopedToLake = !!scopedLake;
+    // Repos associated with the scoped lake (used to exclude others from context)
+    const scopedRepoIds: Set<string> = scopedLake
+      ? new Set<string>(
+          (((scopedLake as any).repositoryIds as string[] | null)?.length
+            ? (scopedLake as any).repositoryIds as string[]
+            : [(scopedLake as any).repositoryId]
+          ).filter(Boolean)
+        )
+      : new Set<string>();
 
     // ── SQL safety validator ───────────────────────────────────────────────────
     function checkQuerySafety(sql: string, guardrails: { allowDestructive: boolean }): string | null {
@@ -10862,7 +10876,12 @@ Return ONLY raw JSON, no markdown:
       },
     ];
 
-    const externalRepoContext = repos.map(r => {
+    // In scoped mode only include repos that belong to the scoped lake
+    const reposForContext = isScopedToLake
+      ? repos.filter((r: any) => scopedRepoIds.has(r.id))
+      : repos;
+
+    const externalRepoContext = reposForContext.map((r: any) => {
       const lake = repoLakeMap[r.id];
       const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
 
@@ -10911,24 +10930,48 @@ ${schemaText || "  Tables being mapped."}`;
       return `Repo "${r.name}" (id: ${r.id}, type: ${r.dbType}, read-only: ${!guardrails.allowDestructive}, ⚠️ direct connection — no active Data Lake)${semanticCtx}\n${schemaText || "  No schema scanned yet."}`;
     }).join("\n\n");
 
-    const dataContext = [
-      "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
-      builtinTables.map(t => `- ${t.label}: ${t.description}`).join("\n"),
-      "",
-      "CONNECTED EXTERNAL REPOSITORIES:",
-      externalRepoContext || "None connected yet.",
-    ].join("\n");
+    // Whether any repo in context has an active lake (used to suppress built-in tables)
+    const hasActiveLakeInContext = reposForContext.some((r: any) => !!repoLakeMap[r.id]);
+
+    const dataContext = isScopedToLake
+      ? [
+          `SCOPED TO DATA LAKE: "${(scopedLake as any).name}"`,
+          `You MUST query ONLY the destination tables listed under this lake's repositories.`,
+          `Do NOT query built-in HR platform tables — they contain platform sample data unrelated to this lake.`,
+          "",
+          "DATA LAKE REPOSITORIES:",
+          externalRepoContext || "No repositories.",
+        ].join("\n")
+      : [
+          "BUILT-IN HR PLATFORM TABLES (PostgreSQL — always available):",
+          hasActiveLakeInContext
+            ? "⚠️ CAUTION: This company has active Data Lakes (see External Repositories below).\n   Use built-in tables ONLY for data NOT covered by a Data Lake (e.g., job_postings, leave_requests).\n   For employee/payroll/attendance data, prefer the Data Lake tables — they are the source of truth.\n   NEVER mix Data Lake rows with built-in platform table rows in the same analysis."
+            : "",
+          builtinTables.map(t => `- ${t.label}: ${t.description}`).join("\n"),
+          "",
+          "CONNECTED EXTERNAL REPOSITORIES:",
+          externalRepoContext || "None connected yet.",
+        ].join("\n");
 
     const planSystemPrompt = `You are an expert AI data analyst embedded in an HRMS platform called Zyphos.
-Your task is to analyse the user's question, identify EVERY data source that contains relevant data, and produce a comprehensive multi-source query plan.
+Your task is to analyse the user's question and produce an accurate query plan using ONLY the authorised data sources below.
 
 ${dataContext}
 
 INSTRUCTIONS:
-1. Carefully read the question and determine which tables/repos contain data that can fully or partially answer it.
-2. Select ALL relevant data sources — do not restrict yourself to one repo. If both the built-in HR tables AND an external repo contain relevant data, query both.
-3. For each relevant source, generate an appropriate SELECT query in the correct SQL dialect for that source.
-4. Prefer joining related tables to produce richer answers (use join hints where available).
+1. Carefully read the question and identify which tables contain data that answers it.
+2. SOURCE SELECTION RULES (strictly follow these):
+   ${isScopedToLake
+     ? `• You are operating in SCOPED mode for Data Lake "${(scopedLake as any).name}".
+   • Query ONLY the destination tables listed under that lake's repositories.
+   • Do NOT generate any "builtin" queries — built-in HR tables are excluded from this scope.`
+     : `• If an active Data Lake covers the relevant domain, query the lake destination tables ONLY for that domain.
+   • Do NOT also query the built-in HR table for the same domain (e.g. do NOT query both ZPEmployeeDetails AND employees for employee data).
+   • Use the built-in HR tables ONLY for domains NOT covered by any active Data Lake (e.g. job_postings, leave_requests, attendance).
+   • NEVER mix rows from a Data Lake table with rows from a built-in platform table in the same analysis — they are different data sources and produce inconsistent results.`
+   }
+3. For each selected source, generate an appropriate SELECT query in the correct SQL dialect.
+4. Join related tables within the SAME source when it produces richer answers.
 
 Respond ONLY with a single valid JSON object (no markdown, no prose outside the JSON):
 {
@@ -10949,7 +10992,6 @@ Respond ONLY with a single valid JSON object (no markdown, no prose outside the 
 Rules:
 - isInScope=false only for questions completely unrelated to HR, employees, payroll, recruitment, attendance, or the connected repositories.
 - repoId="builtin" for the built-in PostgreSQL HR tables; use the repo id string for external repos.
-- Generate as many queries as needed — cover every source that has relevant data.
 - CRITICAL for built-in tables: ALWAYS add WHERE company_id = '${companyId}' to every built-in query. The tables are multi-tenant and without this filter you get every company's data.
 - SQL dialect per repo type:
   • builtin (PostgreSQL): standard PostgreSQL SELECT. Use LIMIT 500. Always filter by company_id.
@@ -11004,6 +11046,18 @@ Rules:
     const reposQueried: string[] = [];
 
     for (const q of (plan.queries || [])) {
+      // ── Scoped mode: block any query that targets a source outside the scoped lake ──
+      if (isScopedToLake) {
+        if (q.repoId === "builtin") {
+          generatedSQL.push({ repoId: q.repoId, label: q.label, sql: q.sql, blocked: true, blockReason: `Scoped to Data Lake "${(scopedLake as any).name}" — built-in HR tables excluded` });
+          continue;
+        }
+        if (!scopedRepoIds.has(q.repoId)) {
+          generatedSQL.push({ repoId: q.repoId, label: q.label, sql: q.sql, blocked: true, blockReason: `Scoped to Data Lake "${(scopedLake as any).name}" — this repository is not part of the selected lake` });
+          continue;
+        }
+      }
+
       const repo = repos.find((r: any) => r.id === q.repoId);
       const guardrails = q.repoId === "builtin"
         ? { allowDestructive: false }

@@ -7,6 +7,7 @@ import {
   AlertTriangle, CheckCircle2, Info, Loader2, BarChart2, Table2,
   FileSpreadsheet, FileText, Image, ChevronDown, ChevronUp, History,
   Database, Lightbulb, X, Code2, ShieldAlert, ShieldCheck, Trash2,
+  Layers, ChevronDown as ChevronDownSm,
 } from "lucide-react";
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -635,15 +636,23 @@ export default function DataInsightsPage() {
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState("");
   const [result, setResult] = useState<InsightResponse | null>(null);
+  const [scopeLakeId, setScopeLakeId] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const { data: history = [], isLoading: historyLoading } = useQuery<HistoryRecord[]>({
     queryKey: ["/api/data-insights/history"],
   });
 
+  const { data: allLakes = [] } = useQuery<any[]>({
+    queryKey: ["/api/data-lakes"],
+    select: (data: any) => (Array.isArray(data) ? data : data?.data ?? []).filter((l: any) => l.status === "active"),
+  });
+
   const queryMutation = useMutation({
     mutationFn: async (p: string) => {
-      const res = await apiRequest("POST", "/api/data-insights/query", { prompt: p });
+      const body: Record<string, any> = { prompt: p };
+      if (scopeLakeId) body.scopeLakeId = scopeLakeId;
+      const res = await apiRequest("POST", "/api/data-insights/query", body);
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.error || "Query failed");
@@ -748,10 +757,73 @@ export default function DataInsightsPage() {
                   </div>
                 </div>
 
+                {/* Data source scope selector */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs gap-1.5 font-normal"
+                        data-testid="button-scope-selector"
+                      >
+                        <Layers className="w-3 h-3 shrink-0" />
+                        {scopeLakeId
+                          ? (allLakes.find((l: any) => l.id === scopeLakeId)?.name ?? "Selected Lake")
+                          : "All sources"}
+                        <ChevronDownSm className="w-3 h-3 shrink-0 opacity-60" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-[200px]">
+                      <DropdownMenuItem
+                        onSelect={() => setScopeLakeId(null)}
+                        data-testid="scope-option-all"
+                        className={!scopeLakeId ? "font-medium" : ""}
+                      >
+                        <Database className="w-3.5 h-3.5 mr-2 opacity-60" />
+                        All sources
+                        {!scopeLakeId && <CheckCircle2 className="w-3 h-3 ml-auto text-primary" />}
+                      </DropdownMenuItem>
+                      {allLakes.length > 0 && (
+                        <>
+                          <div className="px-2 py-1 text-xs text-muted-foreground font-medium">Active Data Lakes</div>
+                          {allLakes.map((lake: any) => (
+                            <DropdownMenuItem
+                              key={lake.id}
+                              onSelect={() => setScopeLakeId(lake.id)}
+                              data-testid={`scope-option-lake-${lake.id}`}
+                              className={scopeLakeId === lake.id ? "font-medium" : ""}
+                            >
+                              <Layers className="w-3.5 h-3.5 mr-2 text-primary/70" />
+                              {lake.name}
+                              {scopeLakeId === lake.id && <CheckCircle2 className="w-3 h-3 ml-auto text-primary" />}
+                            </DropdownMenuItem>
+                          ))}
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  {scopeLakeId && (
+                    <Badge variant="secondary" className="text-xs h-5 gap-1 pr-1">
+                      Scoped to lake
+                      <button
+                        onClick={() => setScopeLakeId(null)}
+                        className="ml-0.5 hover:text-destructive"
+                        data-testid="button-clear-scope"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </Badge>
+                  )}
+                </div>
+
                 {/* Scope notice */}
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Info className="w-3.5 h-3.5 shrink-0" />
-                  <span>Prompts are scoped to your HR data (employees, payroll, recruitment, leave, attendance) and connected data repositories.</span>
+                  {scopeLakeId
+                    ? <span>Queries will use <strong>only</strong> the selected Data Lake as the data source — built-in HR tables are excluded.</span>
+                    : <span>Prompts are scoped to your HR data and connected data repositories. Select a Data Lake above to query only that source.</span>
+                  }
                 </div>
               </div>
 
