@@ -10925,6 +10925,44 @@ Return ONLY raw JSON, no markdown:
       ? repos.filter((r: any) => scopedRepoIds.has(r.id))
       : repos;
 
+    // ── Auto-discover destination columns for MSSQL lake tables ──────────────
+    // When tableMapping[].columns is empty the AI can't write useful SQL because
+    // it doesn't know what columns exist. Before building schema context, query
+    // INFORMATION_SCHEMA on the destination and backfill the column list.
+    // Results are persisted to the lake record non-blockingly so the next request
+    // skips this step entirely.
+    await Promise.allSettled(reposForContext.map(async (r: any) => {
+      const lake = repoLakeMap[r.id];
+      if (!lake) return;
+      const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+      if (dbType !== "mssql" && dbType !== "sqlserver" && dbType !== "sql_server") return;
+      const mapping: any[] = (lake as any).tableMapping || [];
+      const unprofiled = mapping.filter((m: any) => !m.columns?.length);
+      if (unprofiled.length === 0) return;
+
+      const lakeCfg = ((lake as any).destinationConfig as Record<string, any>) || {};
+      let anyUpdated = false;
+
+      await Promise.allSettled(unprofiled.map(async (m: any) => {
+        try {
+          const colRows = await queryMsSqlDb(
+            lakeCfg,
+            `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${m.destinationTable}' ORDER BY ORDINAL_POSITION`
+          );
+          const cols: string[] = (colRows as any[]).map((row: any) => row.COLUMN_NAME).filter(Boolean);
+          if (cols.length > 0) {
+            m.columns = cols; // mutate in-place — schema context builder will see this
+            anyUpdated = true;
+          }
+        } catch { /* best-effort — silently skip on firewall/auth errors */ }
+      }));
+
+      // Persist discovered columns so future queries skip this step
+      if (anyUpdated) {
+        storage.updateDataLake((lake as any).id, { tableMapping: mapping }).catch(() => {});
+      }
+    }));
+
     const externalRepoContext = reposForContext.map((r: any) => {
       const lake = repoLakeMap[r.id];
       const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
@@ -10945,16 +10983,14 @@ Return ONLY raw JSON, no markdown:
           }
 
           schemaText = tableMapping.map((m: any) => {
-            let destCols: string[] = m.columns || [];
-            if (destCols.length === 0) {
-              // Derive destination columns from the source table schema + columnAliases
-              const aliases: Record<string, string> = m.columnAliases || {};
-              const sourceCols: any[] = sourceSchemasByName[m.sourceTable] || [];
-              if (sourceCols.length > 0) {
-                destCols = sourceCols.map((c: any) => aliases[c.name] || c.name);
-              }
-            }
-            const colList = destCols.length > 0 ? destCols.join(", ") : "use SELECT *";
+            const destCols: string[] = m.columns || [];
+            // IMPORTANT: only use columns that are confirmed to exist in the destination.
+            // Never fall back to source schema columns — the destination may only carry a subset.
+            const colList = destCols.length > 0
+              ? destCols.join(", ")
+              : `UNKNOWN — destination columns not yet discovered. ` +
+                `Use SELECT * FROM [${m.destinationTable}] with no explicit column list. ` +
+                `DO NOT guess or invent column names for this table.`;
             return `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${colList}]`;
           }).join("\n");
         } else {
@@ -11680,6 +11716,16 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
       result = await deployToMongoDB(cfg, repos, tableMapping);
     } else if (isMssql) {
       result = await deployToMssql(cfg, repos, tableMapping);
+      // Persist actual destination columns back to the lake's tableMapping so the
+      // schema context is accurate for future AI queries (no more invented column names)
+      const actualCols = (result as any).actualColumns as Record<string, string[]> | undefined;
+      if (actualCols && Object.keys(actualCols).length > 0) {
+        const updatedMapping = tableMapping.map((m) => ({
+          ...m,
+          columns: actualCols[m.destinationTable]?.length ? actualCols[m.destinationTable] : m.columns,
+        }));
+        await storage.updateDataLake(lakeId, { tableMapping: updatedMapping });
+      }
     } else {
       return { success: false, message: `Scheduled sync not yet supported for "${dbType}" destinations`, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [`Unsupported destination type: ${dbType}`] };
     }
@@ -11754,7 +11800,8 @@ async function deployToMssql(
   const destPool = new mssql.ConnectionPool(destPoolCfg as any);
   await destPool.connect();
 
-  const result = { tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [] as string[] };
+  const result: { tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[]; actualColumns: Record<string, string[]> } =
+    { tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [], actualColumns: {} };
 
   try {
     const destTablesRes = await destPool.request().query(
@@ -11846,6 +11893,8 @@ async function deployToMssql(
       const destColsMeta = await getDestColumnsMeta(destinationTable);
       if (destColsMeta.length === 0) { result.tablesSkipped++; continue; }
       const destCols = destColsMeta.map(m => m.name);
+      // Record the actual destination column list so callers can persist it to the lake config
+      result.actualColumns[destinationTable] = destCols;
       const destTypeMap = new Map<string, string>(destColsMeta.map(m => [m.name, m.dataType]));
 
       // Build source-column lookup (case-insensitive)
