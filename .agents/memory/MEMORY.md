@@ -8,3 +8,4 @@
 - [Cache two-tier](cache-two-tier.md) — Redis Tier 1 (async) when REDIS_URL set; in-process TTL Map Tier 2 always available.
 - [Node.js setInterval + async crash risk](node-setinterval-crash.md) — Must wrap async ticks in .catch(); unhandled rejection crashes Node.js v20.
 - [Security hardening](security-hardening.md) — loginRateLimiter + account lockout; MIME+ext multer guards; getPlatformUserPermissions cached 5min; exceljs write path replaces xlsx CVE; 45s AI call timeout.
+- [Data Lake sub-company scoping](data-lake-subcompany.md) — Data Lakes/Repositories are parent-company scoped; sub-company users (subCompanyId set) must use getParentCompanyId() for lake/repo lookups. Also: tableMapping.columns can be [] — derive from source schema + columnAliases.

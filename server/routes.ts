@@ -389,6 +389,17 @@ async function getSessionCompanyId(req: Request): Promise<string | null> {
   return pu.subCompanyId || pu.companyId || null;
 }
 
+// Data Lakes are configured at the parent-company level, not per sub-company.
+// This helper always returns the top-level companyId for lake/repository lookups.
+async function getParentCompanyId(req: Request): Promise<string | null> {
+  if (!req.session.userId) return null;
+  const user = await storage.getUser(req.session.userId);
+  if (user) return null;
+  const pu = await storage.getPlatformUser(req.session.userId);
+  if (!pu) return null;
+  return pu.companyId || null;
+}
+
 async function deductCredits(companyId: string, amount: number, description: string, referenceId?: string) {
   try {
     await storage.createAccountTransaction({
@@ -9906,8 +9917,9 @@ Return JSON in this exact format:
   // ── Data Analytics: Data Lakes ────────────────────────────────────────────
 
   // Global data lakes list for the Data Lakes page
+  // Lakes are configured at the parent-company level, so use parent company ID (not sub-company)
   app.get("/api/data-lakes", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
+    const companyId = await getParentCompanyId(req);
     const lakes = await (storage as any).getAllDataLakes(companyId!);
     res.json(lakes);
   });
@@ -10798,15 +10810,19 @@ Return ONLY raw JSON, no markdown:
 
   app.post("/api/data-insights/query", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
+    // Lakes are configured at the parent-company level; sub-company users must see parent lakes
+    const parentCompanyId = await getParentCompanyId(req);
     const userId = req.session.userId;
-    if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
+    if ((!companyId && !parentCompanyId) || !userId) return res.status(401).json({ error: "Unauthorized" });
     const { prompt, scopeLakeId } = req.body;
     if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
-
     const startTime = Date.now();
     const anthropic = getAnthropicClient();
 
-    const repos = await storage.getDataRepositories(companyId!);
+    // Repositories, schemas, and lakes are all configured at the parent-company level.
+    // Always prefer the parent company ID for data resource lookups.
+    const effectiveCompanyId = parentCompanyId || companyId;
+    const repos = await storage.getDataRepositories(effectiveCompanyId!);
     const repoSchemasMap: Record<string, any[]> = {};
     for (const repo of repos) {
       repoSchemasMap[repo.id] = await storage.getDataRepositorySchemas(repo.id);
@@ -10815,7 +10831,7 @@ Return ONLY raw JSON, no markdown:
     // ── Prefer Data Lake destinations over direct source connections ───────────
     // Build repoId → active lake map. When a lake is active its data has been
     // deployed to the destination DB — we query there, not the source server.
-    const allLakes = await storage.getAllDataLakes(companyId!);
+    const allLakes = await storage.getAllDataLakes(effectiveCompanyId!);
     const activeLakes = allLakes.filter((l: any) => l.status === "active");
     const repoLakeMap: Record<string, any> = {};
     for (const lake of activeLakes) {
@@ -10893,9 +10909,26 @@ Return ONLY raw JSON, no markdown:
 
         let schemaText: string;
         if (tableMapping.length > 0) {
-          schemaText = tableMapping.map(m =>
-            `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${(m.columns || []).join(", ")}]`
-          ).join("\n");
+          // Build a lookup of source schemas by table name so we can fill in columns
+          // when the tableMapping entry has an empty columns array
+          const sourceSchemasByName: Record<string, any[]> = {};
+          for (const s of (repoSchemasMap[r.id] || [])) {
+            if (!sourceSchemasByName[s.tableName]) sourceSchemasByName[s.tableName] = s.columns || [];
+          }
+
+          schemaText = tableMapping.map((m: any) => {
+            let destCols: string[] = m.columns || [];
+            if (destCols.length === 0) {
+              // Derive destination columns from the source table schema + columnAliases
+              const aliases: Record<string, string> = m.columnAliases || {};
+              const sourceCols: any[] = sourceSchemasByName[m.sourceTable] || [];
+              if (sourceCols.length > 0) {
+                destCols = sourceCols.map((c: any) => aliases[c.name] || c.name);
+              }
+            }
+            const colList = destCols.length > 0 ? destCols.join(", ") : "use SELECT *";
+            return `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${colList}]`;
+          }).join("\n");
         } else {
           // Fall back to source schemas if tableMapping is empty
           const schemas = repoSchemasMap[r.id] || [];
