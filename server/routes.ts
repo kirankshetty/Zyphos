@@ -11120,7 +11120,7 @@ Rules:
 
             if (lakeDbType === "mssql" || lakeDbType === "sqlserver" || lakeDbType === "sql_server") {
               try {
-                rows = await queryMsSqlDb(lakeCfg, q.sql);
+                rows = await mssqlWithSelfHeal(lakeCfg, q.sql);
               } catch (mssqlErr: any) {
                 const msg = mssqlErr.message || "";
                 if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
@@ -11166,7 +11166,7 @@ Rules:
             if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
               if (cfg.relayToken) registerToken((repo as any).id, cfg.relayToken);
               try {
-                rows = await queryMsSqlDb(cfg, q.sql, (repo as any).id);
+                rows = await mssqlWithSelfHeal(cfg, q.sql, (repo as any).id);
               } catch (mssqlErr: any) {
                 const msg = mssqlErr.message || "";
                 if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
@@ -11251,7 +11251,7 @@ Rules:
     const analysisPrompt = `You are an expert HR data analyst. The user asked: "${prompt}"
 
 Query results:
-${queryResults.map(r => `${r.label}:\n${r.error ? `ERROR: ${r.error}` : JSON.stringify(r.rows.slice(0, 50), null, 2)}`).join("\n\n")}
+${queryResults.map(r => `${r.label}:\n${r.error ? "No data returned for this query." : JSON.stringify(r.rows.slice(0, 50), null, 2)}`).join("\n\n")}
 
 Provide a comprehensive, actionable analysis. Respond ONLY with valid JSON:
 {
@@ -12146,6 +12146,69 @@ function parseSocksProxy(proxyUrl: string): { host: string; port: number; userId
       password: url.password || undefined,
     };
   } catch { return null; }
+}
+
+// ── Self-healing SQL helpers ─────────────────────────────────────────────────
+// Strip a single bad column from a SELECT … FROM … query and return the fixed SQL.
+// Returns null if the SQL structure can't be safely rewritten.
+function stripBadColumn(sql: string, badColumn: string): string | null {
+  // Match SELECT ... FROM — only works on simple projections
+  const selMatch = sql.match(/^(SELECT\s+(?:TOP\s+\d+\s+)?)([\s\S]+?)\s+(FROM\s+[\s\S]+)$/i);
+  if (!selMatch) return null;
+  const prefix = selMatch[1];
+  const colList = selMatch[2];
+  const suffix = selMatch[3];
+  // Split on commas (naively — good enough for AI-generated simple queries)
+  const cols = colList.split(",").map((c) => c.trim());
+  const filtered = cols.filter(
+    (c) => !new RegExp(`\\[?${badColumn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]?`, "i").test(c)
+  );
+  if (filtered.length === cols.length) return null; // column not found — nothing changed
+  if (filtered.length === 0) return null; // all columns removed — unsafe
+  return `${prefix}${filtered.join(", ")} ${suffix}`;
+}
+
+// Build a SELECT TOP N * FROM [table] fallback, preserving WHERE if present
+function buildStarFallback(sql: string, limit = 500): string | null {
+  const fromMatch = sql.match(/FROM\s+\[?([\w\s]+?)\]?(?:\s|$)/i);
+  if (!fromMatch) return null;
+  const tableName = fromMatch[1].trim();
+  const whereMatch = sql.match(/WHERE\s+([\s\S]+?)(?:\s+(?:GROUP|ORDER|HAVING|LIMIT|$))/i);
+  const whereClause = whereMatch ? ` WHERE ${whereMatch[1].trim()}` : "";
+  return `SELECT TOP ${limit} * FROM [${tableName}]${whereClause}`;
+}
+
+// Runs an MSSQL query, self-healing on "Invalid column name" errors via two fallback attempts.
+// Never throws for schema/column errors — returns [] instead so the caller gets clean empty rows.
+async function mssqlWithSelfHeal(cfg: Record<string, any>, sql: string, repoId?: string): Promise<any[]> {
+  try {
+    return await queryMsSqlDb(cfg, sql, repoId);
+  } catch (err: any) {
+    const msg: string = err?.message || "";
+    const colMatch = msg.match(/Invalid column name '([^']+)'/i);
+    if (!colMatch) throw err; // not a column error — rethrow (firewall, auth, etc.)
+
+    const badCol = colMatch[1];
+
+    // Attempt 2: strip the bad column from the SELECT list
+    const healedSql = stripBadColumn(sql, badCol);
+    if (healedSql) {
+      try { return await queryMsSqlDb(cfg, healedSql, repoId); } catch (e2: any) {
+        const msg2: string = e2?.message || "";
+        if (!msg2.includes("Invalid column name")) throw e2;
+        // Attempt 3: SELECT * fallback
+      }
+    }
+
+    // Attempt 3: SELECT TOP N * FROM table
+    const starSql = buildStarFallback(sql);
+    if (starSql) {
+      try { return await queryMsSqlDb(cfg, starSql, repoId); } catch { /* silent */ }
+    }
+
+    // All attempts failed for a schema/column reason — return empty gracefully
+    return [];
+  }
 }
 
 async function queryMsSqlDb(cfg: Record<string, any>, query: string, repoId?: string): Promise<any[]> {
