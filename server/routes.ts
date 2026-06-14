@@ -10947,9 +10947,12 @@ Return ONLY raw JSON, no markdown:
         try {
           const colRows = await queryMsSqlDb(
             lakeCfg,
-            `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${m.destinationTable}' ORDER BY ORDINAL_POSITION`
+            `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${m.destinationTable}' ORDER BY ORDINAL_POSITION`
           );
-          const cols: string[] = (colRows as any[]).map((row: any) => row.COLUMN_NAME).filter(Boolean);
+          // Store as "ColName:datatype" so the schema context carries type info
+          const cols: string[] = (colRows as any[])
+            .filter((row: any) => row.COLUMN_NAME)
+            .map((row: any) => `${row.COLUMN_NAME}:${(row.DATA_TYPE || "text").toLowerCase()}`);
           if (cols.length > 0) {
             m.columns = cols; // mutate in-place — schema context builder will see this
             anyUpdated = true;
@@ -12317,22 +12320,29 @@ function makeStringFiltersCaseInsensitive(sql: string): string {
 
 function removeStringEqualityFilters(sql: string): string {
   let s = sql;
-  // Pattern A — string filter is a trailing AND condition: "... AND UPPER(col) = UPPER('val')"
+
+  // ── Pattern A: trailing AND conditions ────────────────────────────────────
+  // Equality: ... AND UPPER(col) = UPPER('val')  |  col = 'AlphaVal'
   s = s.replace(/\s+AND\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)/gi, "");
   s = s.replace(/\s+AND\s+[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'/gi, "");
-  // Pattern B — string filter is the FIRST WHERE condition followed by AND:
+  // LIKE: ... AND UPPER(col) LIKE '%val%'  |  col LIKE '%AlphaVal%'
+  s = s.replace(/\s+AND\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s+LIKE\s+'[^']*'/gi, "");
+  s = s.replace(/\s+AND\s+[A-Za-z_]\w*\s+LIKE\s+'[A-Za-z%_][^']*'/gi, "");
+
+  // ── Pattern B: FIRST WHERE condition followed by AND ─────────────────────
   // "WHERE UPPER(col) = UPPER('val') AND rest"  →  "WHERE rest"
-  s = s.replace(
-    /(\bWHERE\s+)UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)\s+AND\s+/gi,
-    "$1"
-  );
-  s = s.replace(
-    /(\bWHERE\s+)[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'\s+AND\s+/gi,
-    "$1"
-  );
-  // Pattern C — string filter is the only WHERE condition, remove WHERE entirely
+  s = s.replace(/(\bWHERE\s+)UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)\s+AND\s+/gi, "$1");
+  s = s.replace(/(\bWHERE\s+)[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'\s+AND\s+/gi, "$1");
+  // "WHERE UPPER(col) LIKE '%val%' AND rest"  →  "WHERE rest"
+  s = s.replace(/(\bWHERE\s+)UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s+LIKE\s+'[^']*'\s+AND\s+/gi, "$1");
+  s = s.replace(/(\bWHERE\s+)[A-Za-z_]\w*\s+LIKE\s+'[A-Za-z%_][^']*'\s+AND\s+/gi, "$1");
+
+  // ── Pattern C: ONLY WHERE condition (remove WHERE entirely) ───────────────
   s = s.replace(/\s+WHERE\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
   s = s.replace(/\s+WHERE\s+[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
+  s = s.replace(/\s+WHERE\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s+LIKE\s+'[^']*'\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
+  s = s.replace(/\s+WHERE\s+[A-Za-z_]\w*\s+LIKE\s+'[A-Za-z%_][^']*'\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
+
   return s.trim();
 }
 
