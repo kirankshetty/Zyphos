@@ -11198,6 +11198,21 @@ Rules:
   • postgresql (external): standard PostgreSQL SELECT with LIMIT 500.
   • excel: Write a standard SELECT with the sheet name as the table (e.g. SELECT * FROM Sheet1 LIMIT 500).
   • api_integrator: Write SELECT * FROM <integrator_name> LIMIT 500.
+- CRITICAL — Financial Year / Date Range semantics on EMPLOYEE MASTER tables:
+  • "Employees in financial year X" or "average salary for FY X" on an employee MASTER table (e.g. ZPEmployeeDetails, employees) means employees who WERE EMPLOYED during that year — it is NOT a filter on DateOfJoining.
+  • WRONG: WHERE DateOfJoining BETWEEN '2025-04-01' AND '2026-03-31'  ← this selects only new joiners, not all employees active in FY
+  • CORRECT: WHERE Status = 1  (active employees — they are by definition employed in the current period)
+    OR: WHERE DateOfJoining <= '2026-03-31'  (joined before FY end — covers all who were ever employed in the FY)
+  • Indian Financial Year: April 1 – March 31 (FY 2025-26 = 2025-04-01 to 2026-03-31)
+  • For "average salary" on an employee master, use: SELECT AVG(salary_col) FROM table WHERE Status = 1 (active only) — the date range is context, not a WHERE clause.
+- CRITICAL — Indian HRMS salary column names: In Indian HR systems, salary is stored under various names. When looking for salary in external tables, check for these column names (in order of preference):
+  • CTC, AnnualCTC, ctc → annual Cost to Company (divide by 12 for monthly)
+  • GrossMonthly, GrossSalary, MonthlyGross → monthly gross pay
+  • NetSalary, NetMonthly, NetPay → take-home pay after deductions
+  • BasicSalary, Basic, BasicPay → basic component only
+  • TotalCompensation, CompensationAmount → total package
+  • Use the column that best exists in the schema. If the schema shows sample values, use those to confirm.
+  • For "average salary" queries, prefer CTC or GrossMonthly if available.
 - CRITICAL — Data Lake routing: For any repo marked "via Data Lake", the system will automatically route your query to the lake's destination database. Use the DESTINATION table names shown in the repo's schema context (not the source table names). Use the destination DB's SQL dialect.
 - For repos marked "⚠️ direct connection — no active Data Lake": a direct network connection to the source server will be attempted. This may fail if firewalls block access.
 - For MongoDB repos, NEVER write SQL — always output the JSON format above.
@@ -11469,6 +11484,11 @@ Rules:
   • Headcount questions: show headcount by department/location/role.
   • Payroll/salary questions: show salary figures.
   • FORBIDDEN: Do NOT combine unrelated metrics (e.g. active headcount + 0 exits = a "department attrition" table). That is a zero-value table masquerading as insight.
+- Aggregate / summary query results (AVG, SUM, COUNT with no GROUP BY): If the query returned a single row with one or more calculated values (e.g. avg_salary, total_payroll, employee_count), these are METRICS — put them in cards, NOT in tableData. Set tableData = [] and vizType = "cards".
+  • Example: {"avg_salary": 75000} → card with title "Average Salary", value "₹75,000", vizType "cards"
+  • Example: {"employee_count": 139, "avg_ctc": 850000} → two separate metric cards
+  • NEVER show a one-row aggregate as a table with a single cell — it must be metric cards.
+- Grouped aggregate results (AVG/SUM/COUNT with GROUP BY department/location/etc.): these ARE tabular — put them in tableData AND show as a bar chart. Each row is department/group + metric value.
 - Zero-result rule (STRICT): If the primary metric being asked about has 0 records (e.g. attrition count = 0, no exit rows found):
   1. Set tableData = [] (empty array — do NOT show a table full of zeros)
   2. Set vizType = "cards"
