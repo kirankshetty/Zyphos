@@ -541,11 +541,30 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
               </button>
             </div>
           )}
-          {lake.status === "error" && lake.errorMessage && (
-            <div className="text-xs text-destructive bg-destructive/10 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{lake.errorMessage}
-            </div>
-          )}
+          {lake.errorMessage && (() => {
+            const ipMatch = lake.errorMessage.match(/IP address '([\d.]+)'/);
+            const blockedIp = ipMatch?.[1];
+            return (
+              <div className="text-xs text-destructive bg-destructive/10 rounded-lg px-2.5 py-2 flex flex-col gap-1.5">
+                <div className="flex items-start gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  {blockedIp ? (
+                    <span>
+                      <strong>Azure SQL firewall blocked sync.</strong> Replit's outbound IP <code className="bg-destructive/20 px-1 rounded font-mono">{blockedIp}</code> is not whitelisted.
+                    </span>
+                  ) : (
+                    <span>{lake.errorMessage}</span>
+                  )}
+                </div>
+                {blockedIp && (
+                  <div className="pl-5 space-y-0.5 text-destructive/80">
+                    <div><strong>Option A:</strong> Azure Portal → SQL Server → Networking → Firewall rules → add <code className="bg-destructive/20 px-1 rounded font-mono">{blockedIp}</code></div>
+                    <div><strong>Option B:</strong> In the source repository settings, enable the Local Connector and run the relay script on your machine to route queries through your network.</div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           <LakeSyncSection lake={lake} />
         </CardContent>
       </Card>

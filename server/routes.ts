@@ -10284,25 +10284,25 @@ ${schemaText}`,
       const result = isMssql
         ? await deployToMssql(cfg, repos, tableMapping)
         : await deployToMongoDB(cfg, repos, tableMapping);
-      if (result.errors.length > 0) {
-        await storage.updateDataLake(lake.id, { errorMessage: result.errors.join("\n") });
-      } else {
-        await storage.updateDataLake(lake.id, { errorMessage: null });
-      }
+      const success = result.errors.length === 0;
+      await storage.updateDataLake(lake.id, {
+        errorMessage: success ? null : result.errors.join("\n"),
+        status: success ? "active" : "error",
+      });
       res.json({
-        success: result.errors.length === 0,
+        success,
         tablesCreated: result.tablesCreated,
         tablesSynced: result.tablesSynced,
         tablesSkipped: result.tablesSkipped,
         errors: result.errors,
-        message: result.errors.length === 0
+        message: success
           ? `Sync complete — ${result.tablesSynced} table(s) loaded.`
           : `Sync finished with ${result.errors.length} error(s). ${result.tablesSynced} table(s) loaded, ${result.tablesSkipped} skipped.`,
       });
     } catch (err: any) {
       const msg = err?.message || String(err);
       console.error("[sync-now] error:", msg);
-      await storage.updateDataLake(lake.id, { errorMessage: msg });
+      await storage.updateDataLake(lake.id, { errorMessage: msg, status: "error" });
       res.status(500).json({ success: false, message: msg, errors: [msg] });
     }
   });
@@ -11528,11 +11528,14 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
     const message = success
       ? `Sync complete — ${result.tablesSynced} table(s) loaded`
       : `Sync finished with ${result.errors.length} error(s). ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped`;
-    await storage.updateDataLake(lakeId, { errorMessage: success ? null : result.errors.join("\n") });
+    await storage.updateDataLake(lakeId, {
+      errorMessage: success ? null : result.errors.join("\n"),
+      status: success ? "active" : "error",
+    });
     return { success, message, ...result };
   } catch (err: any) {
     const msg = err?.message || String(err);
-    await storage.updateDataLake(lakeId, { errorMessage: msg });
+    await storage.updateDataLake(lakeId, { errorMessage: msg, status: "error" });
     return { success: false, message: msg, tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [msg] };
   }
 }
@@ -11541,13 +11544,41 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
 async function deployToMssql(
   destCfg: Record<string, any>,
   repos: any[],
-  tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }>,
+  tableMapping: Array<{
+    sourceTable: string;
+    destinationTable: string;
+    columns: string[];
+    columnAliases?: Record<string, string>; // srcColName → destColName
+    naturalKey?: string; // dest column name used as MERGE/upsert key
+  }>,
 ): Promise<{ tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[] }> {
   const mssqlMod = await import("mssql");
   const mssql = (mssqlMod as any).default ?? mssqlMod;
   const { server, port } = parseMssqlHost(destCfg.host || destCfg.server || "localhost", destCfg.port);
 
-  const destPool = new mssql.ConnectionPool({
+  // Find a source repo whose relay can be reused for the destination
+  // (common when source and destination are the same Azure SQL server)
+  let destRelayRepoId: string | undefined;
+  if (destCfg.relayToken) {
+    // destination_config explicitly carries a relay token — register it
+    const tmpId = `dest_${server}`;
+    registerToken(tmpId, destCfg.relayToken);
+    destRelayRepoId = tmpId;
+  } else {
+    // Automatically reuse source relay when destination host matches a relay-enabled source
+    for (const repo of repos) {
+      const repoCfg = (repo.connectionConfig || {}) as Record<string, any>;
+      if (!repoCfg.relayToken) continue;
+      const { server: repoServer } = parseMssqlHost(repoCfg.host || repoCfg.server || "", repoCfg.port);
+      if (repoServer.toLowerCase() === server.toLowerCase()) {
+        if (repoCfg.relayToken) registerToken(repo.id, repoCfg.relayToken);
+        destRelayRepoId = repo.id;
+        break;
+      }
+    }
+  }
+
+  const destPoolCfg: Record<string, any> = {
     server, port,
     database: destCfg.database,
     user: destCfg.user,
@@ -11555,22 +11586,27 @@ async function deployToMssql(
     options: { encrypt: destCfg.ssl ?? true, trustServerCertificate: destCfg.ssl == null ? true : !destCfg.ssl, enableArithAbort: true },
     connectionTimeout: 20000,
     requestTimeout: 120000,
-  });
+  };
+  if (destRelayRepoId && isRelayActive(destRelayRepoId)) {
+    destPoolCfg.options.connector = async () => openRelaySocket(destRelayRepoId!, server, port);
+    console.log(`[deployToMssql] routing destination via Local Connector → ${server}:${port}`);
+  }
+
+  const destPool = new mssql.ConnectionPool(destPoolCfg as any);
   await destPool.connect();
 
   const result = { tablesCreated: 0, tablesSynced: 0, tablesSkipped: 0, errors: [] as string[] };
 
   try {
-    // Get all tables that exist in the destination DB
     const destTablesRes = await destPool.request().query(
       `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'`
     );
     const destTableSet = new Set<string>((destTablesRes.recordset as any[]).map((r: any) => r.TABLE_NAME));
 
-    // Get non-IDENTITY columns for each destination table
-    async function getDestColumns(tableName: string): Promise<string[]> {
+    // Returns { name, dataType } for all non-IDENTITY columns
+    async function getDestColumnsMeta(tableName: string): Promise<Array<{ name: string; dataType: string }>> {
       const colRes = await destPool.request().query(`
-        SELECT c.COLUMN_NAME
+        SELECT c.COLUMN_NAME, c.DATA_TYPE
         FROM INFORMATION_SCHEMA.COLUMNS c
         LEFT JOIN (
           SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -11580,27 +11616,56 @@ async function deployToMssql(
         WHERE c.TABLE_NAME = '${tableName}' AND id.COLUMN_NAME IS NULL
         ORDER BY c.ORDINAL_POSITION
       `);
-      return (colRes.recordset as any[]).map((r: any) => r.COLUMN_NAME);
+      return (colRes.recordset as any[]).map((r: any) => ({ name: r.COLUMN_NAME, dataType: (r.DATA_TYPE || "").toLowerCase() }));
     }
 
-    // Deduplicate: process each unique destinationTable only once (use first mapping that has source data)
-    const seen = new Map<string, string>(); // destTable → sourceTable
-    const deduped: Array<{ sourceTable: string; destinationTable: string }> = [];
-    for (const m of tableMapping) {
-      if (!seen.has(m.destinationTable)) {
-        seen.set(m.destinationTable, m.sourceTable);
-        deduped.push(m);
+    // Coerce a source value to be compatible with the destination SQL data type
+    function coerceForSqlType(val: any, dataType: string): any {
+      if (val === null || val === undefined) return null;
+      const dt = dataType.toLowerCase();
+      const isInt = ["int", "bigint", "smallint", "tinyint", "bit"].includes(dt);
+      const isDate = ["date", "datetime", "datetime2", "smalldatetime", "datetimeoffset"].includes(dt);
+      const isNum = ["decimal", "numeric", "float", "real", "money", "smallmoney"].includes(dt);
+
+      if (isInt) {
+        if (typeof val === "number") return val;
+        if (typeof val === "boolean") return val ? 1 : 0;
+        const n = parseInt(String(val), 10);
+        return isNaN(n) ? null : n;
       }
+      if (isNum) {
+        if (typeof val === "number") return val;
+        const n = parseFloat(String(val));
+        return isNaN(n) ? null : n;
+      }
+      if (isDate) {
+        if (val instanceof Date) return val;
+        const d = new Date(String(val));
+        return isNaN(d.getTime()) ? null : d;
+      }
+      // For string-like types, convert to string
+      if (["nvarchar", "varchar", "nchar", "char", "text", "ntext"].includes(dt)) {
+        if (typeof val === "object") return JSON.stringify(val);
+        return String(val);
+      }
+      return val;
+    }
+
+    // Deduplicate mappings by destinationTable
+    const seen = new Map<string, boolean>();
+    const deduped: typeof tableMapping = [];
+    for (const m of tableMapping) {
+      if (!seen.has(m.destinationTable)) { seen.set(m.destinationTable, true); deduped.push(m); }
     }
 
     for (const mapping of deduped) {
       const { sourceTable, destinationTable } = mapping;
-      if (!destTableSet.has(destinationTable)) {
-        result.tablesSkipped++;
-        continue;
-      }
+      const columnAliases = (mapping.columnAliases as Record<string, string>) || {};
+      const naturalKey = mapping.naturalKey;
 
-      // Find which repo has this source table
+      if (!destTableSet.has(destinationTable)) { result.tablesSkipped++; continue; }
+
+      // Fetch source rows via appropriate connector
       let sourceRows: Record<string, any>[] = [];
       let sourceFound = false;
       for (const repo of repos) {
@@ -11617,72 +11682,124 @@ async function deployToMssql(
           break;
         } catch { /* table not in this repo, try next */ }
       }
+      if (!sourceFound || sourceRows.length === 0) { result.tablesSkipped++; continue; }
 
-      if (!sourceFound || sourceRows.length === 0) {
-        result.tablesSkipped++;
-        continue;
+      const destColsMeta = await getDestColumnsMeta(destinationTable);
+      if (destColsMeta.length === 0) { result.tablesSkipped++; continue; }
+      const destCols = destColsMeta.map(m => m.name);
+      const destTypeMap = new Map<string, string>(destColsMeta.map(m => [m.name, m.dataType]));
+
+      // Build source-column lookup (case-insensitive)
+      const srcColsByLower = new Map<string, string>(); // lowercase → original name
+      for (const c of Object.keys(sourceRows[0])) srcColsByLower.set(c.toLowerCase(), c);
+
+      // Build reverse alias map: destColName → srcColName
+      const destToSrc = new Map<string, string>();
+      for (const [srcCol, destCol] of Object.entries(columnAliases)) {
+        destToSrc.set(destCol, srcCol);
       }
 
-      // Get writable destination columns
-      const destCols = await getDestColumns(destinationTable);
-      if (destCols.length === 0) { result.tablesSkipped++; continue; }
+      // Pair each dest column with its source column (alias first, then case-insensitive match)
+      const colPairs: Array<{ destCol: string; srcCol: string }> = [];
+      for (const destCol of destCols) {
+        if (destToSrc.has(destCol)) {
+          const srcName = destToSrc.get(destCol)!;
+          const actual = srcColsByLower.get(srcName.toLowerCase());
+          if (actual) colPairs.push({ destCol, srcCol: actual });
+        } else {
+          const actual = srcColsByLower.get(destCol.toLowerCase());
+          if (actual) colPairs.push({ destCol, srcCol: actual });
+        }
+      }
+      // Append metadata columns
+      if (destCols.includes("inserted_at")) colPairs.push({ destCol: "inserted_at", srcCol: "__inserted_at__" });
+      if (destCols.includes("source_system")) colPairs.push({ destCol: "source_system", srcCol: "__source_system__" });
 
-      // Only keep columns that exist in both source rows and destination
-      const sourceCols = Object.keys(sourceRows[0]);
-      const insertCols = destCols.filter(c => sourceCols.includes(c));
-      if (insertCols.length === 0) { result.tablesSkipped++; continue; }
+      if (colPairs.length === 0) { result.tablesSkipped++; continue; }
 
-      // Insert in batches of 100 rows
-      const BATCH = 100;
-      let inserted = 0;
+      const BATCH = 50;
+      let upserted = 0;
       const now = new Date();
       const repoName = repos[0]?.name || "source";
+      const doMerge = !!naturalKey && destCols.includes(naturalKey);
+
+      // Before MERGE: purge any rows where naturalKey is NULL (stale rows from a bad prior sync)
+      if (doMerge) {
+        try {
+          await destPool.request().query(`DELETE FROM [${destinationTable}] WHERE [${naturalKey}] IS NULL`);
+        } catch (_) { /* ignore — table might be empty */ }
+      }
 
       for (let i = 0; i < sourceRows.length; i += BATCH) {
         const batch = sourceRows.slice(i, i + BATCH);
         const req = destPool.request();
-        const valuePlaceholders: string[] = [];
+        const safeCol = (c: string) => c.replace(/[^a-zA-Z0-9]/g, "_");
 
-        batch.forEach((row, rowIdx) => {
-          const rowPlaceholders: string[] = [];
-          insertCols.forEach(col => {
-            const paramName = `p${rowIdx}_${col}`;
-            const val = row[col] ?? null;
-            req.input(paramName, val);
-            rowPlaceholders.push(`@${paramName}`);
+        if (doMerge) {
+          // MERGE INTO dest USING (VALUES ...) AS S (cols)
+          // ON target.naturalKey = S.naturalKey
+          const valueRows: string[] = [];
+          batch.forEach((row, rowIdx) => {
+            const ph: string[] = [];
+            colPairs.forEach(({ destCol, srcCol }) => {
+              const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
+              let val: any;
+              if (srcCol === "__inserted_at__") val = now;
+              else if (srcCol === "__source_system__") val = repoName;
+              else val = row[srcCol] ?? null;
+              val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
+              req.input(pn, val);
+              ph.push(`@${pn}`);
+            });
+            valueRows.push(`(${ph.join(",")})`);
           });
-          // Add inserted_at / source_system if destination has them
-          if (destCols.includes("inserted_at")) {
-            const p = `p${rowIdx}_inserted_at`;
-            req.input(p, now);
-            rowPlaceholders.push(`@${p}`);
-          }
-          if (destCols.includes("source_system")) {
-            const p = `p${rowIdx}_source_system`;
-            req.input(p, repoName);
-            rowPlaceholders.push(`@${p}`);
-          }
-          valuePlaceholders.push(`(${rowPlaceholders.join(",")})`);
-        });
 
-        const allInsertCols = [
-          ...insertCols,
-          ...(destCols.includes("inserted_at") ? ["inserted_at"] : []),
-          ...(destCols.includes("source_system") ? ["source_system"] : []),
-        ];
-        const sql = `INSERT INTO [${destinationTable}] ([${allInsertCols.join("],[")}]) VALUES ${valuePlaceholders.join(",")}`;
+          const sCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+          const updatePairs = colPairs
+            .filter(p => p.destCol !== naturalKey)
+            .map(p => `T.[${p.destCol}]=S.[${p.destCol}]`)
+            .join(",");
+          const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+          const insVals = colPairs.map(p => `S.[${p.destCol}]`).join(",");
 
-        try {
-          await req.query(sql);
-          inserted += batch.length;
-        } catch (batchErr: any) {
-          result.errors.push(`[${destinationTable}] batch insert error: ${batchErr?.message}`);
+          const sql = `MERGE INTO [${destinationTable}] WITH (HOLDLOCK) AS T USING (VALUES ${valueRows.join(",")}) AS S(${sCols}) ON T.[${naturalKey}]=S.[${naturalKey}] WHEN MATCHED THEN UPDATE SET ${updatePairs} WHEN NOT MATCHED BY TARGET THEN INSERT(${insCols}) VALUES(${insVals});`;
+          try {
+            await req.query(sql);
+            upserted += batch.length;
+          } catch (e: any) {
+            result.errors.push(`[${destinationTable}] merge error: ${e?.message}`);
+          }
+        } else {
+          // Plain INSERT
+          const rows: string[] = [];
+          batch.forEach((row, rowIdx) => {
+            const ph: string[] = [];
+            colPairs.forEach(({ destCol, srcCol }) => {
+              const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
+              let val: any;
+              if (srcCol === "__inserted_at__") val = now;
+              else if (srcCol === "__source_system__") val = repoName;
+              else val = row[srcCol] ?? null;
+              val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
+              req.input(pn, val);
+              ph.push(`@${pn}`);
+            });
+            rows.push(`(${ph.join(",")})`);
+          });
+          const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+          const sql = `INSERT INTO [${destinationTable}] (${insCols}) VALUES ${rows.join(",")}`;
+          try {
+            await req.query(sql);
+            upserted += batch.length;
+          } catch (e: any) {
+            result.errors.push(`[${destinationTable}] insert error: ${e?.message}`);
+          }
         }
       }
 
-      if (inserted > 0) {
+      if (upserted > 0) {
         result.tablesSynced++;
-        console.log(`[deployToMssql] ${destinationTable}: inserted ${inserted} rows from ${sourceTable}`);
+        console.log(`[deployToMssql] ${destinationTable}: ${doMerge ? "merged" : "inserted"} ${upserted} rows from ${sourceTable}`);
       } else {
         result.tablesSkipped++;
       }
