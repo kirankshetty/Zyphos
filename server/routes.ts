@@ -10937,7 +10937,10 @@ Return ONLY raw JSON, no markdown:
       const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
       if (dbType !== "mssql" && dbType !== "sqlserver" && dbType !== "sql_server") return;
       const mapping: any[] = (lake as any).tableMapping || [];
-      const unprofiled = mapping.filter((m: any) => !m.columns?.length);
+      // Re-discover when: (a) columns unknown, or (b) columns exist but lack sample values [...]
+      const unprofiled = mapping.filter(
+        (m: any) => !m.columns?.length || !m.columns.some((c: string) => c.includes("["))
+      );
       if (unprofiled.length === 0) return;
 
       const lakeCfg = ((lake as any).destinationConfig as Record<string, any>) || {};
@@ -10945,14 +10948,48 @@ Return ONLY raw JSON, no markdown:
 
       await Promise.allSettled(unprofiled.map(async (m: any) => {
         try {
+          // Step 1: get column names + types from INFORMATION_SCHEMA
           const colRows = await queryMsSqlDb(
             lakeCfg,
             `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${m.destinationTable}' ORDER BY ORDINAL_POSITION`
           );
-          // Store as "ColName:datatype" so the schema context carries type info
-          const cols: string[] = (colRows as any[])
-            .filter((row: any) => row.COLUMN_NAME)
-            .map((row: any) => `${row.COLUMN_NAME}:${(row.DATA_TYPE || "text").toLowerCase()}`);
+          if (!colRows.length) return;
+
+          const colMeta: Array<{ name: string; type: string }> = (colRows as any[])
+            .filter((r: any) => r.COLUMN_NAME)
+            .map((r: any) => ({ name: r.COLUMN_NAME, type: (r.DATA_TYPE || "text").toLowerCase() }));
+
+          // Step 2: sample a few rows so we can show concrete values for key columns
+          // (especially short-list columns like Status, EmploymentType etc.)
+          let sampleValues: Record<string, string[]> = {};
+          try {
+            const sampleRows = await queryMsSqlDb(lakeCfg, `SELECT TOP 20 * FROM [${m.destinationTable}]`);
+            if (sampleRows.length > 0) {
+              for (const col of colMeta) {
+                // Only sample non-date, non-text-blob columns (int, bit, smallint, etc.)
+                // and short string columns that look like category/status fields
+                const isNumeric = ["int", "bigint", "smallint", "tinyint", "bit", "decimal", "numeric", "float", "real"].includes(col.type);
+                const isShortStr = ["nvarchar", "varchar", "char", "nchar"].includes(col.type);
+                if (!isNumeric && !isShortStr) continue;
+                const distinctVals = [...new Set(
+                  sampleRows
+                    .map((r: any) => r[col.name])
+                    .filter((v: any) => v !== null && v !== undefined && String(v).length < 30)
+                )].slice(0, 5).map(String);
+                if (distinctVals.length > 0 && distinctVals.length <= 10) {
+                  sampleValues[col.name] = distinctVals;
+                }
+              }
+            }
+          } catch { /* sample is best-effort */ }
+
+          // Store as "ColName:datatype[:val1,val2]" so schema context has type + sample info
+          const cols: string[] = colMeta.map((c) => {
+            const samples = sampleValues[c.name];
+            const sampleStr = samples && samples.length > 0 ? `[${samples.join(",")}]` : "";
+            return `${c.name}:${c.type}${sampleStr}`;
+          });
+
           if (cols.length > 0) {
             m.columns = cols; // mutate in-place — schema context builder will see this
             anyUpdated = true;
@@ -11105,11 +11142,14 @@ Rules:
 - For repos marked "⚠️ direct connection — no active Data Lake": a direct network connection to the source server will be attempted. This may fail if firewalls block access.
 - For MongoDB repos, NEVER write SQL — always output the JSON format above.
 - Use ONLY column names listed in the table descriptions above. Do NOT invent column names.
-- CRITICAL — string filter values: You do NOT know the exact casing or phrasing of string values stored in external databases. ALWAYS use UPPER() for case-insensitive matching:
-  • BAD:  WHERE EmployeeStatus = 'Active'
-  • GOOD: WHERE UPPER(EmployeeStatus) LIKE '%ACTIVE%'
-  • For status/type/category columns always use UPPER(col) LIKE UPPER('%value%') to match regardless of case variations.
-  • If you need an exact value match, use UPPER(col) = UPPER('value') rather than plain col = 'value'.`;
+- CRITICAL — column data types and sample values: The schema shows columns as "ColumnName:datatype[sampleVal1,sampleVal2]". USE THE SAMPLE VALUES to write accurate WHERE conditions.
+  • NUMERIC columns (int, bit, tinyint, smallint, bigint, decimal): NEVER use UPPER() or LIKE. Use numeric equality.
+    – Example: Status:int[1,0] → WHERE Status = 1  (1 = active, 0 = inactive — NEVER write UPPER(Status) LIKE '%ACTIVE%')
+  • STRING columns (nvarchar, varchar, char, nchar): use exact sample value if shown, otherwise UPPER(col) LIKE UPPER('%value%').
+    – Example: EmploymentType:nvarchar[Full Time,Contract] → WHERE EmploymentType = 'Full Time'
+  • DATE columns (date, datetime, datetime2, smalldatetime): use DATEDIFF / DATEADD — NEVER UPPER() or LIKE.
+  • If no sample values shown for a string column, use UPPER(col) LIKE UPPER('%value%') for case-insensitive matching.
+  • NEVER apply UPPER(), LOWER(), or LIKE to a numeric/integer column — this causes a database type error.`;
 
     let plan: any;
     try {
@@ -12346,15 +12386,45 @@ function removeStringEqualityFilters(sql: string): string {
   return s.trim();
 }
 
+// Keywords that indicate an MSSQL type/conversion error caused by applying
+// string functions (UPPER, LIKE) to non-string columns (e.g. int Status).
+const MSSQL_TYPE_ERROR_PATTERNS = [
+  "Argument data type",
+  "invalid for argument",
+  "type clash",
+  "Error converting",
+  "cannot be converted",
+  "Conversion failed",
+  "is not compatible with",
+];
+
+function isMssqlTypeError(err: any): boolean {
+  const msg: string = err?.message || "";
+  return MSSQL_TYPE_ERROR_PATTERNS.some((p) => msg.toLowerCase().includes(p.toLowerCase()));
+}
+
 // Wraps mssqlWithSelfHeal with automatic zero-result retry:
-// 1. Run original SQL
+// 1. Run original SQL — if it throws a TYPE error (e.g. UPPER applied to int), treat as 0 rows
 // 2. If 0 rows: retry with case-insensitive string filters (UPPER)
-// 3. If still 0 rows: retry with string equality filters stripped (keep date/numeric)
+// 3. If still 0 rows: retry with string equality/LIKE filters stripped entirely
 async function mssqlWithZeroResultRetry(cfg: Record<string, any>, sql: string, repoId?: string): Promise<any[]> {
-  const rows = await mssqlWithSelfHeal(cfg, sql, repoId);
+  let rows: any[] = [];
+  let originalError: any = null;
+
+  try {
+    rows = await mssqlWithSelfHeal(cfg, sql, repoId);
+  } catch (err: any) {
+    // Type errors (e.g. UPPER(intColumn)) are caused by wrong string filters.
+    // Treat them like 0 rows and attempt relaxed retries below.
+    // All other errors (firewall, auth, syntax) are rethrown immediately.
+    if (!isMssqlTypeError(err)) throw err;
+    originalError = err;
+    rows = [];
+  }
+
   if (rows.length > 0) return rows;
 
-  // Attempt 2: case-insensitive string filters
+  // Attempt 2: case-insensitive string filters (wraps = in UPPER)
   const ciFql = makeStringFiltersCaseInsensitive(sql);
   if (ciFql !== sql) {
     try {
@@ -12363,7 +12433,7 @@ async function mssqlWithZeroResultRetry(cfg: Record<string, any>, sql: string, r
     } catch { /* ignore — fall through to attempt 3 */ }
   }
 
-  // Attempt 3: strip string equality conditions entirely (keep numeric/date filters)
+  // Attempt 3: strip ALL string equality/LIKE conditions (keep date/numeric filters)
   const relaxedSql = removeStringEqualityFilters(ciFql !== sql ? ciFql : sql);
   if (relaxedSql !== sql && relaxedSql !== ciFql) {
     try {
@@ -12372,7 +12442,9 @@ async function mssqlWithZeroResultRetry(cfg: Record<string, any>, sql: string, r
     } catch { /* ignore */ }
   }
 
-  return rows; // Return original empty array
+  // If original threw a type error and all retries also returned 0, return empty
+  // (don't rethrow the type error — the caller gets clean empty rows)
+  return rows;
 }
 
 // Runs an MSSQL query, self-healing on "Invalid column name" errors via two fallback attempts.
