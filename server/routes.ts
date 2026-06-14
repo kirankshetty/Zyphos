@@ -49,6 +49,15 @@ function getAnthropicClient() {
   });
 }
 
+// Longer-timeout client for heavy generation tasks (DDL, large schema gen).
+function getAnthropicClientLong() {
+  return new Anthropic({
+    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+    timeout: 180_000, // 3 minutes — DDL for 20 tables can take > 1 min
+  });
+}
+
 declare module "express-session" {
   interface SessionData {
     userId: string;
@@ -10008,7 +10017,8 @@ Return JSON in this exact format:
 
       await storage.updateDataLake(lake.id, { status: "generating" });
 
-      const anthropic = getAnthropicClient();
+      // Use a long-timeout client — DDL for 20 tables can take > 1 min
+      const anthropic = getAnthropicClientLong();
 
       // ── Step 1: table-selection pass (Claude) ────────────────────────────
       // Send only table names so Claude returns the relevant subset.
@@ -10086,6 +10096,12 @@ Example output: ["Employee","EmployeePayroll","LeaveRequest","LeaveBalance","Att
         selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
 
+      // Hard cap: keep at most 20 tables to prevent DDL generation timeouts
+      const MAX_DDL_TABLES = 20;
+      if (selectedNames.length > MAX_DDL_TABLES) {
+        selectedNames = selectedNames.slice(0, MAX_DDL_TABLES);
+      }
+
       console.log(`[generate-ddl] Claude selected ${selectedNames.length} tables:`, selectedNames.slice(0, 20).join(", "));
 
       // ── Step 2: DDL generation for selected tables only (Claude) ─────────
@@ -10128,22 +10144,61 @@ Your DDL MUST implement the above star schema structure. Each fact/dimension ent
       // Build destination-specific syntax rules
       const destType = (lake.destinationDbType || "postgresql").toLowerCase();
       const isMssqlDest = destType === "mssql" || destType === "sqlserver" || destType === "sql_server";
-      const syntaxRules = isMssqlDest
-        ? `DESTINATION SYNTAX — SQL SERVER (T-SQL):
+      const isMongoDb = destType === "mongodb" || destType === "mongo";
+
+      let ddl = "";
+
+      if (isMongoDb) {
+        // ── MongoDB: generate collection validator scripts ────────────────────
+        const mongoSystemPrompt = `You are a MongoDB schema architect. Generate MongoDB shell commands to create collections with JSON Schema validators for a data lake.
+
+DESTINATION DATABASE: MongoDB — output ONLY runnable MongoDB shell (mongosh) commands. Do NOT output SQL.
+
+MongoDB Schema Guidelines:
+- Use db.createCollection("collectionName", { validator: { $jsonSchema: { bsonType: "object", properties: { ... } } } })
+- Collection names should be prefixed with "dl_" (e.g. dl_employees)
+- Use these bsonType values: "string", "int", "long", "double", "bool", "date", "objectId", "array", "object"
+- Add analytics meta-fields to every collection: inserted_at (date), source_system (string)
+- After each createCollection, add db.<collection>.createIndex(...) for high-cardinality and date fields
+- For "id" / primary key fields use bsonType "long" or "objectId" as appropriate
+- Return ONLY mongosh commands — no prose, no markdown fences, no comments
+
+${hasStarSchema ? "IMPORTANT: Implement the star schema fact/dimension structure provided below." : ""}`;
+
+        const mongoResp = await anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 8192,
+          system: mongoSystemPrompt,
+          messages: [
+            {
+              role: "user",
+              content: `Data lake objective: ${prompt}
+${starSchemaContext}
+Source table schemas (${capped.length} tables):
+${schemaText}`,
+            },
+          ],
+        });
+
+        ddl = mongoResp.content[0]?.type === "text" ? mongoResp.content[0].text.trim() : "";
+      } else {
+        // ── SQL: generate CREATE TABLE / CREATE INDEX DDL ─────────────────────
+        const syntaxRules = isMssqlDest
+          ? `DESTINATION SYNTAX — SQL SERVER (T-SQL):
 - Use NVARCHAR(MAX) for long text, NVARCHAR(255) for short strings, BIGINT for IDs, DATETIME2 for timestamps
 - Table existence check: IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'table_name') CREATE TABLE ...
 - Index: CREATE INDEX IX_<table>_<col> ON <table>(<col>)
 - DO NOT use SERIAL, TEXT without length, TIMESTAMP WITH TIME ZONE, or PostgreSQL-specific syntax`
-        : `DESTINATION SYNTAX — POSTGRESQL:
+          : `DESTINATION SYNTAX — POSTGRESQL:
 - Use TEXT for strings, BIGINT for IDs, TIMESTAMP WITH TIME ZONE DEFAULT NOW() for timestamps, BOOLEAN for flags
 - Table existence check: CREATE TABLE IF NOT EXISTS
 - Index: CREATE INDEX IF NOT EXISTS ix_<table>_<col> ON <table>(<col>)
 - DO NOT use NVARCHAR, DATETIME2, sys.tables, TOP, or SQL Server-specific syntax`;
 
-      const ddlResp = await anthropic.messages.create({
-        model: "claude-opus-4-7",
-        max_tokens: 8192,
-        system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema.
+        const ddlResp = await anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 8192,
+          system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema.
 DESTINATION DATABASE: ${lake.destinationDbType || "postgresql"} — you MUST use ONLY the syntax rules for this database. Ignore the source database's type completely; the source is just data, not the target.
 
 ${syntaxRules}
@@ -10157,18 +10212,20 @@ General DDL Guidelines:
 - Add useful indexes for common analytics queries (date columns, foreign keys)
 - For fact tables: add foreign key references to dimension tables (dl_ prefixed)
 - Return ONLY the SQL DDL script — no prose, no markdown fences, no explanatory comments`,
-        messages: [
-          {
-            role: "user",
-            content: `Data lake objective: ${prompt}
+          messages: [
+            {
+              role: "user",
+              content: `Data lake objective: ${prompt}
 ${starSchemaContext}
 Source table schemas (${capped.length} tables — use to fill in column details for the star schema above):
 ${schemaText}`,
-          },
-        ],
-      });
+            },
+          ],
+        });
 
-      const ddl = ddlResp.content[0]?.type === "text" ? ddlResp.content[0].text.trim() : "";
+        ddl = ddlResp.content[0]?.type === "text" ? ddlResp.content[0].text.trim() : "";
+      }
+
       const tableMapping = capped.map((s: any) => ({
         sourceTable: s.tableName,
         destinationTable: `dl_${s.tableName}`,
