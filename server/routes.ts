@@ -11065,7 +11065,12 @@ Rules:
 - CRITICAL — Data Lake routing: For any repo marked "via Data Lake", the system will automatically route your query to the lake's destination database. Use the DESTINATION table names shown in the repo's schema context (not the source table names). Use the destination DB's SQL dialect.
 - For repos marked "⚠️ direct connection — no active Data Lake": a direct network connection to the source server will be attempted. This may fail if firewalls block access.
 - For MongoDB repos, NEVER write SQL — always output the JSON format above.
-- Use ONLY column names listed in the table descriptions above. Do NOT invent column names.`;
+- Use ONLY column names listed in the table descriptions above. Do NOT invent column names.
+- CRITICAL — string filter values: You do NOT know the exact casing or phrasing of string values stored in external databases. ALWAYS use UPPER() for case-insensitive matching:
+  • BAD:  WHERE EmployeeStatus = 'Active'
+  • GOOD: WHERE UPPER(EmployeeStatus) LIKE '%ACTIVE%'
+  • For status/type/category columns always use UPPER(col) LIKE UPPER('%value%') to match regardless of case variations.
+  • If you need an exact value match, use UPPER(col) = UPPER('value') rather than plain col = 'value'.`;
 
     let plan: any;
     try {
@@ -11141,7 +11146,7 @@ Rules:
 
             if (lakeDbType === "mssql" || lakeDbType === "sqlserver" || lakeDbType === "sql_server") {
               try {
-                rows = await mssqlWithSelfHeal(lakeCfg, q.sql);
+                rows = await mssqlWithZeroResultRetry(lakeCfg, q.sql);
               } catch (mssqlErr: any) {
                 const msg = mssqlErr.message || "";
                 if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
@@ -11187,7 +11192,7 @@ Rules:
             if (dbType === "mssql" || dbType === "sqlserver" || dbType === "sql_server") {
               if (cfg.relayToken) registerToken((repo as any).id, cfg.relayToken);
               try {
-                rows = await mssqlWithSelfHeal(cfg, q.sql, (repo as any).id);
+                rows = await mssqlWithZeroResultRetry(cfg, q.sql, (repo as any).id);
               } catch (mssqlErr: any) {
                 const msg = mssqlErr.message || "";
                 if (msg.includes("firewall") || msg.includes("blocked") || msg.includes("ECONNREFUSED") || msg.includes("Cannot open server")) {
@@ -12243,6 +12248,72 @@ function buildStarFallback(sql: string, limit = 500): string | null {
   const whereMatch = sql.match(/WHERE\s+([\s\S]+?)(?:\s+(?:GROUP|ORDER|HAVING|LIMIT|$))/i);
   const whereClause = whereMatch ? ` WHERE ${whereMatch[1].trim()}` : "";
   return `SELECT TOP ${limit} * FROM [${tableName}]${whereClause}`;
+}
+
+// ── Zero-result retry helpers ────────────────────────────────────────────────
+// When a query returns 0 rows it is often because the AI guessed the wrong case
+// for a status/category string value (e.g. 'Active' vs 'ACTIVE' vs 'active employee').
+// Strategy: (1) wrap string equality conditions in UPPER(); (2) remove string
+// equality conditions entirely so the date/numeric filters still apply.
+
+function makeStringFiltersCaseInsensitive(sql: string): string {
+  // Match bare: col = 'AlphaValue'  →  UPPER(col) = UPPER('AlphaValue')
+  // Skip numeric strings, date-like strings, and already-wrapped UPPER() expressions
+  const replaced = sql.replace(
+    /\b([A-Za-z_]\w*)\s*=\s*'([A-Za-z][^']*)'/g,
+    (_match, col, val) => `UPPER(${col}) = UPPER('${val}')`
+  );
+  return replaced;
+}
+
+function removeStringEqualityFilters(sql: string): string {
+  let s = sql;
+  // Pattern A — string filter is a trailing AND condition: "... AND UPPER(col) = UPPER('val')"
+  s = s.replace(/\s+AND\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)/gi, "");
+  s = s.replace(/\s+AND\s+[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'/gi, "");
+  // Pattern B — string filter is the FIRST WHERE condition followed by AND:
+  // "WHERE UPPER(col) = UPPER('val') AND rest"  →  "WHERE rest"
+  s = s.replace(
+    /(\bWHERE\s+)UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)\s+AND\s+/gi,
+    "$1"
+  );
+  s = s.replace(
+    /(\bWHERE\s+)[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'\s+AND\s+/gi,
+    "$1"
+  );
+  // Pattern C — string filter is the only WHERE condition, remove WHERE entirely
+  s = s.replace(/\s+WHERE\s+UPPER\s*\(\s*[A-Za-z_]\w*\s*\)\s*=\s*UPPER\s*\('[^']*'\)\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
+  s = s.replace(/\s+WHERE\s+[A-Za-z_]\w*\s*=\s*'[A-Za-z][^']*'\s*(?=ORDER|GROUP|HAVING|$)/gi, " ");
+  return s.trim();
+}
+
+// Wraps mssqlWithSelfHeal with automatic zero-result retry:
+// 1. Run original SQL
+// 2. If 0 rows: retry with case-insensitive string filters (UPPER)
+// 3. If still 0 rows: retry with string equality filters stripped (keep date/numeric)
+async function mssqlWithZeroResultRetry(cfg: Record<string, any>, sql: string, repoId?: string): Promise<any[]> {
+  const rows = await mssqlWithSelfHeal(cfg, sql, repoId);
+  if (rows.length > 0) return rows;
+
+  // Attempt 2: case-insensitive string filters
+  const ciFql = makeStringFiltersCaseInsensitive(sql);
+  if (ciFql !== sql) {
+    try {
+      const rows2 = await mssqlWithSelfHeal(cfg, ciFql, repoId);
+      if (rows2.length > 0) return rows2;
+    } catch { /* ignore — fall through to attempt 3 */ }
+  }
+
+  // Attempt 3: strip string equality conditions entirely (keep numeric/date filters)
+  const relaxedSql = removeStringEqualityFilters(ciFql !== sql ? ciFql : sql);
+  if (relaxedSql !== sql && relaxedSql !== ciFql) {
+    try {
+      const rows3 = await mssqlWithSelfHeal(cfg, relaxedSql, repoId);
+      if (rows3.length > 0) return rows3;
+    } catch { /* ignore */ }
+  }
+
+  return rows; // Return original empty array
 }
 
 // Runs an MSSQL query, self-healing on "Invalid column name" errors via two fallback attempts.
