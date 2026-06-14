@@ -10288,45 +10288,47 @@ ${schemaText}`,
       return res.status(400).json({ message: "Destination config error: MongoDB connection string or host is missing. Edit the lake and fill in the Host or Connection String field." });
     }
 
-    try {
-      await storage.updateDataLake(lake.id, { status: "constructing" });
+    // Prevent duplicate deploys — if already constructing, reject immediately
+    if ((lake as any).status === "constructing") {
+      return res.status(409).json({ success: false, message: "Deploy already in progress. Please wait for it to complete." });
+    }
 
-      if (isSqlServer) {
-        await executeMssqlDdl(cfg, lake.ddlScript);
-      } else if (isMongo) {
-        // Load all source repositories so we can fetch data
-        const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
-          ? (lake as any).repositoryIds as string[]
-          : [lake.repositoryId];
-        const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
-        const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
-        const deployResult = await deployToMongoDB(cfg, repos, tableMapping);
-        // Persist any source-connectivity warnings so the user can see them
-        if (deployResult.errors.length > 0) {
+    // Mark as constructing and respond immediately — the actual deploy runs in the background.
+    // This prevents the browser from timing out on large datasets and retrying, which causes duplicate inserts.
+    await storage.updateDataLake(lake.id, { status: "constructing", errorMessage: null });
+    res.json({ success: true, async: true, message: "Deploy started. Check the lake status for progress." });
+
+    // Run deploy asynchronously — must not throw unhandled rejections
+    (async () => {
+      try {
+        if (isSqlServer) {
+          await executeMssqlDdl(cfg, lake.ddlScript);
+        } else if (isMongo) {
+          const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
+            ? (lake as any).repositoryIds as string[]
+            : [lake.repositoryId];
+          const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
+          const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
+          const deployResult = await deployToMongoDB(cfg, repos, tableMapping);
           await storage.updateDataLake(lake.id, {
-            errorMessage: deployResult.errors.join("\n"),
+            errorMessage: deployResult.errors.length > 0 ? deployResult.errors.join("\n") : null,
           });
         } else {
-          await storage.updateDataLake(lake.id, { errorMessage: null });
+          await queryExternalDb(cfg, lake.ddlScript);
         }
-      } else {
-        await queryExternalDb(cfg, lake.ddlScript);
+        await storage.updateDataLake(lake.id, { status: "active" });
+        console.log(`[construct] Lake ${lake.id} deployed successfully`);
+      } catch (err: any) {
+        let msg = err?.message || String(err);
+        if (msg.includes("SSL alert number 80") || msg.includes("tlsv1 alert internal error") || msg.includes("SSL routines")) {
+          msg = `MongoDB TLS handshake failed — this usually means your MongoDB Atlas cluster has an IP access list that is blocking this server. ` +
+            `To fix: open MongoDB Atlas → Network Access → Add IP Address → Allow Access from Anywhere (0.0.0.0/0), then try deploying again. ` +
+            `Original error: ${msg}`;
+        }
+        console.error("[construct] Deploy error:", msg);
+        await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg }).catch(() => {});
       }
-
-      await storage.updateDataLake(lake.id, { status: "active" });
-      res.json({ success: true });
-    } catch (err: any) {
-      let msg = err?.message || String(err);
-      // Atlas / MongoDB TLS internal error → give actionable guidance
-      if (msg.includes("SSL alert number 80") || msg.includes("tlsv1 alert internal error") || msg.includes("SSL routines")) {
-        msg = `MongoDB TLS handshake failed — this usually means your MongoDB Atlas cluster has an IP access list that is blocking this server. ` +
-          `To fix: open MongoDB Atlas → Network Access → Add IP Address → Allow Access from Anywhere (0.0.0.0/0), then try deploying again. ` +
-          `Original error: ${msg}`;
-      }
-      console.error("[construct] Deploy error:", msg);
-      await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
-      res.status(500).json({ success: false, message: msg });
-    }
+    })();
   });
 
   // ── Data Lake: Manual sync (data-only, no schema changes) ─────────────────
@@ -10342,6 +10344,11 @@ ${schemaText}`,
       return res.status(400).json({ message: `Manual sync is not yet supported for "${dbType}" destinations.` });
     }
 
+    // Guard against parallel syncs
+    if ((lake as any).status === "syncing") {
+      return res.status(409).json({ success: false, message: "Sync already in progress. Please wait for it to complete." });
+    }
+
     const cfg = ((lake as any).destinationConfig as Record<string, any>) || {};
     const repoIds: string[] = ((lake as any).repositoryIds as string[] | null)?.length
       ? (lake as any).repositoryIds as string[]
@@ -10349,31 +10356,27 @@ ${schemaText}`,
     const repos = (await Promise.all(repoIds.filter(Boolean).map(id => storage.getDataRepository(id)))).filter(Boolean) as any[];
     const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
 
-    try {
-      const result = isMssql
-        ? await deployToMssql(cfg, repos, tableMapping)
-        : await deployToMongoDB(cfg, repos, tableMapping);
-      const success = result.errors.length === 0;
-      await storage.updateDataLake(lake.id, {
-        errorMessage: success ? null : result.errors.join("\n"),
-        status: success ? "active" : "error",
-      });
-      res.json({
-        success,
-        tablesCreated: result.tablesCreated,
-        tablesSynced: result.tablesSynced,
-        tablesSkipped: result.tablesSkipped,
-        errors: result.errors,
-        message: success
-          ? `Sync complete — ${result.tablesSynced} table(s) loaded.`
-          : `Sync finished with ${result.errors.length} error(s). ${result.tablesSynced} table(s) loaded, ${result.tablesSkipped} skipped.`,
-      });
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      console.error("[sync-now] error:", msg);
-      await storage.updateDataLake(lake.id, { errorMessage: msg, status: "error" });
-      res.status(500).json({ success: false, message: msg, errors: [msg] });
-    }
+    // Respond immediately — run sync in background to avoid HTTP timeout on large datasets
+    await storage.updateDataLake(lake.id, { status: "syncing", errorMessage: null });
+    res.json({ success: true, async: true, message: "Sync started. Check the lake status for progress." });
+
+    (async () => {
+      try {
+        const result = isMssql
+          ? await deployToMssql(cfg, repos, tableMapping)
+          : await deployToMongoDB(cfg, repos, tableMapping);
+        const success = result.errors.length === 0;
+        await storage.updateDataLake(lake.id, {
+          errorMessage: success ? null : result.errors.join("\n"),
+          status: success ? "active" : "error",
+        });
+        console.log(`[sync-now] Lake ${lake.id} sync done — ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped, ${result.errors.length} errors`);
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        console.error("[sync-now] error:", msg);
+        await storage.updateDataLake(lake.id, { errorMessage: msg, status: "error" }).catch(() => {});
+      }
+    })();
   });
 
   // ── Data Analytics: Sync Schedules ────────────────────────────────────────
@@ -11771,6 +11774,9 @@ async function deployToMongoDB(
 
       const rows = await fetchSourceTableRows(repo, sourceTable, 50000);
       if (rows.length === 0) { result.tablesSkipped++; continue; }
+
+      // Truncate before insert so re-deploy / retry doesn't create duplicates
+      await coll.deleteMany({}).catch(() => {});
 
       const now = new Date();
       const repoName = repo.name || repo.id;

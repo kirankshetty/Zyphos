@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -47,7 +47,8 @@ function statusBadge(status: string) {
     generating: { label: "Generating", variant: "secondary" },
     active: { label: "Active", variant: "default" },
     error: { label: "Error", variant: "destructive" },
-    constructing: { label: "Deploying", variant: "secondary" },
+    constructing: { label: "Deploying…", variant: "secondary" },
+    syncing: { label: "Syncing…", variant: "secondary" },
   };
   const s = map[status] ?? { label: status, variant: "outline" as const };
   return <Badge variant={s.variant} className="text-[10px]">{s.label}</Badge>;
@@ -385,9 +386,34 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
   const [copied, setCopied] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const prevStatusRef = useRef<string>(lake.status ?? "");
 
   const repoNames = (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId])
     .map(id => repos.find(r => r.id === id)?.name ?? id);
+
+  // Watch for status leaving "constructing" or "syncing" → show final toast and stop polling
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    const curr = lake.status ?? "";
+    if ((prev === "constructing" || prev === "syncing") && curr !== prev) {
+      if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+      if (curr === "active") {
+        toast({ title: prev === "constructing" ? "Deploy complete" : "Sync complete", description: "Data lake is now active." });
+      } else if (curr === "error") {
+        toast({ title: prev === "constructing" ? "Deploy failed" : "Sync failed", description: (lake as any).errorMessage || "Check lake details.", variant: "destructive" });
+      }
+    }
+    prevStatusRef.current = curr;
+  }, [lake.status]);
+
+  // Cleanup on unmount
+  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+
+  function startPolling() {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = setInterval(() => { onRefresh(); }, 4000);
+  }
 
   const generateDDLMutation = useMutation({
     mutationFn: async () => {
@@ -407,7 +433,15 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
       const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/construct`, {});
       return r.json();
     },
-    onSuccess: () => { onRefresh(); toast({ title: "Data Lake deployed", description: "Tables created on destination." }); },
+    onSuccess: (data) => {
+      onRefresh();
+      if (data?.async) {
+        toast({ title: "Deploy started", description: "Deploying in the background — status will update automatically." });
+        startPolling();
+      } else {
+        toast({ title: "Data Lake deployed", description: "Tables created on destination." });
+      }
+    },
     onError: (e: any) => toast({ title: "Deployment failed", description: e.message, variant: "destructive" }),
   });
 

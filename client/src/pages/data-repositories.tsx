@@ -1776,21 +1776,45 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
     }
   }
 
+  const syncPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  function startSyncPoll(lakeId: string) {
+    if (syncPollRef.current) clearInterval(syncPollRef.current);
+    syncPollRef.current = setInterval(async () => {
+      await refetchLakes();
+      const fresh = (await refetchLakes()).data ?? [];
+      const l = fresh.find((x: DataLake) => x.id === lakeId);
+      if (l && l.status !== "syncing" && l.status !== "constructing") {
+        clearInterval(syncPollRef.current!);
+        syncPollRef.current = null;
+        if (l.status === "active") {
+          toast({ title: "Sync complete", description: "Data lake is now active." });
+        } else if (l.status === "error") {
+          toast({ title: "Sync failed", description: (l as any).errorMessage || "Check lake details.", variant: "destructive" });
+        }
+        if (previewTable && displayLake) loadPreview(displayLake, previewTable);
+      }
+    }, 4000);
+  }
+
   const syncMutation = useMutation({
     mutationFn: async (lakeId: string) => {
       const res = await apiRequest("POST", `/api/data-lakes/${lakeId}/sync-now`, {});
       return res.json();
     },
-    onSuccess: (data) => {
-      setSyncResult(data);
+    onSuccess: (data, lakeId) => {
       refetchLakes();
-      if (previewTable && displayLake) {
-        loadPreview(displayLake, previewTable);
-      }
-      if (data.success) {
-        toast({ title: "Sync complete", description: data.message });
+      if (data?.async) {
+        toast({ title: "Sync started", description: "Syncing in the background — status will update automatically." });
+        startSyncPoll(lakeId);
       } else {
-        toast({ title: "Sync finished with errors", description: data.message, variant: "destructive" });
+        setSyncResult(data);
+        if (previewTable && displayLake) loadPreview(displayLake, previewTable);
+        if (data.success) {
+          toast({ title: "Sync complete", description: data.message });
+        } else {
+          toast({ title: "Sync finished with errors", description: data.message, variant: "destructive" });
+        }
       }
     },
     onError: (err: any) => {
