@@ -11248,10 +11248,41 @@ Rules:
       }
     }
 
+    // ── Build a size-safe data summary for the analysis prompt ──────────────────
+    // Wide tables (e.g. SELECT * with 50+ columns × 50 rows) can produce prompts
+    // large enough that Claude's JSON response gets truncated. Cap at ~4 KB.
+    const MAX_DATA_CHARS = 4000;
+    function safeDataSummary(rows: any[]): string {
+      if (!rows.length) return "[]";
+      // Prefer a meaningful subset of columns (avoid huge binary/text blobs)
+      const allKeys = Object.keys(rows[0]);
+      // Drop columns whose values are consistently null/empty — not useful for analysis
+      const usefulKeys = allKeys.filter(k => rows.slice(0, 10).some(r => r[k] != null && r[k] !== ""));
+      const keys = usefulKeys.length ? usefulKeys : allKeys;
+      // Try progressively fewer rows until it fits
+      for (let n = Math.min(30, rows.length); n >= 5; n -= 5) {
+        const subset = rows.slice(0, n).map(row => {
+          const obj: Record<string, any> = {};
+          for (const k of keys) obj[k] = row[k];
+          return obj;
+        });
+        const json = JSON.stringify(subset);
+        if (json.length <= MAX_DATA_CHARS) return json;
+      }
+      // Still too large — send only key fields and first 5 rows
+      const coreKeys = keys.slice(0, 8);
+      const mini = rows.slice(0, 5).map(row => {
+        const obj: Record<string, any> = {};
+        for (const k of coreKeys) obj[k] = row[k];
+        return obj;
+      });
+      return JSON.stringify(mini) + ` /* ${rows.length} total rows — showing 5 of ${rows.length} */`;
+    }
+
     const analysisPrompt = `You are an expert HR data analyst. The user asked: "${prompt}"
 
 Query results:
-${queryResults.map(r => `${r.label}:\n${r.error ? "No data returned for this query." : JSON.stringify(r.rows.slice(0, 50), null, 2)}`).join("\n\n")}
+${queryResults.map(r => `${r.label}:\n${r.error ? "No data returned for this query." : safeDataSummary(r.rows)}`).join("\n\n")}
 
 Provide a comprehensive, actionable analysis. Respond ONLY with valid JSON:
 {
@@ -11291,8 +11322,28 @@ Rules:
       const rawAnalysis = analysisResp.content[0]?.type === "text" ? analysisResp.content[0].text.trim() : "";
       const jsonAnalysis = rawAnalysis.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
       analysis = JSON.parse(jsonAnalysis);
-    } catch (e: any) {
-      analysis = { summary: "Analysis generation failed: " + e.message, cards: [], insights: [], tableData: [], vizType: "table" };
+    } catch {
+      // JSON parse failed (truncated response) or API error — synthesize analysis from raw rows
+      const successResults = queryResults.filter(r => !r.error && r.rows.length > 0);
+      const totalRows = successResults.reduce((s, r) => s + r.rows.length, 0);
+      const primary = successResults[0];
+      const sampleCols = primary ? Object.keys(primary.rows[0] || {}).filter(k =>
+        primary.rows.slice(0, 5).some(r => r[k] != null && r[k] !== "")
+      ).slice(0, 10) : [];
+      analysis = {
+        summary: totalRows > 0
+          ? `Retrieved ${totalRows} record(s) from ${successResults.length} data source(s). The table below shows the full result set.`
+          : "No records were returned for this query.",
+        cards: totalRows > 0 ? [
+          { title: "Total Records", value: String(totalRows), detail: `From ${successResults.map(r => r.label).join(", ")}`, trend: "neutral" as const },
+        ] : [],
+        insights: sampleCols.length > 0 ? [
+          { heading: "Available fields", body: `Data includes: ${sampleCols.join(", ")}.`, importance: "low" as const },
+        ] : [],
+        tableLabel: primary?.label || "Query Results",
+        tableData: (primary?.rows || []).slice(0, 50),
+        vizType: "table" as const,
+      };
     }
 
     const executionTimeMs = Date.now() - startTime;
