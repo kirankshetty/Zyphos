@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 import {
   Collapsible, CollapsibleContent, CollapsibleTrigger,
@@ -57,6 +57,19 @@ interface HistoryRecord {
   executionTimeMs?: number;
   createdAt: string;
 }
+
+// ── LLM Model options ─────────────────────────────────────────────────────────
+const INSIGHT_MODELS = [
+  { id: "claude-opus-4-7",               label: "Claude Opus 4.7",       provider: "anthropic", note: "Most capable · Recommended" },
+  { id: "claude-opus-4-5",               label: "Claude Opus 4.5",       provider: "anthropic", note: "High capability" },
+  { id: "claude-3-7-sonnet-20250219",    label: "Claude 3.7 Sonnet",     provider: "anthropic", note: "Balanced · Fast" },
+  { id: "claude-3-5-sonnet-20241022",    label: "Claude 3.5 Sonnet",     provider: "anthropic", note: "Fast" },
+  { id: "gpt-4o",                        label: "GPT-4o",                provider: "openai",    note: "OpenAI flagship" },
+  { id: "gpt-4-turbo",                   label: "GPT-4 Turbo",           provider: "openai",    note: "OpenAI powerful" },
+  { id: "o1",                            label: "o1",                    provider: "openai",    note: "OpenAI reasoning" },
+  { id: "o3-mini",                       label: "o3-mini",               provider: "openai",    note: "OpenAI fast reasoning" },
+];
+const DEFAULT_MODEL = "claude-opus-4-7";
 
 // ── Suggested prompts ─────────────────────────────────────────────────────────
 const SUGGESTED_PROMPTS = [
@@ -637,7 +650,9 @@ export default function DataInsightsPage() {
   const [prompt, setPrompt] = useState("");
   const [result, setResult] = useState<InsightResponse | null>(null);
   const [scopeLakeId, setScopeLakeId] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const selectedModelMeta = INSIGHT_MODELS.find(m => m.id === selectedModel) ?? INSIGHT_MODELS[0];
 
   const { data: history = [], isLoading: historyLoading } = useQuery<HistoryRecord[]>({
     queryKey: ["/api/data-insights/history"],
@@ -650,7 +665,7 @@ export default function DataInsightsPage() {
 
   const queryMutation = useMutation({
     mutationFn: async (p: string) => {
-      const body: Record<string, any> = { prompt: p };
+      const body: Record<string, any> = { prompt: p, model: selectedModel };
       if (scopeLakeId) body.scopeLakeId = scopeLakeId;
       const res = await apiRequest("POST", "/api/data-insights/query", body);
       if (!res.ok) {
@@ -757,8 +772,9 @@ export default function DataInsightsPage() {
                   </div>
                 </div>
 
-                {/* Data source scope selector */}
+                {/* Data source scope + model selectors */}
                 <div className="flex items-center gap-2 flex-wrap">
+                  {/* Lake scope selector */}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -803,6 +819,60 @@ export default function DataInsightsPage() {
                       )}
                     </DropdownMenuContent>
                   </DropdownMenu>
+
+                  {/* LLM model selector */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs gap-1.5 font-normal"
+                        data-testid="button-model-selector"
+                      >
+                        <Sparkles className="w-3 h-3 shrink-0 text-primary/70" />
+                        {selectedModelMeta.label}
+                        <ChevronDownSm className="w-3 h-3 shrink-0 opacity-60" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-[260px]">
+                      <DropdownMenuLabel className="text-xs text-muted-foreground font-medium">Anthropic</DropdownMenuLabel>
+                      {INSIGHT_MODELS.filter(m => m.provider === "anthropic").map(m => (
+                        <DropdownMenuItem
+                          key={m.id}
+                          onSelect={() => setSelectedModel(m.id)}
+                          data-testid={`model-option-${m.id}`}
+                          className={selectedModel === m.id ? "font-medium" : ""}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              {m.label}
+                              {selectedModel === m.id && <CheckCircle2 className="w-3 h-3 text-primary shrink-0" />}
+                            </div>
+                            <div className="text-xs text-muted-foreground">{m.note}</div>
+                          </div>
+                        </DropdownMenuItem>
+                      ))}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel className="text-xs text-muted-foreground font-medium">OpenAI</DropdownMenuLabel>
+                      {INSIGHT_MODELS.filter(m => m.provider === "openai").map(m => (
+                        <DropdownMenuItem
+                          key={m.id}
+                          onSelect={() => setSelectedModel(m.id)}
+                          data-testid={`model-option-${m.id}`}
+                          className={selectedModel === m.id ? "font-medium" : ""}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              {m.label}
+                              {selectedModel === m.id && <CheckCircle2 className="w-3 h-3 text-primary shrink-0" />}
+                            </div>
+                            <div className="text-xs text-muted-foreground">{m.note}</div>
+                          </div>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
                   {scopeLakeId && (
                     <Badge variant="secondary" className="text-xs h-5 gap-1 pr-1">
                       Scoped to lake

@@ -10808,16 +10808,44 @@ Return ONLY raw JSON, no markdown:
     res.json({ ok: true });
   });
 
+  // ── Helper: call either Anthropic or OpenAI for data-insights prompts ─────────
+  async function callInsightLLM(model: string, system: string, userMessage: string, maxTokens = 4096): Promise<string> {
+    if (model.startsWith("claude")) {
+      const anthropicClient = getAnthropicClient();
+      const resp = await anthropicClient.messages.create({
+        model,
+        max_tokens: maxTokens,
+        system,
+        messages: [{ role: "user", content: userMessage }],
+      });
+      return resp.content[0]?.type === "text" ? resp.content[0].text.trim() : "";
+    } else {
+      // OpenAI-compatible (gpt-4o, gpt-4-turbo, o1, o3-mini, etc.)
+      const openaiClient = getOpenAIClient();
+      const msgs: any[] = [];
+      // o1 and o3 don't support system role — prefix into user message instead
+      if (model.startsWith("o1") || model.startsWith("o3")) {
+        msgs.push({ role: "user", content: `${system}\n\n${userMessage}` });
+      } else {
+        msgs.push({ role: "system", content: system });
+        msgs.push({ role: "user", content: userMessage });
+      }
+      const resp = await openaiClient.chat.completions.create({ model, max_tokens: maxTokens, messages: msgs });
+      return resp.choices[0]?.message?.content?.trim() || "";
+    }
+  }
+
   app.post("/api/data-insights/query", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     // Lakes are configured at the parent-company level; sub-company users must see parent lakes
     const parentCompanyId = await getParentCompanyId(req);
     const userId = req.session.userId;
     if ((!companyId && !parentCompanyId) || !userId) return res.status(401).json({ error: "Unauthorized" });
-    const { prompt, scopeLakeId } = req.body;
+    const { prompt, scopeLakeId, model: requestedModel } = req.body;
+    // Default to the most capable Anthropic model; allow caller to override
+    const insightModel: string = requestedModel || "claude-opus-4-7";
     if (!prompt?.trim()) return res.status(400).json({ error: "Prompt is required" });
     const startTime = Date.now();
-    const anthropic = getAnthropicClient();
 
     // Repositories, schemas, and lakes are all configured at the parent-company level.
     // Always prefer the parent company ID for data resource lookups.
@@ -11041,14 +11069,7 @@ Rules:
 
     let plan: any;
     try {
-      const planResp = await anthropic.messages.create({
-        model: "claude-opus-4-7",
-        max_tokens: 4096,
-        system: planSystemPrompt,
-        messages: [{ role: "user", content: prompt }],
-      });
-      const rawText = planResp.content[0]?.type === "text" ? planResp.content[0].text.trim() : "";
-      // Strip any accidental markdown fences
+      const rawText = await callInsightLLM(insightModel, planSystemPrompt, prompt);
       const jsonText = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
       plan = JSON.parse(jsonText);
     } catch (e: any) {
@@ -11314,12 +11335,7 @@ Rules:
 
     let analysis: any = {};
     try {
-      const analysisResp = await anthropic.messages.create({
-        model: "claude-opus-4-7",
-        max_tokens: 4096,
-        messages: [{ role: "user", content: analysisPrompt }],
-      });
-      const rawAnalysis = analysisResp.content[0]?.type === "text" ? analysisResp.content[0].text.trim() : "";
+      const rawAnalysis = await callInsightLLM(insightModel, "", analysisPrompt);
       const jsonAnalysis = rawAnalysis.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
       analysis = JSON.parse(jsonAnalysis);
     } catch {
