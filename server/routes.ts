@@ -10226,11 +10226,18 @@ ${schemaText}`,
         ddl = ddlResp.content[0]?.type === "text" ? ddlResp.content[0].text.trim() : "";
       }
 
-      const tableMapping = capped.map((s: any) => ({
+      const rawMapping = capped.map((s: any) => ({
         sourceTable: s.tableName,
         destinationTable: `dl_${s.tableName}`,
         columns: (s.columns as any[]).map((c: any) => c.name),
       }));
+      // Deduplicate by destinationTable before saving — prevents doubles if generate-ddl is called multiple times
+      const seenDest = new Set<string>();
+      const tableMapping = rawMapping.filter(m => {
+        if (seenDest.has(m.destinationTable)) return false;
+        seenDest.add(m.destinationTable);
+        return true;
+      });
 
       const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft", errorMessage: null });
       res.json({ lake: updated, ddl });
@@ -11773,7 +11780,15 @@ async function deployToMongoDB(
       }
     }
 
-    for (const mapping of tableMapping) {
+    // Deduplicate mappings by destinationTable (generate-ddl may produce duplicates if called twice)
+    const seenColl = new Set<string>();
+    const dedupedMapping = tableMapping.filter(m => {
+      if (seenColl.has(m.destinationTable)) return false;
+      seenColl.add(m.destinationTable);
+      return true;
+    });
+
+    for (const mapping of dedupedMapping) {
       const { sourceTable, destinationTable } = mapping;
       const collName = destinationTable;
 

@@ -163,13 +163,16 @@ async function tick() {
 function isDue(schedule: { frequency: string; lastRunAt: Date | null; startTime?: string | null; startDate?: string | null }): boolean {
   const now = new Date();
 
-  // If there's a specific start time, check if we're within the correct minute
+  // If there's a specific start time, check if we're within the correct minute.
+  // startTime is treated as IST — consistent with the rest of the scheduler (payroll uses IST).
   if (schedule.startTime) {
     const [hStr, mStr] = schedule.startTime.split(":");
     const targetHour = parseInt(hStr, 10);
     const targetMin = parseInt(mStr, 10);
-    const nowHour = now.getUTCHours();
-    const nowMin = now.getUTCMinutes();
+    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+    const nowIST = new Date(now.getTime() + IST_OFFSET_MS);
+    const nowHour = nowIST.getUTCHours();
+    const nowMin = nowIST.getUTCMinutes();
     // Only fire if we're in the right minute window
     if (nowHour !== targetHour || nowMin !== targetMin) return false;
   }
