@@ -9550,6 +9550,8 @@ Rules:
           });
           aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
         } catch {}
+        // Clear old schema entries before inserting fresh ones (prevents duplicates on re-scan)
+        await storage.deleteDataRepositorySchemas(repo.id);
         await Promise.all(tablesSummary.map(async (t: any) => {
           await storage.upsertDataRepositorySchemaItem({
             repositoryId: repo.id,
@@ -9590,6 +9592,8 @@ Rules:
           });
           aiRelationships = JSON.parse(aiResp.choices[0]?.message?.content || "{}");
         } catch {}
+        // Clear old schema entries before inserting fresh ones (prevents duplicates on re-scan)
+        await storage.deleteDataRepositorySchemas(repo.id);
         await Promise.all(tablesSummary.map(async (t: any) => {
           await storage.upsertDataRepositorySchemaItem({
             repositoryId: repo.id,
@@ -9997,8 +10001,15 @@ Return JSON in this exact format:
       }
 
       // Prefer schemas explicitly included in the lake; fall back to all schemas
+      // Deduplicate by tableName — introspection runs can produce duplicate schema rows
       const includedSchemas = allSchemas.filter((s: any) => s.isIncludedInLake);
-      const schemasToUse = includedSchemas.length > 0 ? includedSchemas : allSchemas;
+      const rawSchemasToUse = includedSchemas.length > 0 ? includedSchemas : allSchemas;
+      const _seenSchemaNames = new Set<string>();
+      const schemasToUse = rawSchemasToUse.filter((s: any) => {
+        if (_seenSchemaNames.has(s.tableName)) return false;
+        _seenSchemaNames.add(s.tableName);
+        return true;
+      });
 
       if (schemasToUse.length === 0) {
         return res.status(400).json({
@@ -10022,60 +10033,97 @@ Return JSON in this exact format:
 
       // ── Step 1: table-selection pass (Claude) ────────────────────────────
       // Send only table names so Claude returns the relevant subset.
-      const MAX_TABLES = 200;
-      const allCapped = schemasToUse.slice(0, MAX_TABLES);
-      const tableNameList = allCapped.map((s: any) => s.tableName).join("\n");
+      // No artificial cap — all deduplicated tables are eligible for selection.
+      const allCapped = schemasToUse; // already deduplicated above
 
-      // Hard-coded infrastructure patterns — always excluded regardless of prompt,
-      // unless the prompt explicitly references them (checked below).
-      const INFRA_PATTERNS = [
-        /^accesscontrol/i, /^permission/i, /^role(?!.*employee)/i,
-        /^session/i, /^notification/i, /^audit/i, /^log(?:entry|record)?$/i,
-        /^config(?:uration)?/i, /^setting/i, /^cache/i, /^queue/i,
-        /^token/i, /^license/i, /^plan(?!.*leave)/i, /^invoice/i,
-        /^billing/i, /^credit/i, /^payment/i, /^subscription/i,
-        /^company(?!.*employee)/i, /^platform/i, /^tenant/i,
-        /^migration/i, /^schema/i, /^feature.*flag/i, /^app.*setting/i,
-      ];
+      // Detect objective domain from the construction prompt for context-aware filtering
       const promptLower = prompt.toLowerCase();
-      // Only strip infra patterns when the prompt doesn't explicitly ask for them
-      const shouldExcludeInfra = (name: string) => {
-        if (/access.?control|permission|billing|invoice|audit.?log/i.test(promptLower)) return false;
-        return INFRA_PATTERNS.some(p => p.test(name));
+      const isPayrollObjective   = /payroll|pay.?slip|pay.?run|salary|salaries|ctc|pay.?group|tax.?computation|deduction|earning/i.test(prompt);
+      const isRecruitObjective   = /recruit|candidat|hire|hiring|onboard|applicant/i.test(prompt);
+      const isAttendanceObjective = /attendance|time.?sheet|shift|roster|leave/i.test(prompt);
+
+      // Hard-coded infrastructure patterns — always excluded regardless of objective.
+      // NOTE: keep these narrow so domain-relevant tables are not accidentally stripped.
+      const INFRA_PATTERNS: RegExp[] = [
+        /^accesscontrol/i, /^permission/i, /^role(?!.*(?:employee|job|pay|paygroup))/i,
+        /^session/i, /^notification/i, /^auditdetails/i, /^logtable/i,
+        /^config(?:uration)?/i, /^featureflag/i, /^appsetting/i, /^cache/i,
+        /^token/i, /^migration/i, /^platformsetting/i, /^tenant/i,
+        // Exclude pure auth/system tables
+        /^authentication$/i, /^applicationversion$/i,
+      ];
+
+      // Context-aware exclusions — only applied when the objective is NOT in that domain
+      const contextExclusions: Array<[RegExp, boolean]> = [
+        [/^billing/i,      !isPayrollObjective],  // keep billing for payroll lakes
+        [/^invoice/i,      !isPayrollObjective],
+        [/^servicetax/i,   !isPayrollObjective],
+        [/^company(?!.*employee|.*branch|.*bank)/i, true], // exclude top-level Company unless it's CompanyBranch etc.
+        [/^candidat/i,     !isRecruitObjective],  // exclude Candidate* unless recruitment objective
+        [/^client/i,       !isPayrollObjective && !isRecruitObjective],
+        [/^audit$/i,       true],
+      ];
+
+      const shouldExclude = (name: string) => {
+        if (INFRA_PATTERNS.some(p => p.test(name))) return true;
+        return contextExclusions.some(([p, active]) => active && p.test(name));
       };
-      const eligibleSchemas = allCapped.filter((s: any) => !shouldExcludeInfra(s.tableName));
+
+      const eligibleSchemas = allCapped.filter((s: any) => !shouldExclude(s.tableName));
       const eligibleNameList = eligibleSchemas.map((s: any) => s.tableName).join("\n");
 
-      console.log(`[generate-ddl] Total tables: ${allCapped.length}, after infra-filter: ${eligibleSchemas.length}`);
+      console.log(`[generate-ddl] Unique tables: ${allCapped.length}, after context-filter: ${eligibleSchemas.length}, domain: ${isPayrollObjective ? "payroll" : isRecruitObjective ? "recruitment" : isAttendanceObjective ? "attendance" : "general"}`);
+
+      // Build domain-specific selection guidance for the AI
+      const domainGuidance = isPayrollObjective
+        ? `DOMAIN — PAYROLL DATA LAKE:
+PRIORITISE these table types (include them whenever present):
+- Pay run / pay slip: PayRun, PayRunDetails, PaySlip*, PaySlipView, ViewPayrun, GeneratedOrInProgressPaySlipView
+- Pay groups: PayGroup, PayGroupProduct, PayGroupContact*, CommonPaygroupView, UI_List_PayGroup, PaygroupProduct*
+- Salary / CTC: *Salary*, *CTC*, *Rateset*, HRS_VIEW_GETEMPLOYEE_SALARYDATA_*, HRS_VIEW_GETEMPLOYEE_GENERALDATA_*
+- Earnings / Deductions: PayTransaction*, EmployeeInvestmentDeductions, *Allowance*, Adjustment, AdhocPayment*
+- Tax: EmployeeTaxComputationData, IncomeTaxAdjustment, TaxItem, Taxcode*, ExternalTaxcodeView, *TaxExemption*
+- Statutory: ESICApplicableView, HRS_VIEW_GETEMPLOYEEDATA_FOR_ESIC_NUMBER, *ESIC*, *PF*
+- Payroll inputs: PayrollInputsSubmission, PayrollVerificationRequest*, HRS_VIEW_GETEMPLOYEE_SALARYREVISIONDATA
+- Product/component mapping: ProductCTCPayrollRuleMapping, ProductPayRollRule*, *ProductCategory*, ReimbursementProductConfiguration, PaygroupProductOverrides
+- Employee dimension (for FK joins only): Employee, Designation, Department, CostCenter, Branch, Grade
+EXCLUDE: Candidate*, Client*, Recruitment*, Attendance (unless payroll requires it), AccessControl*, Session, Config`
+        : isRecruitObjective
+        ? `DOMAIN — RECRUITMENT DATA LAKE:
+INCLUDE: Candidate*, Application, JobPosting, Interview, Offer*, Mandate, Requisition, OnboardingChecklist
+EXCLUDE: PayRun, PaySlip, Tax, Deduction, AccessControl, Session, Config`
+        : isAttendanceObjective
+        ? `DOMAIN — ATTENDANCE / TIME DATA LAKE:
+INCLUDE: Attendance*, TimeSheet*, Shift*, Roster*, Leave*, Holiday*, Calendar*, Schedule*
+EXCLUDE: Candidate*, PayRun, PaySlip, AccessControl, Session, Config`
+        : `DOMAIN — GENERAL EMPLOYEE DATA LAKE:
+INCLUDE: tables whose name matches any core HR concept (Employee, Leave, Attendance, Performance, Training, Benefit, Document).
+EXCLUDE: system/infrastructure tables (AccessControl, Session, Token, Config, AuditLog, Migration).`;
 
       const selectionResp = await anthropic.messages.create({
         model: "claude-opus-4-7",
-        max_tokens: 2048,
-        system: `You are a data engineer selecting source tables for a focused analytics data lake.
+        max_tokens: 4096,
+        system: `You are a senior data engineer selecting source tables for a focused analytics data lake.
 
-TASK: Given a data lake objective and a list of table names, return ONLY the table names that directly store the business data described in the objective.
+TASK: Given a data lake objective and a list of table names from an HRMS source database, return ONLY the table names that are essential or directly relevant to the stated objective.
 
-SELECTION RULES:
-1. Ask yourself: "Does this table's primary purpose directly serve the stated objective?"
-2. For an EMPLOYEE data lake, INCLUDE: employee master data, payroll components, salary slips, leave requests/balances/types, attendance/time records, employee documents, performance reviews, training/certifications, benefits, bank details, emergency contacts, job history, designations, departments.
-3. ALWAYS EXCLUDE (these are system/infrastructure tables, never business data):
-   - Any table with "AccessControl" in the name
-   - Any table with "Permission", "Role" (unless it's "EmployeeRole" or "JobRole")
-   - Any table with "Session", "Token", "Auth"
-   - Any table with "Notification", "Alert", "EmailQueue"
-   - Any table with "AuditLog", "ChangeLog", "EventLog"
-   - Any table with "Config", "Setting", "FeatureFlag"
-   - Any table with "Invoice", "Billing", "Payment", "Credit", "Plan", "Subscription"
-   - Any table with "Company" (top-level org table, not employee-company mapping)
-   - Any table with "Platform", "Tenant", "Migration"
-4. When in doubt, EXCLUDE rather than include.
-5. Return ONLY a valid JSON array of strings — absolutely no other text.
+${domainGuidance}
 
-Example output: ["Employee","EmployeePayroll","LeaveRequest","LeaveBalance","Attendance","EmployeeDocument","PerformanceReview"]`,
+GENERAL RULES:
+1. Match each table name against the objective's domain. Ask: "Would a payroll/HR analyst need this table to answer questions about the stated objective?"
+2. Prefer completeness over minimalism — it is better to include a useful table than to omit it.
+3. ALWAYS EXCLUDE regardless of objective:
+   - AccessControl*, Permission*, Session*, Token*, Authentication
+   - Notification*, Alert*, EmailQueue*
+   - FeatureFlag*, AppSetting*, Cache*, Migration*, Platform*, Tenant*
+   - Pure audit/log tables (Audit, AuditDetails, ChangeLog, EventLog)
+4. Return ONLY a valid JSON array of table name strings — no prose, no markdown, no explanation.
+
+Example for payroll objective: ["PayRun","PayRunDetails","PaySlipView","PayGroup","PayGroupProduct","EmployeeTaxComputationData","IncomeTaxAdjustment","TaxItem","Taxcode","EmployeeInvestmentDeductions","PayTransactionTotalEarningsView","PayTransactionTotalDeductionsView","PayrollInputsSubmission","AdhocPayment","Allowance","ProductCTCPayrollRuleMapping","HRS_VIEW_GETEMPLOYEE_SALARYDATA_FOR_PAYROLLIMPORT","Employee","Designation","Department"]`,
         messages: [
           {
             role: "user",
-            content: `Objective: ${prompt}\n\nAvailable table names (infrastructure tables already removed):\n${eligibleNameList}`,
+            content: `Objective: ${prompt}\n\nAvailable table names (${eligibleSchemas.length} tables after infrastructure filter):\n${eligibleNameList}`,
           },
         ],
       });
@@ -10096,13 +10144,13 @@ Example output: ["Employee","EmployeePayroll","LeaveRequest","LeaveBalance","Att
         selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
 
-      // Hard cap: keep at most 20 tables to prevent DDL generation timeouts
-      const MAX_DDL_TABLES = 20;
+      // Hard cap: 35 tables max — enough for a comprehensive payroll schema without DDL timeout risk
+      const MAX_DDL_TABLES = 35;
       if (selectedNames.length > MAX_DDL_TABLES) {
         selectedNames = selectedNames.slice(0, MAX_DDL_TABLES);
       }
 
-      console.log(`[generate-ddl] Claude selected ${selectedNames.length} tables:`, selectedNames.slice(0, 20).join(", "));
+      console.log(`[generate-ddl] Claude selected ${selectedNames.length} tables:`, selectedNames.slice(0, 40).join(", "));
 
       // ── Step 2: DDL generation for selected tables only (Claude) ─────────
       // Apply infra-filter as a final safety net even over Claude's selection
