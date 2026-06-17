@@ -10,3 +10,4 @@
 - [Node.js setInterval + async crash risk](node-setinterval-crash.md) — Must wrap async ticks in .catch(); unhandled rejection crashes Node.js v20.
 - [Security hardening](security-hardening.md) — loginRateLimiter + account lockout; MIME+ext multer guards; getPlatformUserPermissions cached 5min; exceljs write path replaces xlsx CVE; 45s AI call timeout.
 - [Data Lake sub-company scoping](data-lake-subcompany.md) — Data Lakes/Repositories are parent-company scoped; sub-company users (subCompanyId set) must use getParentCompanyId() for lake/repo lookups. Also: tableMapping.columns can be [] — derive from source schema + columnAliases.
+- [RBAC requirePermission and platform_users](rbac-permission-middleware.md) — platform_users has NO role column; normalizePlatformUser hardcodes role:"admin"; requirePermission must allow users with perms.length===0 (unrestricted). Also: paginated endpoints need select extractor on frontend useQuery.

@@ -70,6 +70,7 @@ export default function AIAgentsPage() {
 
   const { data: modules = [] } = useQuery<AiAgentModule[]>({
     queryKey: ["/api/ai-agent-modules"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: allIntegrations = [] } = useQuery<Integration[]>({

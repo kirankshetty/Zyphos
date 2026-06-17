@@ -390,9 +390,10 @@ function requirePermission(module: string) {
     if (!platformUser || platformUser.status !== "active") {
       return res.status(403).json({ message: "Forbidden" });
     }
-    // Admin-role platform users have full access to all modules
-    if (platformUser.role === "admin") return next();
     const perms = await getPlatformUserPermissions(platformUser.id);
+    // If no permissions are configured at all for this user, allow full access (unrestricted).
+    // Only enforce module restrictions when roles with explicit permissions are assigned.
+    if (perms.length === 0) return next();
     const hasAccess = perms.some(p => p.startsWith(`${module}:`));
     if (!hasAccess) {
       return res.status(403).json({ message: "You do not have permission to access this module" });
