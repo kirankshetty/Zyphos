@@ -10366,6 +10366,14 @@ ${schemaText}`,
         });
 
         ddl = ddlResp.content[0]?.type === "text" ? ddlResp.content[0].text.trim() : "";
+
+        // Auto-fix: strip markdown fences and normalise before saving
+        const preValidation = validateDdlScript(ddl, destType);
+        ddl = preValidation.script;
+        if (!preValidation.valid) {
+          // Log issues but don't block — user can review and regenerate if needed
+          console.warn(`[generate-ddl] DDL validation warnings for lake ${lake.id}:`, preValidation.errors);
+        }
       }
 
       const rawMapping = capped.map((s: any) => ({
@@ -10440,6 +10448,26 @@ ${schemaText}`,
     // Prevent duplicate deploys — if already constructing, reject immediately
     if ((lake as any).status === "constructing") {
       return res.status(409).json({ success: false, message: "Deploy already in progress. Please wait for it to complete." });
+    }
+
+    // ── DDL validation gate — runs BEFORE any DB connection ────────────────────
+    if (!isMongo) {
+      const validation = validateDdlScript(lake.ddlScript, dbType);
+      if (!validation.valid) {
+        console.warn(`[construct] DDL validation blocked deploy for lake ${lake.id}:`, validation.errors);
+        return res.status(400).json({
+          success: false,
+          validationFailed: true,
+          message: "DDL validation failed — the script contains compatibility issues for this database type. Fix the errors below, then regenerate and try again.",
+          errors: validation.errors,
+          warnings: validation.warnings,
+        });
+      }
+      // Use the auto-corrected script (markdown fences stripped, line endings normalised)
+      (lake as any).ddlScript = validation.script;
+      if (validation.warnings.length > 0) {
+        console.warn(`[construct] DDL validation warnings for lake ${lake.id}:`, validation.warnings);
+      }
     }
 
     // Mark as constructing and respond immediately — the actual deploy runs in the background.
@@ -12956,6 +12984,126 @@ async function deployToMssql(
   }
 
   return result;
+}
+
+// ── DDL validation layer ──────────────────────────────────────────────────────
+// Static analysis that runs BEFORE any database connection is attempted.
+// Returns auto-corrected script, structured errors, and warnings.
+interface DdlValidationResult {
+  valid: boolean;
+  script: string;           // auto-corrected script (use this for execution)
+  errors: string[];         // blocking issues — must be 0 to proceed
+  warnings: string[];       // non-blocking notes surfaced to the user
+}
+
+function validateDdlScript(rawDdl: string, dbType: string): DdlValidationResult {
+  const errors: string[]   = [];
+  const warnings: string[] = [];
+
+  // ── Auto-fixes applied before analysis ──────────────────────────────────────
+  let script = (rawDdl || "").trim();
+
+  // Strip markdown code fences the AI sometimes wraps output in
+  script = script.replace(/^```[\w]*\r?\n?/m, "").replace(/```\s*$/m, "").trim();
+
+  // Normalise line endings
+  script = script.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
+  // Remove leading/trailing whitespace per line (preserves indentation structure)
+  script = script.split("\n").map(l => l.trimEnd()).join("\n");
+
+  // ── Empty check ─────────────────────────────────────────────────────────────
+  if (!script) {
+    return { valid: false, script, errors: ["DDL script is empty. Click the wand icon to regenerate it."], warnings };
+  }
+
+  const db     = (dbType || "postgresql").toLowerCase();
+  const isMssql = db === "mssql" || db === "sqlserver" || db === "sql_server";
+  const isPg    = db === "postgresql" || db === "postgres";
+  const isMongo = db === "mongodb";
+
+  // MongoDB DDL is JSON/JS — skip SQL validation
+  if (isMongo) return { valid: true, script, errors, warnings };
+
+  // Must contain at least one CREATE TABLE
+  if (!/CREATE\s+TABLE/i.test(script)) {
+    errors.push("The DDL contains no CREATE TABLE statement. Regenerate the DDL.");
+  }
+
+  // ── MSSQL / T-SQL validations ────────────────────────────────────────────────
+  if (isMssql) {
+    const pgForbidden: Array<{ re: RegExp; msg: string }> = [
+      { re: /\bTIMESTAMPTZ\b/i,               msg: "TIMESTAMPTZ is PostgreSQL syntax — use DATETIME2 for SQL Server." },
+      { re: /TIMESTAMP\s+WITH\s+TIME\s+ZONE/i, msg: "TIMESTAMP WITH TIME ZONE is PostgreSQL syntax — use DATETIME2 for SQL Server." },
+      { re: /\bBOOLEAN\b/i,                    msg: "BOOLEAN is PostgreSQL syntax — use BIT for SQL Server." },
+      { re: /\bSERIAL\b/i,                     msg: "SERIAL is PostgreSQL syntax — use INT IDENTITY(1,1) for SQL Server." },
+      { re: /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS/i, msg: "CREATE TABLE IF NOT EXISTS is PostgreSQL syntax — wrap the CREATE TABLE in IF OBJECT_ID(N'dbo.table','U') IS NULL BEGIN … END for SQL Server." },
+      { re: /\bNOW\s*\(\)/i,                   msg: "NOW() is PostgreSQL syntax — use GETUTCDATE() or SYSDATETIME() for SQL Server." },
+      { re: /\bGENERATED\s+ALWAYS\s+AS\s+IDENTITY/i, msg: "GENERATED ALWAYS AS IDENTITY is PostgreSQL syntax — use IDENTITY(1,1) for SQL Server." },
+      { re: /\bCREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\b/i, msg: "CREATE INDEX IF NOT EXISTS is PostgreSQL syntax — omit IF NOT EXISTS for SQL Server." },
+      { re: /\bTEXT\s*(?:DEFAULT|NOT\s+NULL|NULL|,|\))/i, msg: "Plain TEXT columns may fail in SQL Server — use NVARCHAR(MAX) or NVARCHAR(255)." },
+    ];
+    for (const { re, msg } of pgForbidden) {
+      if (re.test(script)) errors.push(msg);
+    }
+
+    // Every CREATE TABLE must be preceded by an IF OBJECT_ID guard within ~300 chars
+    const createTblRx = /CREATE\s+TABLE\s+(?:dbo\.)?(\w+)/gi;
+    let m: RegExpExecArray | null;
+    const reportedBare = new Set<string>();
+    while ((m = createTblRx.exec(script)) !== null) {
+      const tbl  = m[1];
+      const pre  = script.slice(Math.max(0, m.index - 300), m.index);
+      const hasIfGuard = /IF\s+OBJECT_ID\s*\(/i.test(pre) || /IF\s+NOT\s+EXISTS\s*\(\s*SELECT/i.test(pre);
+      if (!hasIfGuard && !reportedBare.has(tbl)) {
+        reportedBare.add(tbl);
+        errors.push(
+          `CREATE TABLE ${tbl} is not guarded by IF OBJECT_ID — wrap it:\n` +
+          `  IF OBJECT_ID(N'dbo.${tbl}', N'U') IS NULL\n  BEGIN\n    CREATE TABLE dbo.${tbl} (...); \n  END\n  GO`
+        );
+        if (reportedBare.size >= 3) { errors.push("… (additional unguarded tables omitted — regenerate DDL to fix all)"); break; }
+      }
+    }
+
+    // GO separator check (warning only — executor handles both)
+    if (!/^\s*GO\s*$/im.test(script)) {
+      warnings.push("No GO batch separators found. Statements may fail if batched together — regenerate DDL for best results.");
+    }
+
+    // BEGIN/END balance
+    const beginCount = (script.match(/\bBEGIN\b/gi) || []).length;
+    const endCount   = (script.match(/\bEND\b/gi)   || []).length;
+    if (beginCount !== endCount) {
+      errors.push(`Unbalanced BEGIN/END blocks (${beginCount} BEGIN vs ${endCount} END). The DDL may be truncated — regenerate it.`);
+    }
+  }
+
+  // ── PostgreSQL validations ───────────────────────────────────────────────────
+  if (isPg) {
+    const mssqlForbidden: Array<{ re: RegExp; msg: string }> = [
+      { re: /\bNVARCHAR\b/i,                  msg: "NVARCHAR is SQL Server syntax — use TEXT or VARCHAR for PostgreSQL." },
+      { re: /\bDATETIME2\b/i,                  msg: "DATETIME2 is SQL Server syntax — use TIMESTAMPTZ or TIMESTAMP WITH TIME ZONE for PostgreSQL." },
+      { re: /\bGETUTCDATE\s*\(\)/i,            msg: "GETUTCDATE() is SQL Server syntax — use NOW() for PostgreSQL." },
+      { re: /\bGETDATE\s*\(\)/i,               msg: "GETDATE() is SQL Server syntax — use NOW() for PostgreSQL." },
+      { re: /\bIF\s+OBJECT_ID\s*\(/i,          msg: "IF OBJECT_ID is SQL Server syntax — use CREATE TABLE IF NOT EXISTS for PostgreSQL." },
+      { re: /\bsys\.(tables|objects|columns)\b/i, msg: "sys.tables/sys.objects is SQL Server syntax — not available in PostgreSQL." },
+      { re: /^\s*GO\s*$/im,                    msg: "GO is a SQL Server batch separator — remove it for PostgreSQL." },
+      { re: /\bIDENTITY\s*\(\d+\s*,\s*\d+\)/i, msg: "IDENTITY(x,y) is SQL Server syntax — use SERIAL or GENERATED ALWAYS AS IDENTITY for PostgreSQL." },
+      { re: /\bSELECT\s+TOP\s+\d+\b/i,        msg: "TOP N is SQL Server syntax — use LIMIT N for PostgreSQL." },
+    ];
+    for (const { re, msg } of mssqlForbidden) {
+      if (re.test(script)) errors.push(msg);
+    }
+
+    // Paren balance check
+    const open  = (script.match(/\(/g) || []).length;
+    const close = (script.match(/\)/g) || []).length;
+    if (open !== close) {
+      errors.push(`Unbalanced parentheses (${open} open vs ${close} close). The DDL may be truncated — regenerate it.`);
+    }
+  }
+
+  return { valid: errors.length === 0, script, errors, warnings };
 }
 
 // Execute DDL statements on a SQL Server destination (mssql/tedious)

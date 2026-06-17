@@ -716,6 +716,7 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
   const [ddlOpen, setDdlOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [validationErrors, setValidationErrors] = useState<{ errors: string[]; warnings: string[] } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevStatusRef = useRef<string>(lake.status ?? "");
 
@@ -777,9 +778,13 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
   const deployMutation = useMutation({
     mutationFn: async () => {
       const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/construct`, {});
-      return r.json();
+      const data = await r.json();
+      // Treat validation failures as a thrown error so we can inspect the payload
+      if (!r.ok) throw Object.assign(new Error(data?.message || "Deploy failed"), { payload: data });
+      return data;
     },
     onSuccess: (data) => {
+      setValidationErrors(null);
       onRefresh();
       if (data?.async) {
         toast({ title: "Deploy started", description: "Deploying in the background — status will update automatically." });
@@ -788,7 +793,16 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
         toast({ title: "Data Lake deployed", description: "Tables created on destination." });
       }
     },
-    onError: (e: any) => toast({ title: "Deployment failed", description: e.message, variant: "destructive" }),
+    onError: (e: any) => {
+      const payload = (e as any).payload;
+      if (payload?.validationFailed) {
+        setValidationErrors({ errors: payload.errors ?? [], warnings: payload.warnings ?? [] });
+        toast({ title: "DDL validation failed", description: "The script has compatibility issues — see details on the card.", variant: "destructive" });
+      } else {
+        setValidationErrors(null);
+        toast({ title: "Deployment failed", description: e.message, variant: "destructive" });
+      }
+    },
   });
 
   const copyDDL = () => {
@@ -934,6 +948,39 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
               </button>
             </div>
           )}
+          {/* ── DDL validation error panel ─────────────────────────────────── */}
+          {validationErrors && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2.5 space-y-2" data-testid={`validation-errors-${lake.id}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-destructive">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  DDL Validation Failed — {validationErrors.errors.length} issue{validationErrors.errors.length !== 1 ? "s" : ""} found
+                </div>
+                <button onClick={() => setValidationErrors(null)} className="text-muted-foreground hover:text-foreground text-[10px] underline shrink-0">
+                  Dismiss
+                </button>
+              </div>
+              <ul className="space-y-1.5 pl-5 list-disc">
+                {validationErrors.errors.map((err, i) => (
+                  <li key={i} className="text-[11px] text-destructive/90 leading-snug font-mono whitespace-pre-wrap">{err}</li>
+                ))}
+              </ul>
+              {validationErrors.warnings.length > 0 && (
+                <div className="space-y-1 border-t border-destructive/20 pt-2">
+                  <div className="text-[10px] font-medium text-yellow-600">Warnings (non-blocking):</div>
+                  <ul className="space-y-1 pl-4 list-disc">
+                    {validationErrors.warnings.map((w, i) => (
+                      <li key={i} className="text-[11px] text-yellow-600/90 leading-snug">{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="text-[10px] text-muted-foreground pt-1 border-t border-destructive/20">
+                Click the <strong>wand icon</strong> to regenerate the DDL with the corrected syntax, then try Deploy again.
+              </div>
+            </div>
+          )}
+
           {lake.errorMessage && (() => {
             const ipMatch = lake.errorMessage.match(/IP address '([\d.]+)'/);
             const blockedIp = ipMatch?.[1];
