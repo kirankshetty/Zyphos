@@ -9982,10 +9982,23 @@ Return JSON in this exact format:
   });
 
   app.delete("/api/data-lakes/:id", requireAdmin, async (req, res) => {
-    const lake = await storage.getDataLake(req.params.id);
-    if (!lake) return res.status(404).json({ message: "Not found" });
-    await storage.deleteDataLake(req.params.id);
-    res.json({ ok: true });
+    try {
+      const lake = await storage.getDataLake(req.params.id);
+      if (!lake) return res.status(404).json({ message: "Not found" });
+      // Use raw SQL to guarantee execution — Drizzle ORM delete was silently no-oping
+      const client = await pool.connect();
+      try {
+        await client.query("DELETE FROM data_lakes WHERE id = $1", [req.params.id]);
+        await client.query("DELETE FROM data_lake_sync_schedules WHERE lake_id = $1", [req.params.id]);
+      } finally {
+        client.release();
+      }
+      console.log(`[data-lake] Deleted lake ${req.params.id} (${lake.name})`);
+      res.json({ ok: true });
+    } catch (err: any) {
+      console.error("[data-lake] Delete failed:", err?.message);
+      res.status(500).json({ message: err?.message || "Failed to delete" });
+    }
   });
 
   // Generate DDL for data lake using AI

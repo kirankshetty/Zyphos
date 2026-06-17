@@ -411,7 +411,7 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
     },
     onSuccess: () => {
       toast({ title: "Data Lake deleted" });
-      queryClient.invalidateQueries({ queryKey: ["/api/data-lakes"] });
+      queryClient.removeQueries({ queryKey: ["/api/data-lakes"] });
       onRefresh();
     },
     onError: (e: any) => toast({ title: "Failed to delete", description: e.message, variant: "destructive" }),

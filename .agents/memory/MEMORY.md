@@ -1,5 +1,5 @@
 - [Semantic Layer Generation](semantic-layer.md) — generate-semantic-layer must wrap entire handler in try-catch; limit to 60 FK-rich tables; safeStr guards prevent Zod failures on null AI fields
-- [Drizzle ORM silent insert failure](drizzle-silent-insert.md) — db.insert().values().returning() silently returns [] for tables created via raw SQL migration; fix: use pool.connect() + client.query() raw SQL for those tables
+- [Drizzle ORM silent write failures](drizzle-silent-write.md) — db.insert/delete silently no-ops on tables with schema drift; fix: use pool.connect()+client.query() raw SQL. Also: after DELETE, use queryClient.removeQueries (not invalidateQueries) to hard-wipe cache so staleTime:Infinity doesn't serve stale list.
 - [MSSQL SOCKS5 proxy](mssql-socks5-proxy.md) — use tedious `connector` callback + `socks` pkg to tunnel through SOCKS5; proxyUrl stored in connectionConfig jsonb
 - [Data Lake sync errors](data-lake-sync-errors.md) — Azure SQL firewall blocks Replit IP; sync errors surface IP address in errorMessage; queryMsSqlDb receives full cfg including proxyUrl
 - [Scalability infrastructure](scalability-infra.md) — 15-point infra: PG job queue, rate-limit tiers, DB pool limits, 15 indexes, in-memory cache, async orchestration, parallel step groups, pagination.
