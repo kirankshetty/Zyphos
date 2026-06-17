@@ -9981,6 +9981,13 @@ Return JSON in this exact format:
     res.json(lake);
   });
 
+  app.delete("/api/data-lakes/:id", requireAdmin, async (req, res) => {
+    const lake = await storage.getDataLake(req.params.id);
+    if (!lake) return res.status(404).json({ message: "Not found" });
+    await storage.deleteDataLake(req.params.id);
+    res.json({ ok: true });
+  });
+
   // Generate DDL for data lake using AI
   app.post("/api/data-lakes/:id/generate-ddl", requireAdmin, async (req, res) => {
     try {

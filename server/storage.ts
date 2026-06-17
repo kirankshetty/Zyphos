@@ -1564,6 +1564,10 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
+  async deleteDataLake(id: string): Promise<void> {
+    await db.delete(dataLakes).where(eq(dataLakes.id, id));
+  }
+
   // ── Data Lake Sync Schedules ──────────────────────────────────────────────
 
   async getDataLakeSyncSchedules(lakeId: string): Promise<DataLakeSyncSchedule[]> {

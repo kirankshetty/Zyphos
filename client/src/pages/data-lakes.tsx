@@ -19,6 +19,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -396,8 +400,22 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
   const [copied, setCopied] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevStatusRef = useRef<string>(lake.status ?? "");
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("DELETE", `/api/data-lakes/${lake.id}`);
+      if (!r.ok) { const e = await r.json(); throw new Error(e.message); }
+    },
+    onSuccess: () => {
+      toast({ title: "Data Lake deleted" });
+      queryClient.invalidateQueries({ queryKey: ["/api/data-lakes"] });
+      onRefresh();
+    },
+    onError: (e: any) => toast({ title: "Failed to delete", description: e.message, variant: "destructive" }),
+  });
 
   const lakeSemanticLayerIds: string[] = (((lake as any).semanticLayerIds as string[] | null) ?? []).filter(Boolean);
   const sourceLabels = lakeSemanticLayerIds.length > 0
@@ -501,6 +519,16 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-xs">Edit lake details</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                    onClick={() => setDeleteOpen(true)} data-testid={`btn-delete-lake-${lake.id}`}>
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">Delete data lake</TooltipContent>
               </Tooltip>
 
               {/* Generate DDL (no DDL yet) or Regenerate DDL (DDL exists) */}
@@ -626,6 +654,32 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
         onClose={() => setEditOpen(false)}
         onSaved={onRefresh}
       />
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <Trash2 className="w-4 h-4 text-destructive" />Delete Data Lake
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete <strong>{lake.name}</strong> including its DDL script and sync schedules. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid={`btn-delete-cancel-${lake.id}`}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => deleteMutation.mutate()}
+              disabled={deleteMutation.isPending}
+              data-testid={`btn-delete-confirm-${lake.id}`}
+            >
+              {deleteMutation.isPending
+                ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Deleting…</>
+                : <><Trash2 className="w-3.5 h-3.5 mr-1.5" />Delete Lake</>}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </TooltipProvider>
   );
 }
