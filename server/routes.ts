@@ -10328,10 +10328,31 @@ ${schemaText}`,
         const layerDateType   = isMssqlDest ? "DATETIME2" : "TIMESTAMPTZ";
         const layerBoolType   = isMssqlDest ? "BIT" : "BOOLEAN";
 
-        const ddlResp = await anthropic.messages.create({
-          model: "claude-opus-4-7",
-          max_tokens: 8192,
-          system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema using a three-layer Bronze → Silver → Gold architecture.
+        // ── Detect explicit destination table name in the prompt ─────────────────
+        // e.g. "create a table called ZPEmployeeDetails", "store into MyLakeTable"
+        const customTableMatch = prompt.match(
+          /(?:table\s+called|table\s+named|into\s+(?:a\s+)?(?:single\s+)?(?:table\s+)?|create\s+(?:a\s+)?(?:single\s+)?table\s+(?:called\s+|named\s+)?)([A-Za-z_][A-Za-z0-9_]{2,})/i,
+        );
+        const customDestTable = customTableMatch
+          ? customTableMatch[1].replace(/['"]/g, "").trim()
+          : null;
+
+        const ddlSystemPrompt = customDestTable
+          ? `You are a data warehouse architect. Generate DDL SQL to create EXACTLY ONE destination table as specified by the user.
+DESTINATION DATABASE: ${lake.destinationDbType || "postgresql"} — use ONLY the syntax rules for this database.
+
+${syntaxRules}
+
+CRITICAL INSTRUCTION — SINGLE TABLE MODE:
+The user has explicitly requested a single destination table called "${customDestTable}".
+DO NOT create multiple tables. DO NOT apply bronze_/silver_/gold_ prefixes. DO NOT split into layers.
+Create ONLY the table named "${customDestTable}" (or dbo.${customDestTable} for SQL Server).
+Merge columns from ALL provided source schemas into this single wide table.
+Deduplicate columns with the same name — keep the most information-rich version.
+Add _ingested_at ${layerIngestedAt} and _source_system metadata columns.
+Add indexes on high-cardinality and date columns.
+Return ONLY the SQL DDL — no prose, no markdown fences, no comments.`
+          : `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema using a three-layer Bronze → Silver → Gold architecture.
 DESTINATION DATABASE: ${lake.destinationDbType || "postgresql"} — you MUST use ONLY the syntax rules for this database. Ignore the source database's type completely; the source is just data, not the target.
 
 ${syntaxRules}
@@ -10359,7 +10380,16 @@ GOLD LAYER (prefix: gold_) — Pre-aggregated HR analytics:
 - Example: gold_headcount_monthly, gold_payroll_summary, gold_attrition_trend
 
 Generate bronze_ first, then silver_, then gold_. Add indexes on date columns and foreign keys for each layer.
-Return ONLY the SQL DDL — no prose, no markdown fences, no explanatory comments.`,
+Return ONLY the SQL DDL — no prose, no markdown fences, no explanatory comments.`;
+
+        if (customDestTable) {
+          console.log(`[generate-ddl] Single-table mode — destination: ${customDestTable}`);
+        }
+
+        const ddlResp = await anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 8192,
+          system: ddlSystemPrompt,
           messages: [
             {
               role: "user",
@@ -10384,16 +10414,26 @@ ${schemaText}`,
 
       const rawMapping = capped.map((s: any) => ({
         sourceTable: s.tableName,
-        destinationTable: `bronze_${s.tableName.toLowerCase()}`,
+        // Single-table mode: all source tables feed into the one user-specified destination table.
+        // Default mode: each source table gets its own bronze_ prefixed destination.
+        destinationTable: customDestTable ?? `bronze_${s.tableName.toLowerCase()}`,
         columns: (s.columns as any[]).map((c: any) => c.name),
       }));
-      // Deduplicate by destinationTable before saving — prevents doubles if generate-ddl is called multiple times
+      // Deduplicate by destinationTable before saving — prevents doubles if generate-ddl is called multiple times.
+      // In single-table mode this collapses all rows into one entry (all source tables → customDestTable).
       const seenDest = new Set<string>();
-      const tableMapping = rawMapping.filter(m => {
-        if (seenDest.has(m.destinationTable)) return false;
-        seenDest.add(m.destinationTable);
-        return true;
-      });
+      const tableMapping = customDestTable
+        // Single-table mode: one mapping entry that aggregates all source columns
+        ? [{
+            sourceTable: capped.map((s: any) => s.tableName).join(","),
+            destinationTable: customDestTable,
+            columns: [...new Set(capped.flatMap((s: any) => (s.columns as any[]).map((c: any) => c.name)))],
+          }]
+        : rawMapping.filter(m => {
+            if (seenDest.has(m.destinationTable)) return false;
+            seenDest.add(m.destinationTable);
+            return true;
+          });
 
       const updated = await storage.updateDataLake(lake.id, { ddlScript: ddl, tableMapping, status: "draft", errorMessage: null });
       res.json({ lake: updated, ddl });
