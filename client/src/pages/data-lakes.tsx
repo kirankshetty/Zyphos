@@ -235,8 +235,8 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
 }
 
 // ── Edit Lake Dialog ────────────────────────────────────────────────────────
-function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
-  lake: DataLake; repos: DataRepository[]; open: boolean; onClose: () => void; onSaved: () => void;
+function EditLakeDialog({ lake, semanticLayers, open, onClose, onSaved }: {
+  lake: DataLake; semanticLayers: any[]; open: boolean; onClose: () => void; onSaved: () => void;
 }) {
   const { toast } = useToast();
   const destCfg = (lake.destinationConfig ?? {}) as Record<string, any>;
@@ -244,7 +244,7 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
     name: lake.name,
     description: lake.description ?? "",
     constructionPrompt: lake.constructionPrompt ?? "",
-    repositoryIds: (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId]).filter(Boolean),
+    semanticLayerIds: (((lake as any).semanticLayerIds as string[] | null) ?? []).filter(Boolean),
     destinationDbType: lake.destinationDbType ?? "postgresql",
     host: destCfg.host ?? "",
     port: destCfg.port ?? "5432",
@@ -260,8 +260,7 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
         name: form.name,
         description: form.description,
         constructionPrompt: form.constructionPrompt,
-        repositoryIds: form.repositoryIds,
-        repositoryId: form.repositoryIds[0] ?? lake.repositoryId,
+        semanticLayerIds: form.semanticLayerIds,
         destinationDbType: form.destinationDbType,
         destinationConfig: { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password },
       });
@@ -276,10 +275,12 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
     onError: (e: any) => toast({ title: "Failed to save", description: e.message, variant: "destructive" }),
   });
 
-  const toggleRepo = (id: string) =>
+  const toggleLayer = (id: string) =>
     setForm(p => ({
       ...p,
-      repositoryIds: p.repositoryIds.includes(id) ? p.repositoryIds.filter(r => r !== id) : [...p.repositoryIds, id],
+      semanticLayerIds: p.semanticLayerIds.includes(id)
+        ? p.semanticLayerIds.filter(l => l !== id)
+        : [...p.semanticLayerIds, id],
     }));
 
   return (
@@ -289,7 +290,7 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
           <DialogTitle className="flex items-center gap-2">
             <Pencil className="w-4 h-4 text-primary" />Edit Data Lake
           </DialogTitle>
-          <DialogDescription>Update the lake details, sources, destination, and AI prompt.</DialogDescription>
+          <DialogDescription>Update the lake details, semantic layer sources, destination, and AI prompt.</DialogDescription>
         </DialogHeader>
         <ScrollArea className="max-h-[70vh] pr-1">
           <div className="space-y-4 p-0.5">
@@ -303,18 +304,27 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
             </div>
 
             <Separator />
-            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Source Repositories</div>
-            <div className="rounded-lg border divide-y max-h-44 overflow-y-auto">
-              {repos.map(repo => (
-                <label key={repo.id} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors">
-                  <Checkbox checked={form.repositoryIds.includes(repo.id)} onCheckedChange={() => toggleRepo(repo.id)} />
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5" />Semantic Layers
+            </div>
+            <div className="text-[10px] text-muted-foreground -mt-2">Select one or more semantic layers to feed this lake</div>
+            <div className="rounded-lg border divide-y max-h-48 overflow-y-auto">
+              {semanticLayers.length === 0 ? (
+                <div className="p-3 text-xs text-muted-foreground text-center">No semantic layers available. Create a semantic layer in Data Repository first.</div>
+              ) : semanticLayers.map((layer: any) => (
+                <label key={layer.id} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors" data-testid={`check-layer-${layer.id}`}>
+                  <Checkbox checked={form.semanticLayerIds.includes(layer.id)} onCheckedChange={() => toggleLayer(layer.id)} />
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-medium truncate">{repo.name}</div>
-                    <div className="text-[10px] text-muted-foreground">{repo.dbType} · {repo.status}</div>
+                    <div className="text-xs font-medium truncate">{layer.name}</div>
+                    <div className="text-[10px] text-muted-foreground">{layer.repoName} · {layer.dbType}</div>
                   </div>
+                  <Badge variant="outline" className="text-[9px] py-0 px-1.5 shrink-0">{layer.status ?? "draft"}</Badge>
                 </label>
               ))}
             </div>
+            {form.semanticLayerIds.length > 0 && (
+              <div className="text-[10px] text-primary font-medium">{form.semanticLayerIds.length} semantic layer{form.semanticLayerIds.length !== 1 ? "s" : ""} selected</div>
+            )}
 
             <Separator />
             <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Destination</div>
@@ -371,7 +381,7 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
         </ScrollArea>
         <DialogFooter className="gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !form.name || form.repositoryIds.length === 0} data-testid="btn-save-lake">
+          <Button size="sm" onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !form.name || form.semanticLayerIds.length === 0} data-testid="btn-save-lake">
             {saveMutation.isPending ? <><Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />Saving…</> : <><Check className="w-3.5 h-3.5 mr-1.5" />Save Changes</>}
           </Button>
         </DialogFooter>
@@ -381,7 +391,7 @@ function EditLakeDialog({ lake, repos, open, onClose, onSaved }: {
 }
 
 // ── Lake Card ──────────────────────────────────────────────────────────────
-function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepository[]; onRefresh: () => void }) {
+function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; repos: DataRepository[]; semanticLayers: any[]; onRefresh: () => void }) {
   const { toast } = useToast();
   const [copied, setCopied] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
@@ -389,8 +399,11 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevStatusRef = useRef<string>(lake.status ?? "");
 
-  const repoNames = (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId])
-    .map(id => repos.find(r => r.id === id)?.name ?? id);
+  const lakeSemanticLayerIds: string[] = (((lake as any).semanticLayerIds as string[] | null) ?? []).filter(Boolean);
+  const sourceLabels = lakeSemanticLayerIds.length > 0
+    ? lakeSemanticLayerIds.map(id => semanticLayers.find((l: any) => l.id === id)?.name ?? id)
+    : (((lake as any).repositoryIds as string[] | null) ?? [lake.repositoryId]).map((id: string) => repos.find(r => r.id === id)?.name ?? id);
+  const sourceIcon = lakeSemanticLayerIds.length > 0 ? Layers : Database;
 
   // Watch for status leaving "constructing" or "syncing" → show final toast and stop polling
   useEffect(() => {
@@ -468,9 +481,12 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
                 <CardDescription className="text-xs mt-1">{lake.description}</CardDescription>
               )}
               <div className="flex flex-wrap gap-1 mt-2">
-                {repoNames.map(n => (
+                {sourceLabels.map((n: string) => (
                   <Badge key={n} variant="outline" className="text-[10px] py-0 px-1.5 h-4 gap-1">
-                    <Database className="w-2.5 h-2.5" />{n}
+                    {sourceIcon === Layers
+                      ? <Layers className="w-2.5 h-2.5" />
+                      : <Database className="w-2.5 h-2.5" />}
+                    {n}
                   </Badge>
                 ))}
               </div>
@@ -605,7 +621,7 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
 
       <EditLakeDialog
         lake={lake}
-        repos={repos}
+        semanticLayers={semanticLayers}
         open={editOpen}
         onClose={() => setEditOpen(false)}
         onSaved={onRefresh}
@@ -615,18 +631,22 @@ function LakeCard({ lake, repos, onRefresh }: { lake: DataLake; repos: DataRepos
 }
 
 // ── Create Dialog ───────────────────────────────────────────────────────────
-function CreateLakeDialog({ open, onClose, repos, onCreated }: {
-  open: boolean; onClose: () => void; repos: DataRepository[]; onCreated: () => void;
+function CreateLakeDialog({ open, onClose, onCreated }: {
+  open: boolean; onClose: () => void; onCreated: () => void;
 }) {
   const { toast } = useToast();
   const [form, setForm] = useState({
     name: "", description: "", constructionPrompt: "",
-    repositoryIds: [] as string[],
+    semanticLayerIds: [] as string[],
     destinationDbType: "postgresql",
     host: "", port: "5432", database: "", user: "", password: "", ssl: false,
   });
   const [showPwd, setShowPwd] = useState(false);
   const [step, setStep] = useState<"sources" | "config" | "prompt" | "preview">("sources");
+
+  const { data: semanticLayers = [] } = useQuery<any[]>({
+    queryKey: ["/api/semantic-layers"],
+  });
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -634,7 +654,7 @@ function CreateLakeDialog({ open, onClose, repos, onCreated }: {
         name: form.name,
         description: form.description,
         constructionPrompt: form.constructionPrompt,
-        repositoryIds: form.repositoryIds,
+        semanticLayerIds: form.semanticLayerIds,
         destinationDbType: form.destinationDbType,
         destinationConfig: { host: form.host, port: form.port, database: form.database, user: form.user, password: form.password, ssl: form.ssl },
       });
@@ -645,16 +665,18 @@ function CreateLakeDialog({ open, onClose, repos, onCreated }: {
       toast({ title: "Data Lake created", description: "Configure sync and generate DDL to activate it." });
       onCreated();
       onClose();
-      setForm({ name: "", description: "", constructionPrompt: "", repositoryIds: [], destinationDbType: "postgresql", host: "", port: "5432", database: "", user: "", password: "", ssl: false });
+      setForm({ name: "", description: "", constructionPrompt: "", semanticLayerIds: [], destinationDbType: "postgresql", host: "", port: "5432", database: "", user: "", password: "", ssl: false });
       setStep("sources");
     },
     onError: (e: any) => toast({ title: "Failed", description: e.message, variant: "destructive" }),
   });
 
-  const toggleRepo = (id: string) => {
+  const toggleLayer = (id: string) => {
     setForm(p => ({
       ...p,
-      repositoryIds: p.repositoryIds.includes(id) ? p.repositoryIds.filter(r => r !== id) : [...p.repositoryIds, id],
+      semanticLayerIds: p.semanticLayerIds.includes(id)
+        ? p.semanticLayerIds.filter(l => l !== id)
+        : [...p.semanticLayerIds, id],
     }));
   };
 
@@ -665,7 +687,7 @@ function CreateLakeDialog({ open, onClose, repos, onCreated }: {
           <DialogTitle className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-primary" />New Data Lake
           </DialogTitle>
-          <DialogDescription>Connect multiple data repositories and define your analytics lake.</DialogDescription>
+          <DialogDescription>Select semantic layers as sources and define your analytics lake.</DialogDescription>
         </DialogHeader>
 
         <ScrollArea className="max-h-[65vh] pr-1">
@@ -703,31 +725,36 @@ function CreateLakeDialog({ open, onClose, repos, onCreated }: {
                     data-testid="input-lake-description" />
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs">Source Repositories <span className="text-destructive">*</span></Label>
-                  <div className="text-[10px] text-muted-foreground">Select one or more repositories to feed this lake</div>
+                  <Label className="text-xs flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-primary" />Semantic Layers <span className="text-destructive">*</span>
+                  </Label>
+                  <div className="text-[10px] text-muted-foreground">Select one or more semantic layers to feed this lake</div>
                   <div className="rounded-lg border divide-y max-h-52 overflow-y-auto">
-                    {repos.length === 0 ? (
-                      <div className="p-3 text-xs text-muted-foreground text-center">No repositories available. Connect a repository first.</div>
-                    ) : repos.map(repo => (
-                      <label key={repo.id} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors" data-testid={`check-repo-${repo.id}`}>
+                    {semanticLayers.length === 0 ? (
+                      <div className="p-4 text-xs text-muted-foreground text-center space-y-1">
+                        <Layers className="w-5 h-5 mx-auto opacity-30 mb-2" />
+                        No semantic layers available. Go to Data Repository → Semantic Layer to create one first.
+                      </div>
+                    ) : semanticLayers.map((layer: any) => (
+                      <label key={layer.id} className="flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors" data-testid={`check-layer-${layer.id}`}>
                         <Checkbox
-                          checked={form.repositoryIds.includes(repo.id)}
-                          onCheckedChange={() => toggleRepo(repo.id)}
+                          checked={form.semanticLayerIds.includes(layer.id)}
+                          onCheckedChange={() => toggleLayer(layer.id)}
                         />
                         <div className="flex-1 min-w-0">
-                          <div className="text-sm font-medium truncate">{repo.name}</div>
-                          <div className="text-[10px] text-muted-foreground">{repo.dbType} · {repo.status}</div>
+                          <div className="text-sm font-medium truncate">{layer.name}</div>
+                          <div className="text-[10px] text-muted-foreground">{layer.repoName} · {layer.dbType}</div>
                         </div>
-                        <Database className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <Badge variant="outline" className="text-[9px] py-0 px-1.5 shrink-0">{layer.status ?? "draft"}</Badge>
                       </label>
                     ))}
                   </div>
-                  {form.repositoryIds.length > 0 && (
-                    <div className="text-[10px] text-primary font-medium">{form.repositoryIds.length} repository selected</div>
+                  {form.semanticLayerIds.length > 0 && (
+                    <div className="text-[10px] text-primary font-medium">{form.semanticLayerIds.length} semantic layer{form.semanticLayerIds.length !== 1 ? "s" : ""} selected</div>
                   )}
                 </div>
                 <Button className="w-full" size="sm" onClick={() => setStep("config")}
-                  disabled={!form.name || form.repositoryIds.length === 0}
+                  disabled={!form.name || form.semanticLayerIds.length === 0}
                   data-testid="btn-step-next-sources">
                   Next: Destination <ChevronRight className="w-3.5 h-3.5 ml-1.5" />
                 </Button>
@@ -839,22 +866,22 @@ function CreateLakeDialog({ open, onClose, repos, onCreated }: {
                 {/* Sources */}
                 <div className="space-y-1.5">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <Database className="w-3 h-3" />Source Repositories
+                    <Layers className="w-3 h-3" />Semantic Layers
                   </div>
                   <div className="rounded-lg border divide-y">
-                    {form.repositoryIds.map(id => {
-                      const repo = repos.find(r => r.id === id);
+                    {form.semanticLayerIds.map(id => {
+                      const layer = semanticLayers.find((l: any) => l.id === id);
                       return (
                         <div key={id} className="flex items-center gap-3 px-3 py-2.5">
                           <div className="w-6 h-6 rounded bg-primary/10 flex items-center justify-center shrink-0">
-                            <Database className="w-3 h-3 text-primary" />
+                            <Layers className="w-3 h-3 text-primary" />
                           </div>
                           <div className="flex-1 min-w-0">
-                            <div className="text-xs font-medium truncate">{repo?.name ?? id}</div>
-                            <div className="text-[10px] text-muted-foreground capitalize">{repo?.dbType ?? "—"}</div>
+                            <div className="text-xs font-medium truncate">{layer?.name ?? id}</div>
+                            <div className="text-[10px] text-muted-foreground">{layer?.repoName ?? "—"} · {layer?.dbType ?? "—"}</div>
                           </div>
-                          <Badge variant={repo?.status === "connected" ? "default" : "secondary"} className="text-[9px] py-0 px-1.5 h-4 shrink-0">
-                            {repo?.status ?? "—"}
+                          <Badge variant="outline" className="text-[9px] py-0 px-1.5 h-4 shrink-0">
+                            {layer?.status ?? "draft"}
                           </Badge>
                         </div>
                       );
@@ -957,6 +984,10 @@ export default function DataLakesPage() {
     queryKey: ["/api/data-repositories"],
   });
 
+  const { data: semanticLayers = [] } = useQuery<any[]>({
+    queryKey: ["/api/semantic-layers"],
+  });
+
   const stats = {
     total: lakes.length,
     active: lakes.filter(l => l.status === "active").length,
@@ -972,7 +1003,7 @@ export default function DataLakesPage() {
             <Layers className="w-5 h-5 text-primary" />Data Lakes
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Connect multiple repositories into a unified analytics data lake with automated sync scheduling.
+            Select semantic layers as sources and build a unified analytics data lake with automated sync scheduling.
           </p>
         </div>
         <Button onClick={() => setShowCreate(true)} data-testid="btn-new-lake">
@@ -1011,7 +1042,7 @@ export default function DataLakesPage() {
           <Layers className="w-10 h-10 mx-auto mb-3 opacity-30" />
           <div className="font-medium text-sm mb-1">No data lakes yet</div>
           <div className="text-xs max-w-xs mx-auto mb-4">
-            Connect multiple repositories into a unified lake and configure automated sync schedules for analytics.
+            Select semantic layers and build a unified analytics lake with automated sync scheduling.
           </div>
           <Button size="sm" onClick={() => setShowCreate(true)} data-testid="btn-empty-new-lake">
             <Plus className="w-3.5 h-3.5 mr-1.5" />Create your first Data Lake
@@ -1020,7 +1051,7 @@ export default function DataLakesPage() {
       ) : (
         <div className="space-y-4">
           {lakes.map(lake => (
-            <LakeCard key={lake.id} lake={lake} repos={repos} onRefresh={refetch} />
+            <LakeCard key={lake.id} lake={lake} repos={repos} semanticLayers={semanticLayers} onRefresh={refetch} />
           ))}
         </div>
       )}
@@ -1028,7 +1059,6 @@ export default function DataLakesPage() {
       <CreateLakeDialog
         open={showCreate}
         onClose={() => setShowCreate(false)}
-        repos={repos}
         onCreated={refetch}
       />
     </div>

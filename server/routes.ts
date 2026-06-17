@@ -9945,13 +9945,16 @@ Return JSON in this exact format:
   app.post("/api/data-lakes", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const platformUser = req.session.userId ? await storage.getPlatformUser(req.session.userId) : null;
-    const { repositoryIds = [], ...rest } = req.body;
+    const { repositoryIds = [], semanticLayerIds = [], ...rest } = req.body;
+    if (repositoryIds.length === 0 && semanticLayerIds.length === 0) {
+      return res.status(400).json({ message: "At least one semantic layer or source repository is required." });
+    }
     const primaryRepoId = repositoryIds[0] || "";
-    if (!primaryRepoId) return res.status(400).json({ message: "At least one source repository is required." });
     const lake = await storage.createDataLake({
       ...rest,
       repositoryId: primaryRepoId,
       repositoryIds,
+      semanticLayerIds,
       companyId: companyId!,
       createdBy: platformUser?.id,
       status: "draft",
@@ -9984,20 +9987,47 @@ Return JSON in this exact format:
       const lake = await storage.getDataLake(req.params.id);
       if (!lake) return res.status(404).json({ message: "Not found" });
 
-      // Gather schemas from all source repositories (repositoryIds takes precedence over single repositoryId)
-      const repoIds: string[] = (((lake as any).repositoryIds as string[] | null)?.length
-        ? (lake as any).repositoryIds as string[]
-        : [lake.repositoryId]).filter(Boolean);
-
+      // ── Source resolution: semantic layers take priority over raw repositories ──
+      const lakeSemanticLayerIds: string[] = ((lake as any).semanticLayerIds as string[] | null)?.filter(Boolean) ?? [];
       let allSchemas: any[] = [];
       let allSemanticEntities: any[] = [];
-      for (const repoId of repoIds) {
-        const [schemas, entities] = await Promise.all([
-          storage.getDataRepositorySchemas(repoId),
-          (storage as any).getDataSemanticEntities(repoId),
-        ]);
-        allSchemas.push(...schemas);
-        allSemanticEntities.push(...entities);
+
+      if (lakeSemanticLayerIds.length > 0) {
+        // Semantic layer path — use curated entities instead of raw DB schemas
+        for (const layerId of lakeSemanticLayerIds) {
+          const layerEntities = await (storage as any).getDataSemanticEntitiesByLayer(layerId);
+          allSemanticEntities.push(...layerEntities);
+          // Build synthetic schema rows from entity definitions so the rest of the pipeline works
+          for (const entity of layerEntities) {
+            const cols = ((entity.columns as any[]) ?? []).map((c: any) => ({
+              name: c.name ?? c.sourceColumn ?? "col",
+              type: c.type ?? "TEXT",
+              isPrimaryKey: false,
+              isForeignKey: false,
+              description: c.description ?? "",
+            }));
+            allSchemas.push({
+              tableName: entity.entityName,
+              tableType: "TABLE",
+              columns: cols,
+              isIncludedInLake: true,
+            });
+          }
+        }
+        console.log(`[generate-ddl] Semantic layer mode — ${lakeSemanticLayerIds.length} layers, ${allSemanticEntities.length} entities, ${allSchemas.length} synthetic schemas`);
+      } else {
+        // Legacy path — gather schemas from all source repositories
+        const repoIds: string[] = (((lake as any).repositoryIds as string[] | null)?.length
+          ? (lake as any).repositoryIds as string[]
+          : [lake.repositoryId]).filter(Boolean);
+        for (const repoId of repoIds) {
+          const [schemas, entities] = await Promise.all([
+            storage.getDataRepositorySchemas(repoId),
+            (storage as any).getDataSemanticEntities(repoId),
+          ]);
+          allSchemas.push(...schemas);
+          allSemanticEntities.push(...entities);
+        }
       }
 
       // Prefer schemas explicitly included in the lake; fall back to all schemas
@@ -10013,7 +10043,9 @@ Return JSON in this exact format:
 
       if (schemasToUse.length === 0) {
         return res.status(400).json({
-          message: "No table schemas found for this lake's source repositories. Please introspect the repositories first (go to Data Repositories → Schema tab).",
+          message: lakeSemanticLayerIds.length > 0
+            ? "No entities found in the selected semantic layers. Generate the semantic layer first."
+            : "No table schemas found for this lake's source repositories. Please introspect the repositories first (go to Data Repositories → Schema tab).",
         });
       }
 
