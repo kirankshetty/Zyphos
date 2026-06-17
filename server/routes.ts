@@ -12820,7 +12820,10 @@ async function deployToMssql(
     const destTablesRes = await destPool.request().query(
       `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'`
     );
-    const destTableSet = new Set<string>((destTablesRes.recordset as any[]).map((r: any) => r.TABLE_NAME));
+    // Case-insensitive map: lowercase → actual case on server (SQL Server names are case-preserving but often searched case-insensitively)
+    const destTableCiMap = new Map<string, string>(
+      (destTablesRes.recordset as any[]).map((r: any) => [r.TABLE_NAME.toLowerCase(), r.TABLE_NAME as string])
+    );
 
     // Returns { name, dataType } for all non-IDENTITY columns
     async function getDestColumnsMeta(tableName: string): Promise<Array<{ name: string; dataType: string }>> {
@@ -12882,37 +12885,20 @@ async function deployToMssql(
       const columnAliases = (mapping.columnAliases as Record<string, string>) || {};
       const naturalKey = mapping.naturalKey;
 
-      if (!destTableSet.has(destinationTable)) { result.tablesSkipped++; continue; }
+      // Resolve the actual server-side table name (case-insensitive lookup)
+      const resolvedDestTable = destTableCiMap.get(destinationTable.toLowerCase());
+      if (!resolvedDestTable) { result.tablesSkipped++; continue; }
 
-      // Fetch source rows via appropriate connector
-      let sourceRows: Record<string, any>[] = [];
-      let sourceFound = false;
-      for (const repo of repos) {
-        try {
-          const cfg = (repo.connectionConfig || {}) as Record<string, any>;
-          const repoDbType = (repo.dbType || "postgresql").toLowerCase();
-          if (repoDbType === "mssql" || repoDbType === "sqlserver") {
-            if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
-            sourceRows = await queryMsSqlDb(cfg, `SELECT TOP 50000 * FROM [${sourceTable}]`, repo.id);
-          } else {
-            sourceRows = await queryExternalDb(cfg, `SELECT * FROM "${sourceTable}" LIMIT 50000`);
-          }
-          sourceFound = true;
-          break;
-        } catch { /* table not in this repo, try next */ }
-      }
-      if (!sourceFound || sourceRows.length === 0) { result.tablesSkipped++; continue; }
-
-      const destColsMeta = await getDestColumnsMeta(destinationTable);
+      const destColsMeta = await getDestColumnsMeta(resolvedDestTable);
       if (destColsMeta.length === 0) { result.tablesSkipped++; continue; }
       const destCols = destColsMeta.map(m => m.name);
       // Record the actual destination column list so callers can persist it to the lake config
       result.actualColumns[destinationTable] = destCols;
       const destTypeMap = new Map<string, string>(destColsMeta.map(m => [m.name, m.dataType]));
 
-      // Build source-column lookup (case-insensitive)
-      const srcColsByLower = new Map<string, string>(); // lowercase → original name
-      for (const c of Object.keys(sourceRows[0])) srcColsByLower.set(c.toLowerCase(), c);
+      const now = new Date();
+      const repoName = repos[0]?.name || "source";
+      const doMerge = !!naturalKey && destCols.includes(naturalKey);
 
       // Build reverse alias map: destColName → srcColName
       const destToSrc = new Map<string, string>();
@@ -12920,107 +12906,121 @@ async function deployToMssql(
         destToSrc.set(destCol, srcCol);
       }
 
-      // Pair each dest column with its source column (alias first, then case-insensitive match)
-      const colPairs: Array<{ destCol: string; srcCol: string }> = [];
-      for (const destCol of destCols) {
-        if (destToSrc.has(destCol)) {
-          const srcName = destToSrc.get(destCol)!;
-          const actual = srcColsByLower.get(srcName.toLowerCase());
-          if (actual) colPairs.push({ destCol, srcCol: actual });
-        } else {
-          const actual = srcColsByLower.get(destCol.toLowerCase());
-          if (actual) colPairs.push({ destCol, srcCol: actual });
-        }
-      }
-      // Append metadata columns
-      if (destCols.includes("inserted_at")) colPairs.push({ destCol: "inserted_at", srcCol: "__inserted_at__" });
-      if (destCols.includes("source_system")) colPairs.push({ destCol: "source_system", srcCol: "__source_system__" });
-
-      if (colPairs.length === 0) { result.tablesSkipped++; continue; }
-
-      const BATCH = 50;
-      let upserted = 0;
-      const now = new Date();
-      const repoName = repos[0]?.name || "source";
-      const doMerge = !!naturalKey && destCols.includes(naturalKey);
-
-      // Before MERGE: purge any rows where naturalKey is NULL (stale rows from a bad prior sync)
+      // Before MERGE: purge any rows where naturalKey is NULL
       if (doMerge) {
         try {
-          await destPool.request().query(`DELETE FROM [${destinationTable}] WHERE [${naturalKey}] IS NULL`);
-        } catch (_) { /* ignore — table might be empty */ }
+          await destPool.request().query(`DELETE FROM [${resolvedDestTable}] WHERE [${naturalKey}] IS NULL`);
+        } catch (_) { /* ignore */ }
       }
 
-      for (let i = 0; i < sourceRows.length; i += BATCH) {
-        const batch = sourceRows.slice(i, i + BATCH);
-        const req = destPool.request();
-        const safeCol = (c: string) => c.replace(/[^a-zA-Z0-9]/g, "_");
+      // For single-table mappings the sourceTable field may be a comma-joined list of multiple
+      // source tables. Each is processed independently so column matching is per-source-schema.
+      const sourceTables = sourceTable.split(",").map(t => t.trim()).filter(Boolean);
+      let totalUpserted = 0;
+      let anySourceFound = false;
+      const BATCH = 50;
+      const safeCol = (c: string) => c.replace(/[^a-zA-Z0-9]/g, "_");
 
-        if (doMerge) {
-          // MERGE INTO dest USING (VALUES ...) AS S (cols)
-          // ON target.naturalKey = S.naturalKey
-          const valueRows: string[] = [];
-          batch.forEach((row, rowIdx) => {
-            const ph: string[] = [];
-            colPairs.forEach(({ destCol, srcCol }) => {
-              const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
-              let val: any;
-              if (srcCol === "__inserted_at__") val = now;
-              else if (srcCol === "__source_system__") val = repoName;
-              else val = row[srcCol] ?? null;
-              val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
-              req.input(pn, val);
-              ph.push(`@${pn}`);
-            });
-            valueRows.push(`(${ph.join(",")})`);
-          });
-
-          const sCols = colPairs.map(p => `[${p.destCol}]`).join(",");
-          const updatePairs = colPairs
-            .filter(p => p.destCol !== naturalKey)
-            .map(p => `T.[${p.destCol}]=S.[${p.destCol}]`)
-            .join(",");
-          const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
-          const insVals = colPairs.map(p => `S.[${p.destCol}]`).join(",");
-
-          const sql = `MERGE INTO [${destinationTable}] WITH (HOLDLOCK) AS T USING (VALUES ${valueRows.join(",")}) AS S(${sCols}) ON T.[${naturalKey}]=S.[${naturalKey}] WHEN MATCHED THEN UPDATE SET ${updatePairs} WHEN NOT MATCHED BY TARGET THEN INSERT(${insCols}) VALUES(${insVals});`;
+      for (const srcTbl of sourceTables) {
+        let sourceRows: Record<string, any>[] = [];
+        let sourceFound = false;
+        for (const repo of repos) {
           try {
-            await req.query(sql);
-            upserted += batch.length;
-          } catch (e: any) {
-            result.errors.push(`[${destinationTable}] merge error: ${e?.message}`);
-          }
-        } else {
-          // Plain INSERT
-          const rows: string[] = [];
-          batch.forEach((row, rowIdx) => {
-            const ph: string[] = [];
-            colPairs.forEach(({ destCol, srcCol }) => {
-              const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
-              let val: any;
-              if (srcCol === "__inserted_at__") val = now;
-              else if (srcCol === "__source_system__") val = repoName;
-              else val = row[srcCol] ?? null;
-              val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
-              req.input(pn, val);
-              ph.push(`@${pn}`);
-            });
-            rows.push(`(${ph.join(",")})`);
-          });
-          const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
-          const sql = `INSERT INTO [${destinationTable}] (${insCols}) VALUES ${rows.join(",")}`;
-          try {
-            await req.query(sql);
-            upserted += batch.length;
-          } catch (e: any) {
-            result.errors.push(`[${destinationTable}] insert error: ${e?.message}`);
+            const cfg = (repo.connectionConfig || {}) as Record<string, any>;
+            const repoDbType = (repo.dbType || "postgresql").toLowerCase();
+            if (repoDbType === "mssql" || repoDbType === "sqlserver") {
+              if (cfg.relayToken) registerToken(repo.id, cfg.relayToken);
+              sourceRows = await queryMsSqlDb(cfg, `SELECT TOP 50000 * FROM [${srcTbl}]`, repo.id);
+            } else {
+              sourceRows = await queryExternalDb(cfg, `SELECT * FROM "${srcTbl}" LIMIT 50000`);
+            }
+            sourceFound = true;
+            break;
+          } catch { /* table not in this repo, try next */ }
+        }
+        if (!sourceFound || sourceRows.length === 0) continue;
+        anySourceFound = true;
+
+        // Build source-column lookup per source table (case-insensitive)
+        const srcColsByLower = new Map<string, string>();
+        for (const c of Object.keys(sourceRows[0])) srcColsByLower.set(c.toLowerCase(), c);
+
+        // Pair each dest column with its source column (alias first, then case-insensitive match)
+        const colPairs: Array<{ destCol: string; srcCol: string }> = [];
+        for (const destCol of destCols) {
+          if (destToSrc.has(destCol)) {
+            const srcName = destToSrc.get(destCol)!;
+            const actual = srcColsByLower.get(srcName.toLowerCase());
+            if (actual) colPairs.push({ destCol, srcCol: actual });
+          } else {
+            const actual = srcColsByLower.get(destCol.toLowerCase());
+            if (actual) colPairs.push({ destCol, srcCol: actual });
           }
         }
+        // Append metadata columns — support both _ingested_at / inserted_at naming conventions
+        if (destCols.includes("_ingested_at")) colPairs.push({ destCol: "_ingested_at", srcCol: "__inserted_at__" });
+        if (destCols.includes("inserted_at")) colPairs.push({ destCol: "inserted_at", srcCol: "__inserted_at__" });
+        if (destCols.includes("_source_system")) colPairs.push({ destCol: "_source_system", srcCol: "__source_system__" });
+        if (destCols.includes("source_system")) colPairs.push({ destCol: "source_system", srcCol: "__source_system__" });
+
+        if (colPairs.length === 0) continue; // no overlap between this source and dest — skip
+
+        let upserted = 0;
+        for (let i = 0; i < sourceRows.length; i += BATCH) {
+          const batch = sourceRows.slice(i, i + BATCH);
+          const req = destPool.request();
+
+          if (doMerge) {
+            const valueRows: string[] = [];
+            batch.forEach((row, rowIdx) => {
+              const ph: string[] = [];
+              colPairs.forEach(({ destCol, srcCol }) => {
+                const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
+                let val: any;
+                if (srcCol === "__inserted_at__") val = now;
+                else if (srcCol === "__source_system__") val = repoName;
+                else val = row[srcCol] ?? null;
+                val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
+                req.input(pn, val);
+                ph.push(`@${pn}`);
+              });
+              valueRows.push(`(${ph.join(",")})`);
+            });
+            const sCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+            const updatePairs = colPairs.filter(p => p.destCol !== naturalKey).map(p => `T.[${p.destCol}]=S.[${p.destCol}]`).join(",");
+            const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+            const insVals = colPairs.map(p => `S.[${p.destCol}]`).join(",");
+            const sql = `MERGE INTO [${resolvedDestTable}] WITH (HOLDLOCK) AS T USING (VALUES ${valueRows.join(",")}) AS S(${sCols}) ON T.[${naturalKey}]=S.[${naturalKey}] WHEN MATCHED THEN UPDATE SET ${updatePairs} WHEN NOT MATCHED BY TARGET THEN INSERT(${insCols}) VALUES(${insVals});`;
+            try { await req.query(sql); upserted += batch.length; } catch (e: any) { result.errors.push(`[${resolvedDestTable}/${srcTbl}] merge error: ${e?.message}`); }
+          } else {
+            const rows: string[] = [];
+            batch.forEach((row, rowIdx) => {
+              const ph: string[] = [];
+              colPairs.forEach(({ destCol, srcCol }) => {
+                const pn = `p${i + rowIdx}_${safeCol(destCol)}`;
+                let val: any;
+                if (srcCol === "__inserted_at__") val = now;
+                else if (srcCol === "__source_system__") val = repoName;
+                else val = row[srcCol] ?? null;
+                val = coerceForSqlType(val, destTypeMap.get(destCol) || "");
+                req.input(pn, val);
+                ph.push(`@${pn}`);
+              });
+              rows.push(`(${ph.join(",")})`);
+            });
+            const insCols = colPairs.map(p => `[${p.destCol}]`).join(",");
+            const sql = `INSERT INTO [${resolvedDestTable}] (${insCols}) VALUES ${rows.join(",")}`;
+            try { await req.query(sql); upserted += batch.length; } catch (e: any) { result.errors.push(`[${resolvedDestTable}/${srcTbl}] insert error: ${e?.message}`); }
+          }
+        }
+        totalUpserted += upserted;
+        if (upserted > 0) console.log(`[deployToMssql] ${resolvedDestTable} ← ${srcTbl}: ${doMerge ? "merged" : "inserted"} ${upserted} rows`);
       }
 
-      if (upserted > 0) {
+      if (totalUpserted > 0) {
         result.tablesSynced++;
-        console.log(`[deployToMssql] ${destinationTable}: ${doMerge ? "merged" : "inserted"} ${upserted} rows from ${sourceTable}`);
+      } else if (!anySourceFound) {
+        result.tablesSkipped++;
       } else {
         result.tablesSkipped++;
       }
