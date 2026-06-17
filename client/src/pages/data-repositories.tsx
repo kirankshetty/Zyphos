@@ -458,13 +458,11 @@ function AddSemanticLayerDialog({
     mutationFn: async () => {
       if (!form.repositoryId) throw new Error("Select a data source");
       if (!form.name.trim()) throw new Error("Layer name is required");
-      const res = await apiRequest("POST", `/api/data-repositories/${form.repositoryId}/semantic-layers`, {
+      await apiRequest("POST", `/api/data-repositories/${form.repositoryId}/semantic-layers`, {
         name: form.name.trim(),
         description: form.description.trim() || null,
         analyticalFocus: form.analyticalFocus.trim() || null,
       });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
-      return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/semantic-layers"] });
@@ -580,7 +578,6 @@ function SemanticLayerDetailView({
       const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}/generate`, {
         analyticalFocus: analyticalFocus.trim() || undefined,
       });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
       return res.json();
     },
     onSuccess: (data: any) => {
@@ -594,11 +591,10 @@ function SemanticLayerDetailView({
 
   const updateMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {
+      await apiRequest("PUT", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {
         name: editName.trim() || layer.name,
         description: editDesc.trim() || null,
       });
-      return res.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/semantic-layers"] });
@@ -611,8 +607,7 @@ function SemanticLayerDetailView({
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("DELETE", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {});
-      return res.json();
+      await apiRequest("DELETE", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {});
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "semantic-layers"] });
