@@ -889,15 +889,19 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
 
               {lake.ddlScript && lake.status !== "active" && (() => {
                 const directDeploy = ["postgresql", "postgres", "mssql", "sqlserver", "sql_server", "mongodb"].includes((lake.destinationDbType || "postgresql").toLowerCase());
+                const isDeployBusy = deployMutation.isPending
+                  || generateDDLMutation.isPending
+                  || lake.status === "constructing"
+                  || lake.status === "syncing";
                 if (directDeploy) {
                   return (
                     <Button size="sm" className="h-7 text-xs"
                       onClick={() => deployMutation.mutate()}
-                      disabled={deployMutation.isPending}
+                      disabled={isDeployBusy}
                       data-testid={`btn-deploy-${lake.id}`}
                     >
-                      {deployMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Play className="w-3 h-3 mr-1" />}
-                      Deploy
+                      {isDeployBusy ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+                      {lake.status === "constructing" ? "Deploying…" : lake.status === "syncing" ? "Syncing…" : generateDDLMutation.isPending ? "Generating…" : "Deploy"}
                     </Button>
                   );
                 }

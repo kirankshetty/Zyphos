@@ -10205,8 +10205,9 @@ Example for payroll objective: ["PayRun","PayRunDetails","PaySlipView","PayGroup
         selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
 
-      // Hard cap: 35 tables max — enough for a comprehensive payroll schema without DDL timeout risk
-      const MAX_DDL_TABLES = 35;
+      // Hard cap on tables — MSSQL T-SQL syntax (IF OBJECT_ID/BEGIN/END/GO) is ~3× more verbose
+      // than PostgreSQL, so it hits the 8192-token output limit much sooner.
+      const MAX_DDL_TABLES = isMssqlDest ? 12 : 35;
       if (selectedNames.length > MAX_DDL_TABLES) {
         selectedNames = selectedNames.slice(0, MAX_DDL_TABLES);
       }
@@ -13070,11 +13071,24 @@ function validateDdlScript(rawDdl: string, dbType: string): DdlValidationResult 
       warnings.push("No GO batch separators found. Statements may fail if batched together — regenerate DDL for best results.");
     }
 
-    // BEGIN/END balance
-    const beginCount = (script.match(/\bBEGIN\b/gi) || []).length;
-    const endCount   = (script.match(/\bEND\b/gi)   || []).length;
-    if (beginCount !== endCount) {
-      errors.push(`Unbalanced BEGIN/END blocks (${beginCount} BEGIN vs ${endCount} END). The DDL may be truncated — regenerate it.`);
+    // Truncation check — count IF OBJECT_ID guards vs their closing END...GO pairs.
+    // Global BEGIN/END counts are unreliable (keywords appear in constraints, comments, etc.)
+    // so we match the specific IF OBJECT_ID pattern used in the generated DDL.
+    const guardCount  = (script.match(/IF\s+OBJECT_ID\s*\(/gi) || []).length;
+    // END on its own line followed (possibly after whitespace) by GO on its own line
+    const endGoCount  = (script.match(/^\s*END\s*;?\s*\n[\s\S]*?^\s*GO\s*$/gim) || []).length;
+    if (guardCount > 0 && endGoCount < guardCount - 1) {
+      // Allow off-by-one for the last block which may use a different termination pattern
+      errors.push(
+        `DDL appears truncated: ${guardCount} CREATE TABLE guard${guardCount !== 1 ? "s" : ""} found but only ${endGoCount} END/GO closer${endGoCount !== 1 ? "s" : ""}. ` +
+        `This usually means the output was cut off at the token limit. Regenerate the DDL — the table count has been reduced to fit.`
+      );
+    } else {
+      // Simpler fallback: last non-blank line should be GO for a complete MSSQL script
+      const lastMeaningfulLine = script.split("\n").map(l => l.trim()).filter(l => l.length > 0).pop() ?? "";
+      if (guardCount > 0 && lastMeaningfulLine.toUpperCase() !== "GO") {
+        warnings.push("DDL may be incomplete — the script does not end with a GO separator. If deploy fails, regenerate the DDL.");
+      }
     }
   }
 
