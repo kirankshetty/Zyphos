@@ -10594,13 +10594,24 @@ ${schemaText}`,
     (async () => {
       try {
         const result = isMssql
-          ? await deployToMssql(cfg, repos, tableMapping)
+          ? await deployToMssql(cfg, repos, tableMapping, syncMode as "full" | "incremental")
           : await deployToMongoDB(cfg, repos, tableMapping);
         const success = result.errors.length === 0;
         await storage.updateDataLake(lake.id, {
           errorMessage: success ? null : result.errors.join("\n"),
           status: success ? "active" : "error",
         });
+        // Persist actual destination columns back to the lake's tableMapping
+        if (isMssql) {
+          const actualCols = (result as any).actualColumns as Record<string, string[]> | undefined;
+          if (actualCols && Object.keys(actualCols).length > 0) {
+            const updatedMapping = tableMapping.map((m) => ({
+              ...m,
+              columns: actualCols[m.destinationTable]?.length ? actualCols[m.destinationTable] : m.columns,
+            }));
+            await storage.updateDataLake(lake.id, { tableMapping: updatedMapping }).catch(() => {});
+          }
+        }
         console.log(`[sync-now] Lake ${lake.id} sync done — ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped, ${result.errors.length} errors`);
 
         // ── Quality rules enforcement ──────────────────────────────────────────
@@ -12728,7 +12739,7 @@ export async function runDataLakeSync(lakeId: string): Promise<{ success: boolea
     if (isMongo) {
       result = await deployToMongoDB(cfg, repos, tableMapping);
     } else if (isMssql) {
-      result = await deployToMssql(cfg, repos, tableMapping);
+      result = await deployToMssql(cfg, repos, tableMapping, "full");
       // Persist actual destination columns back to the lake's tableMapping so the
       // schema context is accurate for future AI queries (no more invented column names)
       const actualCols = (result as any).actualColumns as Record<string, string[]> | undefined;
@@ -12769,6 +12780,7 @@ async function deployToMssql(
     columnAliases?: Record<string, string>; // srcColName → destColName
     naturalKey?: string; // dest column name used as MERGE/upsert key
   }>,
+  syncMode: "full" | "incremental" = "incremental",
 ): Promise<{ tablesCreated: number; tablesSynced: number; tablesSkipped: number; errors: string[] }> {
   const mssqlMod = await import("mssql");
   const mssql = (mssqlMod as any).default ?? mssqlMod;
@@ -12873,14 +12885,11 @@ async function deployToMssql(
       return val;
     }
 
-    // Deduplicate mappings by destinationTable
-    const seen = new Map<string, boolean>();
-    const deduped: typeof tableMapping = [];
-    for (const m of tableMapping) {
-      if (!seen.has(m.destinationTable)) { seen.set(m.destinationTable, true); deduped.push(m); }
-    }
+    // Track which destination tables have already been truncated this sync run
+    // so we TRUNCATE once per destination even when multiple mapping entries share the same dest.
+    const truncatedDestTables = new Set<string>();
 
-    for (const mapping of deduped) {
+    for (const mapping of tableMapping) {
       const { sourceTable, destinationTable } = mapping;
       const columnAliases = (mapping.columnAliases as Record<string, string>) || {};
       const naturalKey = mapping.naturalKey;
@@ -12904,6 +12913,15 @@ async function deployToMssql(
       const destToSrc = new Map<string, string>();
       for (const [srcCol, destCol] of Object.entries(columnAliases)) {
         destToSrc.set(destCol, srcCol);
+      }
+
+      // Full sync: truncate destination table before inserting fresh data (once per dest)
+      if (syncMode === "full" && !doMerge && !truncatedDestTables.has(resolvedDestTable)) {
+        try {
+          await destPool.request().query(`TRUNCATE TABLE [${resolvedDestTable}]`);
+          truncatedDestTables.add(resolvedDestTable);
+          console.log(`[deployToMssql] TRUNCATED ${resolvedDestTable} (full sync)`);
+        } catch (_) { /* ignore — table may be empty or have FK constraints */ }
       }
 
       // Before MERGE: purge any rows where naturalKey is NULL
@@ -12936,9 +12954,22 @@ async function deployToMssql(
             }
             sourceFound = true;
             break;
-          } catch { /* table not in this repo, try next */ }
+          } catch (e: any) {
+            // Log only if it's not a "table doesn't exist" style error to reduce noise
+            const msg: string = (e?.message || "").toLowerCase();
+            if (!msg.includes("invalid object name") && !msg.includes("does not exist")) {
+              console.warn(`[deployToMssql] source query failed for [${srcTbl}]:`, e?.message);
+            }
+          }
         }
-        if (!sourceFound || sourceRows.length === 0) continue;
+        if (!sourceFound) {
+          console.log(`[deployToMssql] source table [${srcTbl}] not found in any repo — skipping`);
+          continue;
+        }
+        if (sourceRows.length === 0) {
+          console.log(`[deployToMssql] source table [${srcTbl}] is empty — skipping`);
+          continue;
+        }
         anySourceFound = true;
 
         // Build source-column lookup per source table (case-insensitive)
