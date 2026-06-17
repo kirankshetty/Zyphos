@@ -10293,16 +10293,34 @@ ${schemaText}`,
       } else {
         // ── SQL: generate CREATE TABLE / CREATE INDEX DDL ─────────────────────
         const syntaxRules = isMssqlDest
-          ? `DESTINATION SYNTAX — SQL SERVER (T-SQL):
-- Use NVARCHAR(MAX) for long text, NVARCHAR(255) for short strings, BIGINT for IDs, DATETIME2 for timestamps
-- Table existence check: IF NOT EXISTS (SELECT 1 FROM sys.tables WHERE name = 'table_name') CREATE TABLE ...
-- Index: CREATE INDEX IX_<table>_<col> ON <table>(<col>)
-- DO NOT use SERIAL, TEXT without length, TIMESTAMP WITH TIME ZONE, or PostgreSQL-specific syntax`
+          ? `DESTINATION SYNTAX — SQL SERVER (T-SQL) — STRICT RULES:
+- Types: NVARCHAR(MAX) for long text, NVARCHAR(255) for short strings/codes, BIGINT for numeric IDs, INT for small integers, DATETIME2 for all timestamps/dates, BIT for booleans, DECIMAL(18,4) for amounts
+- Table existence guard — ALWAYS use this exact pattern with BEGIN/END and GO:
+    IF OBJECT_ID(N'dbo.table_name', N'U') IS NULL
+    BEGIN
+        CREATE TABLE dbo.table_name (
+            col1 NVARCHAR(255),
+            col2 DATETIME2 DEFAULT GETUTCDATE()
+        );
+    END
+    GO
+- Every CREATE TABLE statement MUST be wrapped in IF OBJECT_ID ... BEGIN ... END. Never write a bare CREATE TABLE.
+- Separate every statement with GO on its own line — do NOT use semicolons as batch separators.
+- Index: CREATE INDEX IX_<table>_<col> ON dbo.<table>(<col>); GO
+- _ingested_at metadata column: DATETIME2 DEFAULT GETUTCDATE()
+- _source_system metadata column: NVARCHAR(100) NULL
+- FORBIDDEN: SERIAL, TIMESTAMPTZ, TEXT (without length), TIMESTAMP WITH TIME ZONE, BOOLEAN, CREATE TABLE IF NOT EXISTS, or any PostgreSQL-specific syntax`
           : `DESTINATION SYNTAX — POSTGRESQL:
-- Use TEXT for strings, BIGINT for IDs, TIMESTAMP WITH TIME ZONE DEFAULT NOW() for timestamps, BOOLEAN for flags
-- Table existence check: CREATE TABLE IF NOT EXISTS
-- Index: CREATE INDEX IF NOT EXISTS ix_<table>_<col> ON <table>(<col>)
-- DO NOT use NVARCHAR, DATETIME2, sys.tables, TOP, or SQL Server-specific syntax`;
+- Types: TEXT for strings, BIGINT for IDs, TIMESTAMP WITH TIME ZONE DEFAULT NOW() for timestamps, BOOLEAN for flags, NUMERIC(18,4) for amounts
+- Table existence check: CREATE TABLE IF NOT EXISTS (bare, no IF OBJECT_ID)
+- Index: CREATE INDEX IF NOT EXISTS ix_<table>_<col> ON <table>(<col>);
+- _ingested_at metadata column: TIMESTAMPTZ DEFAULT NOW()
+- _source_system metadata column: TEXT
+- FORBIDDEN: NVARCHAR, DATETIME2, GETUTCDATE(), sys.objects, sys.tables, TOP N, GO, or SQL Server-specific syntax`;
+
+        const layerIngestedAt = isMssqlDest ? "DATETIME2 DEFAULT GETUTCDATE()" : "TIMESTAMPTZ DEFAULT NOW()";
+        const layerDateType   = isMssqlDest ? "DATETIME2" : "TIMESTAMPTZ";
+        const layerBoolType   = isMssqlDest ? "BIT" : "BOOLEAN";
 
         const ddlResp = await anthropic.messages.create({
           model: "claude-opus-4-7",
@@ -10318,20 +10336,20 @@ LAYERED ARCHITECTURE — Generate ALL THREE layers in order:
 
 BRONZE LAYER (prefix: bronze_) — Raw ingested data:
 - Mirror source columns exactly; all columns nullable
-- Add: _ingested_at TIMESTAMPTZ DEFAULT NOW(), _source_system TEXT
+- Add: _ingested_at ${layerIngestedAt}, _source_system (short text/nvarchar)
 - These tables are the direct sync targets
 - One bronze table per source table (e.g. bronze_employees, bronze_payroll_runs)
 
 SILVER LAYER (prefix: silver_) — Cleaned and typed data:
 - Apply NOT NULL on primary key and business-critical fields
-- Standardise types: BIGINT for IDs, TIMESTAMPTZ for dates, BOOLEAN for flags
-- Add: _cleaned_at TIMESTAMPTZ DEFAULT NOW()
+- Standardise types: BIGINT for IDs, ${layerDateType} for dates, ${layerBoolType} for flags
+- Add: _cleaned_at ${layerIngestedAt}
 - Add useful unique and non-null constraints
 
 GOLD LAYER (prefix: gold_) — Pre-aggregated HR analytics:
 - CREATE TABLE (not VIEW) for maximum query performance
 - Focus: headcount by dept/month, payroll totals, attrition rate, leave balance summaries
-- Add: _computed_at TIMESTAMPTZ DEFAULT NOW()
+- Add: _computed_at ${layerIngestedAt}
 - Example: gold_headcount_monthly, gold_payroll_summary, gold_attrition_trend
 
 Generate bronze_ first, then silver_, then gold_. Add indexes on date columns and foreign keys for each layer.
@@ -12958,16 +12976,27 @@ async function executeMssqlDdl(cfg: Record<string, any>, ddlScript: string): Pro
       enableArithAbort: true,
     },
     connectionTimeout: 15000,
+    requestTimeout: 60000,
   });
   await pool.connect();
   try {
-    // Split on GO batch separators or semicolons followed by newline
-    const statements = ddlScript
-      .split(/;\s*\n|^\s*GO\s*$/gim)
+    // T-SQL: split on GO batch separators (the AI is instructed to use GO, not semicolons).
+    // Fall back to semicolon+newline split only if no GO separators are found.
+    const hasGo = /^\s*GO\s*$/im.test(ddlScript);
+    const batches: string[] = hasGo
+      ? ddlScript.split(/^\s*GO\s*$/gim)
+      : ddlScript.split(/;\s*(?:\n|$)/);
+    const statements = batches
       .map((s: string) => s.trim())
-      .filter((s: string) => s.length > 0);
+      .filter((s: string) => s.length > 0 && !/^\s*GO\s*$/i.test(s));
     for (const stmt of statements) {
-      await pool.request().query(stmt);
+      try {
+        await pool.request().query(stmt);
+      } catch (stmtErr: any) {
+        // Wrap per-statement errors with the offending SQL for easier debugging
+        const preview = stmt.replace(/\s+/g, " ").slice(0, 200);
+        throw new Error(`${stmtErr.message} | Statement: ${preview}`);
+      }
     }
   } finally {
     await pool.close();
