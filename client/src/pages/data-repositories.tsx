@@ -642,6 +642,98 @@ function EntityHITLBar({
   );
 }
 
+// ── Batch Refine Bar (applies one prompt to all facts OR all dims) ─────────────
+function BatchRefineBar({
+  entityType,
+  entityCount,
+  repoId,
+  layerId,
+  onUpdated,
+}: {
+  entityType: "fact_table" | "dimension_table";
+  entityCount: number;
+  repoId: string;
+  layerId: string;
+  onUpdated: () => void;
+}) {
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const label = entityType === "fact_table" ? "fact" : "dimension";
+
+  const batchMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repoId}/semantic-layers/${layerId}/batch-refine`, {
+        entityType,
+        prompt,
+      });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      setOpen(false);
+      setPrompt("");
+      onUpdated();
+      toast({ title: "Batch refinement complete", description: `${data.updated} of ${data.total} ${label} table(s) updated.` });
+    },
+    onError: (err: any) => toast({ title: "Batch refinement failed", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className={`rounded-lg border transition-all ${open ? "border-primary/30 bg-primary/5" : "border-dashed border-muted-foreground/25 hover:border-primary/30"} p-3`}>
+      <button
+        className="flex items-center gap-2 w-full text-left"
+        onClick={() => setOpen(v => !v)}
+        data-testid={`button-batch-refine-${entityType}`}
+      >
+        <div className="w-6 h-6 rounded bg-primary/15 flex items-center justify-center shrink-0">
+          <Wand2 className="w-3.5 h-3.5 text-primary" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="text-xs font-medium">Apply AI change to all {entityCount} {label} table{entityCount !== 1 ? "s" : ""}</div>
+          <div className="text-[10px] text-muted-foreground leading-tight mt-0.5">
+            Describe a common change — AI updates every {label} table at once
+          </div>
+        </div>
+        {open ? <ChevronUp className="w-3.5 h-3.5 text-muted-foreground shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
+      </button>
+
+      {open && (
+        <div className="mt-3 space-y-2">
+          <Textarea
+            className="text-xs min-h-[64px] resize-none bg-background"
+            placeholder={
+              entityType === "fact_table"
+                ? 'e.g. "Add a created_at timestamp column to every fact table" or "Add an updated_by audit column to all facts"'
+                : 'e.g. "Add a deleted_at soft-delete column to every dimension" or "Rename all description columns to business_description"'
+            }
+            value={prompt}
+            onChange={e => setPrompt(e.target.value)}
+            data-testid={`textarea-batch-refine-${entityType}`}
+          />
+          <div className="flex items-center gap-2 justify-end">
+            <button
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => { setOpen(false); setPrompt(""); }}
+            >
+              Cancel
+            </button>
+            <Button
+              size="sm"
+              onClick={() => batchMutation.mutate()}
+              disabled={batchMutation.isPending || !prompt.trim()}
+              data-testid={`button-run-batch-refine-${entityType}`}
+            >
+              {batchMutation.isPending
+                ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Running…</>
+                : <><Wand2 className="w-3.5 h-3.5 mr-1.5" />Apply to all</>}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Semantic Layer Detail View ─────────────────────────────────────────────────
 function SemanticLayerDetailView({
   layer,
@@ -869,6 +961,13 @@ function SemanticLayerDetailView({
                   <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                     <BarChart3 className="w-3.5 h-3.5" /> Fact Tables ({factTables.length})
                   </div>
+                  <BatchRefineBar
+                    entityType="fact_table"
+                    entityCount={factTables.length}
+                    repoId={repo.id}
+                    layerId={layer.id}
+                    onUpdated={refetchEntities}
+                  />
                   {factTables.map((ft: any) => (
                     <div key={ft.id} className={`rounded-lg border p-4 transition-colors ${ft.approved ? "bg-green-500/5 border-green-500/30" : "bg-primary/5 border-primary/20"}`} data-testid={`fact-table-${ft.entityName}`}>
                       <div className="flex items-start gap-3">
@@ -931,6 +1030,13 @@ function SemanticLayerDetailView({
                   <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5" /> Dimension Tables ({dimTables.length})
                   </div>
+                  <BatchRefineBar
+                    entityType="dimension_table"
+                    entityCount={dimTables.length}
+                    repoId={repo.id}
+                    layerId={layer.id}
+                    onUpdated={refetchEntities}
+                  />
                   {dimTables.map((dim: any) => (
                     <div key={dim.id} className={`rounded-lg border p-3 transition-colors ${dim.approved ? "bg-green-500/5 border-green-500/30" : "bg-card"}`} data-testid={`dim-table-${dim.entityName}`}>
                       <div className="flex items-start gap-2">

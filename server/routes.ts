@@ -10778,6 +10778,88 @@ Return only the JSON object, no markdown fences.`,
     }
   });
 
+  // ── Entity batch-refine (apply a single prompt across all facts or all dims) ──
+  app.post("/api/data-repositories/:id/semantic-layers/:layerId/batch-refine", requireAdmin, async (req, res) => {
+    req.setTimeout(120_000);
+    res.setTimeout(120_000);
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      const { entityType, prompt } = req.body;
+      if (!prompt?.trim()) return res.status(400).json({ message: "prompt is required" });
+      if (!["fact_table", "dimension_table"].includes(entityType)) return res.status(400).json({ message: "entityType must be fact_table or dimension_table" });
+
+      const allEntities = await storage.getDataSemanticEntitiesByLayer(req.params.layerId);
+      const targets = allEntities.filter(e => e.entityType === entityType);
+      if (!targets.length) return res.status(400).json({ message: "No entities of that type found" });
+
+      const anthropic = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+        timeout: 110_000,
+      });
+
+      const entityLabel = entityType === "fact_table" ? "fact table" : "dimension table";
+      const entitiesJson = JSON.stringify(targets.map(e => ({
+        id: e.id,
+        entityType: e.entityType,
+        entityName: e.entityName,
+        businessName: e.businessName,
+        description: e.description,
+        sourceTables: e.sourceTables,
+        columns: e.columns,
+        relationships: e.relationships,
+        starSchemaRole: e.starSchemaRole,
+      })), null, 2);
+
+      const aiRes = await anthropic.messages.create({
+        model: "claude-opus-4-5",
+        max_tokens: 8192,
+        messages: [{
+          role: "user",
+          content: `You are a data modelling assistant. The user wants to apply the following change to ALL ${entityLabel}s in a semantic layer.
+
+USER INSTRUCTION:
+${prompt.trim()}
+
+CURRENT ENTITIES (${targets.length} ${entityLabel}s):
+${entitiesJson}
+
+Return a JSON object with an "updates" array. Each element must contain the entity "id" and only the fields being changed. You may update: businessName, description, sourceTables (array of strings), columns (array of {name, sourceColumn, sourceTable, type, description}), relationships (array of {relatedEntity, type, joinKeys}).
+Do NOT change id, entityName, entityType, or starSchemaRole.
+Return only the JSON object, no markdown fences.`,
+        }],
+      });
+
+      const raw = aiRes.content[0]?.type === "text" ? aiRes.content[0].text : "{}";
+      let parsed: any = {};
+      try {
+        const stripped = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        parsed = JSON.parse(stripped);
+      } catch { parsed = {}; }
+
+      const allowedKeys = ["businessName", "description", "sourceTables", "columns", "relationships"];
+      const updates: any[] = Array.isArray(parsed.updates) ? parsed.updates : [];
+      let updatedCount = 0;
+      for (const upd of updates) {
+        if (!upd?.id) continue;
+        const filtered: any = {};
+        for (const k of allowedKeys) {
+          if (upd[k] !== undefined) filtered[k] = upd[k];
+        }
+        if (Object.keys(filtered).length > 0) {
+          await storage.updateDataSemanticEntity(upd.id, filtered);
+          updatedCount++;
+        }
+      }
+
+      res.json({ ok: true, updated: updatedCount, total: targets.length });
+    } catch (err: any) {
+      console.error("[batch-refine]", err);
+      res.status(500).json({ message: err?.message || "Batch refinement failed" });
+    }
+  });
+
   // ── Semantic Layer AI Generation (multi-phase business-intent analysis) ───────
   app.post("/api/data-repositories/:id/semantic-layers/:layerId/generate", requireAdmin, async (req, res) => {
     req.setTimeout(180_000);
