@@ -1632,6 +1632,40 @@ export class DatabaseStorage implements IStorage {
     await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.layerId, layerId));
   }
 
+  async updateDataSemanticEntity(id: string, data: {
+    businessName?: string;
+    description?: string;
+    sourceTables?: string[];
+    columns?: any[];
+    relationships?: any[];
+    approved?: boolean;
+  }): Promise<DataSemanticEntity | undefined> {
+    const sets: string[] = [];
+    const vals: any[] = [];
+    let idx = 1;
+    if (data.businessName !== undefined) { sets.push(`business_name = $${idx++}`); vals.push(data.businessName); }
+    if (data.description !== undefined) { sets.push(`description = $${idx++}`); vals.push(data.description); }
+    if (data.sourceTables !== undefined) { sets.push(`source_tables = $${idx++}`); vals.push(JSON.stringify(data.sourceTables)); }
+    if (data.columns !== undefined) { sets.push(`columns = $${idx++}`); vals.push(JSON.stringify(data.columns)); }
+    if (data.relationships !== undefined) { sets.push(`relationships = $${idx++}`); vals.push(JSON.stringify(data.relationships)); }
+    if (data.approved !== undefined) {
+      sets.push(`approved = $${idx++}`); vals.push(data.approved);
+      sets.push(`approved_at = $${idx++}`); vals.push(data.approved ? new Date() : null);
+    }
+    if (sets.length === 0) return undefined;
+    vals.push(id);
+    const client = await pool.connect();
+    try {
+      const result = await client.query(
+        `UPDATE data_semantic_entities SET ${sets.join(", ")} WHERE id = $${idx} RETURNING *`,
+        vals
+      );
+      return result.rows[0] as DataSemanticEntity;
+    } finally {
+      client.release();
+    }
+  }
+
   // ── Data Semantic Layers ────────────────────────────────────────────────────
 
   async getDataSemanticLayers(repositoryId: string): Promise<DataSemanticLayer[]> {

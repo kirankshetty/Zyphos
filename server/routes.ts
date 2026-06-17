@@ -10686,6 +10686,98 @@ Return JSON exactly:
     res.json(entities);
   });
 
+  // ── Entity HITL: approve / update ────────────────────────────────────────────
+  app.put("/api/data-repositories/:id/semantic-layers/:layerId/entities/:entityId", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      const { approved, businessName, description, sourceTables, columns, relationships } = req.body;
+      const updated = await storage.updateDataSemanticEntity(req.params.entityId, {
+        ...(approved !== undefined ? { approved } : {}),
+        ...(businessName !== undefined ? { businessName } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(sourceTables !== undefined ? { sourceTables } : {}),
+        ...(columns !== undefined ? { columns } : {}),
+        ...(relationships !== undefined ? { relationships } : {}),
+      });
+      res.json(updated);
+    } catch (err: any) {
+      console.error("[entity-update]", err);
+      res.status(500).json({ message: err?.message || "Failed to update entity" });
+    }
+  });
+
+  // ── Entity HITL: AI refinement ────────────────────────────────────────────────
+  app.post("/api/data-repositories/:id/semantic-layers/:layerId/entities/:entityId/refine", requireAdmin, async (req, res) => {
+    req.setTimeout(60_000);
+    res.setTimeout(60_000);
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      const { prompt } = req.body;
+      if (!prompt?.trim()) return res.status(400).json({ message: "prompt is required" });
+
+      const entities = await storage.getDataSemanticEntitiesByLayer(req.params.layerId);
+      const entity = entities.find(e => e.id === req.params.entityId);
+      if (!entity) return res.status(404).json({ message: "Entity not found" });
+
+      const anthropic = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+        timeout: 55_000,
+      });
+
+      const entityJson = JSON.stringify({
+        entityType: entity.entityType,
+        entityName: entity.entityName,
+        businessName: entity.businessName,
+        description: entity.description,
+        sourceTables: entity.sourceTables,
+        columns: entity.columns,
+        relationships: entity.relationships,
+        starSchemaRole: entity.starSchemaRole,
+      }, null, 2);
+
+      const aiRes = await anthropic.messages.create({
+        model: "claude-opus-4-5",
+        max_tokens: 2048,
+        messages: [{
+          role: "user",
+          content: `You are a data modelling assistant. The user wants to refine this semantic layer entity.
+
+CURRENT ENTITY:
+${entityJson}
+
+USER INSTRUCTION:
+${prompt.trim()}
+
+Return ONLY a JSON object with the fields to update. You may update any of: businessName, description, sourceTables (array of strings), columns (array of {name, sourceTable, sourceColumn, type, description}), relationships (array of {relatedEntity, type, joinKeys}).
+Do not change entityName, entityType, or starSchemaRole.
+Return only the JSON object, no markdown fences.`,
+        }],
+      });
+
+      const raw = aiRes.content[0]?.type === "text" ? aiRes.content[0].text : "{}";
+      let updates: any = {};
+      try {
+        const stripped = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        updates = JSON.parse(stripped);
+      } catch { updates = {}; }
+
+      const allowedKeys = ["businessName", "description", "sourceTables", "columns", "relationships"];
+      const filtered: any = {};
+      for (const k of allowedKeys) {
+        if (updates[k] !== undefined) filtered[k] = updates[k];
+      }
+
+      const updated = await storage.updateDataSemanticEntity(entity.id, filtered);
+      res.json(updated);
+    } catch (err: any) {
+      console.error("[entity-refine]", err);
+      res.status(500).json({ message: err?.message || "AI refinement failed" });
+    }
+  });
+
   // ── Semantic Layer AI Generation (multi-phase business-intent analysis) ───────
   app.post("/api/data-repositories/:id/semantic-layers/:layerId/generate", requireAdmin, async (req, res) => {
     req.setTimeout(180_000);

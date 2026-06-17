@@ -540,6 +540,108 @@ function AddSemanticLayerDialog({
   );
 }
 
+// ── Entity HITL Bar ────────────────────────────────────────────────────────────
+function EntityHITLBar({
+  entity,
+  repoId,
+  layerId,
+  onUpdated,
+}: {
+  entity: any;
+  repoId: string;
+  layerId: string;
+  onUpdated: () => void;
+}) {
+  const { toast } = useToast();
+  const [refineOpen, setRefineOpen] = useState(false);
+  const [prompt, setPrompt] = useState("");
+
+  const approveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", `/api/data-repositories/${repoId}/semantic-layers/${layerId}/entities/${entity.id}`, {
+        approved: !entity.approved,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      onUpdated();
+      toast({ title: entity.approved ? "Approval removed" : "Entity approved", description: entity.businessName });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const refineMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repoId}/semantic-layers/${layerId}/entities/${entity.id}/refine`, { prompt });
+      return res.json();
+    },
+    onSuccess: () => {
+      setRefineOpen(false);
+      setPrompt("");
+      onUpdated();
+      toast({ title: "Entity refined", description: "Changes applied by AI." });
+    },
+    onError: (err: any) => toast({ title: "Refinement failed", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="border-t mt-3 pt-2.5 space-y-2">
+      <div className="flex items-center gap-2">
+        <button
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+          onClick={() => setRefineOpen(v => !v)}
+          data-testid={`button-refine-${entity.id}`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          {refineOpen ? "Close" : "Refine with AI"}
+        </button>
+        <div className="flex-1" />
+        {entity.approved && (
+          <span className="text-[10px] font-medium text-green-600 dark:text-green-400 flex items-center gap-0.5">
+            <CheckCircle2 className="w-3 h-3" />Approved
+          </span>
+        )}
+        <button
+          onClick={() => approveMutation.mutate()}
+          disabled={approveMutation.isPending}
+          title={entity.approved ? "Remove approval" : "Approve this entity"}
+          data-testid={`button-approve-${entity.id}`}
+          className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all ${
+            entity.approved
+              ? "bg-green-500 border-green-500 text-white hover:bg-green-600"
+              : "border-muted-foreground/30 text-muted-foreground hover:border-green-500 hover:text-green-500"
+          }`}
+        >
+          {approveMutation.isPending
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            : <Check className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      {refineOpen && (
+        <div className="flex gap-2 items-start">
+          <Textarea
+            className="text-xs min-h-[52px] resize-none flex-1 bg-muted/30"
+            placeholder='e.g. "Add a gross_margin measure" or "Remove columns not related to payroll" or "Rename to match business glossary"'
+            value={prompt}
+            onChange={e => setPrompt(e.target.value)}
+            data-testid={`textarea-refine-${entity.id}`}
+          />
+          <Button
+            size="sm"
+            className="shrink-0 mt-0.5"
+            onClick={() => refineMutation.mutate()}
+            disabled={refineMutation.isPending || !prompt.trim()}
+            data-testid={`button-run-refine-${entity.id}`}
+          >
+            {refineMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Semantic Layer Detail View ─────────────────────────────────────────────────
 function SemanticLayerDetailView({
   layer,
@@ -768,7 +870,7 @@ function SemanticLayerDetailView({
                     <BarChart3 className="w-3.5 h-3.5" /> Fact Tables ({factTables.length})
                   </div>
                   {factTables.map((ft: any) => (
-                    <div key={ft.id} className="rounded-lg border bg-primary/5 border-primary/20 p-4" data-testid={`fact-table-${ft.entityName}`}>
+                    <div key={ft.id} className={`rounded-lg border p-4 transition-colors ${ft.approved ? "bg-green-500/5 border-green-500/30" : "bg-primary/5 border-primary/20"}`} data-testid={`fact-table-${ft.entityName}`}>
                       <div className="flex items-start gap-3">
                         <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center shrink-0">
                           <BarChart3 className="w-5 h-5 text-primary" />
@@ -806,6 +908,7 @@ function SemanticLayerDetailView({
                               ))}
                             </div>
                           )}
+                          <EntityHITLBar entity={ft} repoId={repo.id} layerId={layer.id} onUpdated={refetchEntities} />
                         </div>
                       </div>
                     </div>
@@ -829,7 +932,7 @@ function SemanticLayerDetailView({
                     <Layers className="w-3.5 h-3.5" /> Dimension Tables ({dimTables.length})
                   </div>
                   {dimTables.map((dim: any) => (
-                    <div key={dim.id} className="rounded-lg border bg-card p-3" data-testid={`dim-table-${dim.entityName}`}>
+                    <div key={dim.id} className={`rounded-lg border p-3 transition-colors ${dim.approved ? "bg-green-500/5 border-green-500/30" : "bg-card"}`} data-testid={`dim-table-${dim.entityName}`}>
                       <div className="flex items-start gap-2">
                         <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
                           <Layers className="w-4 h-4 text-muted-foreground" />
@@ -858,6 +961,7 @@ function SemanticLayerDetailView({
                               {dim.columns.length > 8 && <div className="text-[10px] text-muted-foreground/50 pt-1">+{dim.columns.length - 8} more attributes</div>}
                             </div>
                           )}
+                          <EntityHITLBar entity={dim} repoId={repo.id} layerId={layer.id} onUpdated={refetchEntities} />
                         </div>
                       </div>
                     </div>
