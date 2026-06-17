@@ -2694,10 +2694,14 @@ export default function DataRepositoriesPage() {
     <div className="flex h-[calc(100vh-64px)] overflow-hidden" data-testid="page-data-repositories">
       {/* ── Left Sidebar ───────────────────────────────────────────────────────── */}
       <div className="w-72 shrink-0 border-r flex flex-col overflow-hidden bg-muted/10">
-        <div className="p-4 border-b shrink-0">
+        <button
+          className="p-4 border-b shrink-0 w-full text-left hover:bg-muted/30 transition-colors"
+          onClick={() => setSelectedView(null)}
+          data-testid="button-data-repository-home"
+        >
           <h1 className="text-base font-bold tracking-tight">Data Repository</h1>
           <p className="text-xs text-muted-foreground mt-0.5">Sources · Schema · Semantic Layers</p>
-        </div>
+        </button>
 
         <div className="flex-1 overflow-y-auto">
           {/* ── DATA SOURCES section ────────────────────────────────────────────── */}
