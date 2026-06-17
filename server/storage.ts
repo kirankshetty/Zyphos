@@ -1,5 +1,5 @@
-import { eq, and, desc, asc, or, isNull, count } from "drizzle-orm";
-import { db } from "./db";
+import { eq, and, desc, asc, or, isNull, count, sql } from "drizzle-orm";
+import { db, pool } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
   companies, roles, platformUsers, userRoles, userHashcodes,
@@ -1653,18 +1653,52 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createDataSemanticLayer(data: InsertDataSemanticLayer): Promise<DataSemanticLayer> {
-    const [row] = await db.insert(dataSemanticLayers).values(data).returning();
-    return row;
+    const client = await pool.connect();
+    try {
+      const result = await client.query(
+        `INSERT INTO data_semantic_layers (repository_id, name, description, business_context, analytical_focus, status)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [data.repositoryId, data.name, data.description ?? null, data.businessContext ?? null, data.analyticalFocus ?? null, data.status ?? "draft"]
+      );
+      return result.rows[0] as DataSemanticLayer;
+    } finally {
+      client.release();
+    }
   }
 
   async updateDataSemanticLayer(id: string, data: Partial<InsertDataSemanticLayer>): Promise<DataSemanticLayer | undefined> {
-    const [row] = await db.update(dataSemanticLayers).set({ ...data, updatedAt: new Date() }).where(eq(dataSemanticLayers.id, id)).returning();
-    return row;
+    const sets: string[] = [];
+    const vals: any[] = [];
+    let idx = 1;
+    if (data.name !== undefined) { sets.push(`name = $${idx++}`); vals.push(data.name); }
+    if (data.description !== undefined) { sets.push(`description = $${idx++}`); vals.push(data.description); }
+    if (data.businessContext !== undefined) { sets.push(`business_context = $${idx++}`); vals.push(data.businessContext); }
+    if (data.analyticalFocus !== undefined) { sets.push(`analytical_focus = $${idx++}`); vals.push(data.analyticalFocus); }
+    if (data.status !== undefined) { sets.push(`status = $${idx++}`); vals.push(data.status); }
+    if ((data as any).errorMessage !== undefined) { sets.push(`error_message = $${idx++}`); vals.push((data as any).errorMessage); }
+    sets.push(`updated_at = NOW()`);
+    if (sets.length === 1) return this.getDataSemanticLayer(id);
+    vals.push(id);
+    const client = await pool.connect();
+    try {
+      const result = await client.query(
+        `UPDATE data_semantic_layers SET ${sets.join(", ")} WHERE id = $${idx} RETURNING *`,
+        vals
+      );
+      return result.rows[0] as DataSemanticLayer | undefined;
+    } finally {
+      client.release();
+    }
   }
 
   async deleteDataSemanticLayer(id: string): Promise<void> {
-    await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.layerId, id));
-    await db.delete(dataSemanticLayers).where(eq(dataSemanticLayers.id, id));
+    const client = await pool.connect();
+    try {
+      await client.query(`DELETE FROM data_semantic_entities WHERE layer_id = $1`, [id]);
+      await client.query(`DELETE FROM data_semantic_layers WHERE id = $1`, [id]);
+    } finally {
+      client.release();
+    }
   }
 }
 
