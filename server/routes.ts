@@ -10643,19 +10643,25 @@ Return JSON exactly:
   });
 
   app.post("/api/data-repositories/:id/semantic-layers", requireAdmin, async (req, res) => {
-    const companyId = await getSessionCompanyId(req);
-    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
-    const repo = await storage.getDataRepository(req.params.id);
-    if (!repo) return res.status(404).json({ message: "Not found" });
-    const layer = await storage.createDataSemanticLayer({
-      repositoryId: repo.id,
-      name: req.body.name || "Untitled Layer",
-      description: req.body.description || null,
-      businessContext: req.body.businessContext || null,
-      analyticalFocus: req.body.analyticalFocus || null,
-      status: "draft",
-    });
-    res.json(layer);
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      const repo = await storage.getDataRepository(req.params.id);
+      if (!repo) return res.status(404).json({ message: "Not found" });
+      const name = (req.body.name || "").trim() || "Untitled Layer";
+      const layer = await storage.createDataSemanticLayer({
+        repositoryId: repo.id,
+        name,
+        description: req.body.description || null,
+        businessContext: req.body.businessContext || null,
+        analyticalFocus: req.body.analyticalFocus || null,
+        status: "draft",
+      });
+      res.json(layer);
+    } catch (err: any) {
+      console.error("[semantic-layer create]", err);
+      res.status(500).json({ message: err?.message || "Failed to create semantic layer" });
+    }
   });
 
   app.put("/api/data-repositories/:id/semantic-layers/:layerId", requireAdmin, async (req, res) => {

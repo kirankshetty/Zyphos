@@ -451,7 +451,8 @@ function AddSemanticLayerDialog({
 
   useEffect(() => {
     if (open) setForm({ name: "", description: "", analyticalFocus: "", repositoryId: defaultRepoId || repos[0]?.id || "" });
-  }, [open, defaultRepoId, repos]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultRepoId]); // intentionally omit repos — prevents mid-fill resets when query refetches
 
   const createMutation = useMutation({
     mutationFn: async () => {
