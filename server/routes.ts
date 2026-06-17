@@ -10205,6 +10205,11 @@ Example for payroll objective: ["PayRun","PayRunDetails","PaySlipView","PayGroup
         selectedNames = eligibleSchemas.map((s: any) => s.tableName);
       }
 
+      // Resolve destination type early — needed for the table cap below.
+      // (The full destType block below re-uses these values for syntax rules.)
+      const _earlyDestType = (lake.destinationDbType || "postgresql").toLowerCase();
+      const isMssqlDest = _earlyDestType === "mssql" || _earlyDestType === "sqlserver" || _earlyDestType === "sql_server";
+
       // Hard cap on tables — MSSQL T-SQL syntax (IF OBJECT_ID/BEGIN/END/GO) is ~3× more verbose
       // than PostgreSQL, so it hits the 8192-token output limit much sooner.
       const MAX_DDL_TABLES = isMssqlDest ? 12 : 35;
@@ -10252,8 +10257,8 @@ Your DDL MUST implement the above star schema structure. Each fact/dimension ent
       }
 
       // Build destination-specific syntax rules
-      const destType = (lake.destinationDbType || "postgresql").toLowerCase();
-      const isMssqlDest = destType === "mssql" || destType === "sqlserver" || destType === "sql_server";
+      const destType = _earlyDestType; // already computed above for table cap
+      // isMssqlDest already declared above — do not redeclare
       const isMongoDb = destType === "mongodb" || destType === "mongo";
 
       let ddl = "";

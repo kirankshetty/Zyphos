@@ -891,6 +891,7 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
                 const directDeploy = ["postgresql", "postgres", "mssql", "sqlserver", "sql_server", "mongodb"].includes((lake.destinationDbType || "postgresql").toLowerCase());
                 const isDeployBusy = deployMutation.isPending
                   || generateDDLMutation.isPending
+                  || lake.status === "generating"
                   || lake.status === "constructing"
                   || lake.status === "syncing";
                 if (directDeploy) {
