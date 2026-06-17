@@ -11786,7 +11786,7 @@ Return ONLY raw JSON, no markdown:
     const companyId = await getSessionCompanyId(req);
     const userId = req.session.userId;
     if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
-    const history = await storage.getDataInsightHistory(companyId, userId, 3);
+    const history = await storage.getDataInsightHistory(companyId, userId, 20);
     res.json(history);
   });
 
@@ -11796,6 +11796,146 @@ Return ONLY raw JSON, no markdown:
     await storage.deleteDataInsightQuery(req.params.id, companyId);
     res.json({ ok: true });
   });
+
+  // ── Insight Report Schedules ──────────────────────────────────────────────────
+
+  // Ensure table exists at startup
+  try {
+    await (await import("./db")).pool.query(`
+      CREATE TABLE IF NOT EXISTS insight_report_schedules (
+        id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
+        company_id VARCHAR NOT NULL,
+        user_id VARCHAR NOT NULL,
+        query_id VARCHAR NOT NULL,
+        name VARCHAR NOT NULL,
+        frequency VARCHAR NOT NULL DEFAULT 'weekly',
+        recipients JSONB NOT NULL DEFAULT '[]',
+        status VARCHAR NOT NULL DEFAULT 'active',
+        last_run_at TIMESTAMP,
+        next_run_at TIMESTAMP,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+  } catch (_) { /* table may already exist */ }
+
+  function computeNextRunAt(frequency: string): Date {
+    const now = new Date();
+    if (frequency === "daily") return new Date(now.getTime() + 86_400_000);
+    if (frequency === "monthly") return new Date(now.getTime() + 30 * 86_400_000);
+    return new Date(now.getTime() + 7 * 86_400_000); // weekly default
+  }
+
+  async function sendInsightReportEmail(recipients: string[], name: string, record: any) {
+    try {
+      const configs = await storage.getEmailConfigs();
+      if (!configs.length) { console.log("[insight-scheduler] no email config found, skipping send"); return; }
+      const cfg = configs[0];
+      const nodemailer = await import("nodemailer");
+      const transporter = (nodemailer as any).createTransport({
+        host: cfg.host,
+        port: cfg.port || 587,
+        secure: cfg.secure ?? false,
+        auth: { user: cfg.username, pass: cfg.password },
+      });
+      const cards: any[] = (record.resultCards as any[]) || [];
+      const analysis = (record.resultData as any)?.analysis || {};
+      const tableData: any[] = analysis.tableData || [];
+      const rows = tableData.slice(0, 10);
+      const cols = rows.length ? Object.keys(rows[0]) : [];
+      const cardsHtml = cards.map((c: any) => `
+        <td style="padding:12px 16px;background:#1e293b;border-radius:8px;text-align:center;min-width:120px">
+          <div style="color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:1px">${c.title}</div>
+          <div style="color:#f1f5f9;font-size:22px;font-weight:700;margin-top:4px">${c.value}</div>
+          ${c.detail ? `<div style="color:#64748b;font-size:11px;margin-top:2px">${c.detail}</div>` : ""}
+        </td>`).join("");
+      const tableRowsHtml = rows.map((r: any) => `<tr>${cols.map(c => `<td style="padding:8px 12px;border-bottom:1px solid #334155;color:#cbd5e1;font-size:12px">${r[c] ?? ""}</td>`).join("")}</tr>`).join("");
+      const tableHtml = cols.length ? `
+        <h3 style="color:#e2e8f0;margin:24px 0 12px">Data Preview</h3>
+        <table style="width:100%;border-collapse:collapse;font-family:monospace">
+          <thead><tr>${cols.map(c => `<th style="padding:8px 12px;text-align:left;background:#0f172a;color:#94a3b8;font-size:11px;text-transform:uppercase">${c}</th>`).join("")}</tr></thead>
+          <tbody>${tableRowsHtml}</tbody>
+        </table>` : "";
+      await transporter.sendMail({
+        from: cfg.fromEmail || cfg.username,
+        to: recipients.join(", "),
+        subject: `📊 ${name} — Zyphos Insight Report`,
+        html: `
+          <div style="background:#0f172a;color:#f1f5f9;padding:32px;font-family:Inter,sans-serif;max-width:800px;margin:0 auto;border-radius:12px">
+            <h2 style="color:#6366f1;margin:0 0 8px">Zyphos Insight Report</h2>
+            <p style="color:#94a3b8;margin:0 0 4px;font-size:13px">${name}</p>
+            <p style="color:#475569;margin:0 0 24px;font-size:11px">Query: ${record.prompt}</p>
+            ${record.resultSummary ? `<p style="color:#e2e8f0;line-height:1.6;margin-bottom:24px">${record.resultSummary}</p>` : ""}
+            ${cards.length ? `<table style="border-collapse:separate;border-spacing:12px 0;margin-bottom:24px"><tr>${cardsHtml}</tr></table>` : ""}
+            ${tableHtml}
+            <hr style="border:none;border-top:1px solid #1e293b;margin:24px 0">
+            <p style="color:#475569;font-size:11px;text-align:center">Sent by Zyphos HRMS · ${new Date().toLocaleDateString()}</p>
+          </div>`,
+      });
+      console.log(`[insight-scheduler] email sent for schedule "${name}" to ${recipients.length} recipient(s)`);
+    } catch (emailErr) {
+      console.error("[insight-scheduler] email send failed:", emailErr);
+    }
+  }
+
+  app.get("/api/insight-schedules", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      const schedules = await storage.getInsightReportSchedules(companyId);
+      res.json(schedules);
+    } catch (err) {
+      console.error("[insight-schedules] GET error:", err);
+      res.status(500).json({ error: "Failed to fetch schedules" });
+    }
+  });
+
+  app.post("/api/insight-schedules", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      const userId = req.session.userId;
+      if (!companyId || !userId) return res.status(401).json({ error: "Unauthorized" });
+      const { queryId, name, frequency = "weekly", recipients = [] } = req.body;
+      if (!queryId || !name) return res.status(400).json({ error: "queryId and name are required" });
+      const nextRunAt = computeNextRunAt(frequency);
+      const schedule = await storage.createInsightReportSchedule({
+        companyId, userId, queryId, name, frequency, recipients, status: "active", nextRunAt,
+      });
+      res.json(schedule);
+    } catch (err) {
+      console.error("[insight-schedules] POST error:", err);
+      res.status(500).json({ error: "Failed to create schedule" });
+    }
+  });
+
+  app.delete("/api/insight-schedules/:id", requireAdmin, async (req, res) => {
+    try {
+      const companyId = await getSessionCompanyId(req);
+      if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+      await storage.deleteInsightReportSchedule(req.params.id, companyId);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error("[insight-schedules] DELETE error:", err);
+      res.status(500).json({ error: "Failed to delete schedule" });
+    }
+  });
+
+  // Background: check due schedules every 15 minutes
+  setInterval(async () => {
+    try {
+      const dueSched = await storage.getDueInsightSchedules();
+      for (const sched of dueSched) {
+        if (!sched.recipients || !(sched.recipients as string[]).length) continue;
+        const record = await storage.getDataInsightQueryById(sched.queryId);
+        if (record) {
+          await sendInsightReportEmail(sched.recipients as string[], sched.name, record);
+        }
+        const nextRunAt = computeNextRunAt(sched.frequency);
+        await storage.updateInsightReportSchedule(sched.id, { lastRunAt: new Date() as any, nextRunAt } as any);
+      }
+    } catch (err) {
+      console.error("[insight-scheduler] tick error:", err);
+    }
+  }, 15 * 60 * 1000).unref();
 
   // ── Helper: call either Anthropic or OpenAI for data-insights prompts ─────────
   async function callInsightLLM(model: string, system: string, userMessage: string, maxTokens = 4096): Promise<string> {

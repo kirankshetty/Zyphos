@@ -1,4 +1,4 @@
-import { eq, and, desc, asc, or, isNull, count, sql } from "drizzle-orm";
+import { eq, and, desc, asc, or, isNull, count, sql, lte } from "drizzle-orm";
 import { db, pool } from "./db";
 import {
   users, employees, leaveRequests, attendance, jobPostings, payrollRecords,
@@ -11,12 +11,13 @@ import {
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
   customApps,
-  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, dataSemanticEntities, dataSemanticLayers,
+  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, insightReportSchedules, dataSemanticEntities, dataSemanticLayers,
   type DataRepository, type InsertDataRepository,
   type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
   type DataLake, type InsertDataLake,
   type DataLakeSyncSchedule, type InsertDataLakeSyncSchedule,
   type DataInsightQuery, type InsertDataInsightQuery,
+  type InsightReportSchedule, type InsertInsightReportSchedule,
   type DataSemanticEntity, type InsertDataSemanticEntity,
   type DataSemanticLayer, type InsertDataSemanticLayer,
   type PricingConfig, type InsertPricingConfig,
@@ -1611,6 +1612,44 @@ export class DatabaseStorage implements IStorage {
     await db.delete(dataInsightQueries).where(
       and(eq(dataInsightQueries.id, id), eq(dataInsightQueries.companyId, companyId))
     );
+  }
+
+  async getDataInsightQueryById(id: string): Promise<DataInsightQuery | undefined> {
+    const [row] = await db.select().from(dataInsightQueries).where(eq(dataInsightQueries.id, id));
+    return row;
+  }
+
+  // ── Insight Report Schedules ───────────────────────────────────────────────
+
+  async getInsightReportSchedules(companyId: string): Promise<InsightReportSchedule[]> {
+    return db.select().from(insightReportSchedules)
+      .where(eq(insightReportSchedules.companyId, companyId))
+      .orderBy(desc(insightReportSchedules.createdAt));
+  }
+
+  async createInsightReportSchedule(data: InsertInsightReportSchedule): Promise<InsightReportSchedule> {
+    const [row] = await db.insert(insightReportSchedules).values(data).returning();
+    return row;
+  }
+
+  async updateInsightReportSchedule(id: string, data: Partial<InsertInsightReportSchedule>): Promise<InsightReportSchedule | undefined> {
+    const [row] = await db.update(insightReportSchedules).set(data as any).where(eq(insightReportSchedules.id, id)).returning();
+    return row;
+  }
+
+  async deleteInsightReportSchedule(id: string, companyId: string): Promise<void> {
+    await db.delete(insightReportSchedules).where(
+      and(eq(insightReportSchedules.id, id), eq(insightReportSchedules.companyId, companyId))
+    );
+  }
+
+  async getDueInsightSchedules(): Promise<InsightReportSchedule[]> {
+    const now = new Date();
+    return db.select().from(insightReportSchedules)
+      .where(and(
+        eq(insightReportSchedules.status, "active"),
+        lte(insightReportSchedules.nextRunAt, now),
+      ));
   }
 
   // ── Data Semantic Entities ─────────────────────────────────────────────────

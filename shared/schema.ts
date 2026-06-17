@@ -1006,6 +1006,23 @@ export const insertDataInsightQuerySchema = createInsertSchema(dataInsightQuerie
 export type InsertDataInsightQuery = z.infer<typeof insertDataInsightQuerySchema>;
 export type DataInsightQuery = typeof dataInsightQueries.$inferSelect;
 
+export const insightReportSchedules = pgTable("insight_report_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  queryId: varchar("query_id").notNull(),
+  name: varchar("name").notNull(),
+  frequency: varchar("frequency").notNull().default("weekly"),
+  recipients: jsonb("recipients").$type<string[]>().default([]),
+  status: varchar("status").notNull().default("active"),
+  lastRunAt: timestamp("last_run_at"),
+  nextRunAt: timestamp("next_run_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertInsightReportScheduleSchema = createInsertSchema(insightReportSchedules).omit({ id: true, createdAt: true, lastRunAt: true });
+export type InsertInsightReportSchedule = z.infer<typeof insertInsightReportScheduleSchema>;
+export type InsightReportSchedule = typeof insightReportSchedules.$inferSelect;
+
 export const dataSemanticEntities = pgTable("data_semantic_entities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   repositoryId: varchar("repository_id").notNull(),
