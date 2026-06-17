@@ -66,6 +66,20 @@ export async function runDataLakeEnhancementMigration(): Promise<void> {
         UNIQUE(lake_id, source_table)
       );
     `);
+    // Startup cleanup — any "running" run older than 10 minutes was killed by a server restart.
+    // Mark them failed so the UI doesn't show a perpetual "Deploy in progress…" banner.
+    const staleResult = await client.query(`
+      UPDATE data_lake_pipeline_runs
+         SET status = 'failed',
+             error_message = 'Deploy was interrupted — the server restarted while this job was in progress.',
+             completed_at  = NOW(),
+             duration_ms   = FLOOR(EXTRACT(EPOCH FROM (NOW() - started_at)) * 1000)
+       WHERE status = 'running'
+         AND started_at < NOW() - INTERVAL '10 minutes'
+    `);
+    if ((staleResult.rowCount ?? 0) > 0) {
+      console.log(`[data-lake-migration] Marked ${staleResult.rowCount} stale running pipeline run(s) as failed.`);
+    }
     console.log("[data-lake-migration] Enhancement tables ensured.");
   } catch (err: any) {
     console.error("[data-lake-migration] Error:", err?.message);
