@@ -66,6 +66,21 @@ type PipelineRun = {
   rows_quarantined: number; duration_ms: number | null; error_message: string | null;
   started_at: string; completed_at: string | null;
 };
+type SilverRule = {
+  id: string; source_bronze_table: string; destination_silver_table: string;
+  rules: Array<{ rule_type: string; column: string; description?: string }>;
+  rule_count: number;
+  generated_by: string; status: string; updated_at: string;
+};
+type GoldDefinition = {
+  id: string; gold_table: string; gold_type: string; description: string;
+  source_silver_tables: string[]; status: string; last_refreshed_at: string | null;
+};
+type MedallionStatus = {
+  silverRules: SilverRule[];
+  goldDefinitions: GoldDefinition[];
+  recentRuns: PipelineRun[];
+};
 type QualityRule = {
   id: string; rule_name: string; table_pattern: string; rule_type: string;
   field_name: string; min_value: string | null; max_value: string | null;
@@ -121,6 +136,18 @@ function LakePipelineDashboard({ lake }: { lake: DataLake }) {
     refetchInterval: isActive ? 4000 : false,
     staleTime: 0,
   });
+
+  const { data: medallion, refetch: refetchMedallion } = useQuery<MedallionStatus>({
+    queryKey: ["/api/data-lakes", lake.id, "medallion-status"],
+    queryFn: async () => {
+      const r = await fetch(`/api/data-lakes/${lake.id}/medallion-status`, { credentials: "include" });
+      return r.json();
+    },
+    refetchInterval: isActive ? 5000 : false,
+    staleTime: 0,
+  });
+
+  useEffect(() => { if (!isActive) refetchMedallion(); }, [lake.status]);
 
   const { data: qualityRules = [], refetch: refetchRules } = useQuery<QualityRule[]>({
     queryKey: ["/api/data-lakes", lake.id, "quality-rules"],
@@ -238,14 +265,84 @@ function LakePipelineDashboard({ lake }: { lake: DataLake }) {
             </div>
           </div>
 
-          {/* Layer architecture badge */}
-          <div className="flex items-center gap-1.5 text-[10px] flex-wrap">
-            <span className="px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-700/40 text-amber-400 font-mono font-medium">bronze_</span>
-            <span className="text-muted-foreground">→</span>
-            <span className="px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-600/40 text-slate-300 font-mono font-medium">silver_</span>
-            <span className="text-muted-foreground">→</span>
-            <span className="px-1.5 py-0.5 rounded bg-yellow-950/50 border border-yellow-700/40 text-yellow-400 font-mono font-medium">gold_</span>
-            <span className="text-muted-foreground">layered architecture</span>
+          {/* Medallion architecture status */}
+          <div className="rounded-lg border bg-muted/5 p-3 space-y-2">
+            <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Medallion Architecture</div>
+            {/* Bronze */}
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-700/40 text-amber-400 font-mono font-medium text-[10px] shrink-0">Bronze</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[10px] text-muted-foreground">Raw source data — copied as-is with column aliasing</div>
+                {lake.tableMapping && Array.isArray((lake as any).tableMapping) && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {[...new Set(((lake as any).tableMapping as Array<{destinationTable: string}>).map(m => m.destinationTable))].map(t => (
+                      <span key={t} className="font-mono text-[9px] px-1 py-0.5 rounded bg-amber-950/30 text-amber-400 border border-amber-800/30">{t}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0 mt-0.5" />
+            </div>
+
+            <div className="border-l-2 border-muted/30 ml-3 pl-2">
+              <span className="text-[9px] text-muted-foreground">Auto-transforms after every sync ↓</span>
+            </div>
+
+            {/* Silver */}
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-600/40 text-slate-300 font-mono font-medium text-[10px] shrink-0">Silver</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[10px] text-muted-foreground">
+                  {medallion?.silverRules?.length
+                    ? `${medallion.silverRules.length} table(s) — AI-generated cleaning rules`
+                    : "Cleaning rules generated on first sync"}
+                </div>
+                {(medallion?.silverRules?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {medallion!.silverRules.map(sr => (
+                      <span key={sr.source_bronze_table} className="font-mono text-[9px] px-1 py-0.5 rounded bg-slate-800/40 text-slate-300 border border-slate-600/30" title={`${sr.rule_count ?? sr.rules?.length ?? 0} rules`}>
+                        {sr.destination_silver_table} ({sr.rule_count ?? sr.rules?.length ?? 0} rules)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {(medallion?.silverRules?.length ?? 0) > 0
+                ? <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0 mt-0.5" />
+                : <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />}
+            </div>
+
+            <div className="border-l-2 border-muted/30 ml-3 pl-2">
+              <span className="text-[9px] text-muted-foreground">Joins + aggregations ↓</span>
+            </div>
+
+            {/* Gold */}
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 px-1.5 py-0.5 rounded bg-yellow-950/50 border border-yellow-700/40 text-yellow-400 font-mono font-medium text-[10px] shrink-0">Gold</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[10px] text-muted-foreground">
+                  {medallion?.goldDefinitions?.length
+                    ? `${medallion.goldDefinitions.length} output(s) — business-ready views & tables`
+                    : "Gold outputs generated on first sync"}
+                </div>
+                {(medallion?.goldDefinitions?.length ?? 0) > 0 && (
+                  <div className="space-y-1 mt-1">
+                    {medallion!.goldDefinitions.map(gd => (
+                      <div key={gd.id} className="flex items-center gap-1.5">
+                        <span className="font-mono text-[9px] px-1 py-0.5 rounded bg-yellow-950/30 text-yellow-400 border border-yellow-800/30">{gd.gold_table}</span>
+                        <span className="text-[9px] text-muted-foreground capitalize">{gd.gold_type}</span>
+                        {gd.last_refreshed_at && (
+                          <span className="text-[9px] text-muted-foreground">· {new Date(gd.last_refreshed_at).toLocaleTimeString()}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {(medallion?.goldDefinitions?.length ?? 0) > 0
+                ? <CheckCircle2 className="w-3.5 h-3.5 text-green-500 shrink-0 mt-0.5" />
+                : <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />}
+            </div>
           </div>
 
           {/* Recent runs */}

@@ -34,6 +34,9 @@ import {
   completePipelineRun,
   upsertWatermark,
   recordQuarantineViolation,
+  runSilverGoldPipeline,
+  generateGoldDefinitions,
+  generateSilverRules,
 } from "./dataLakeEnhancement";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
@@ -10613,6 +10616,41 @@ ${schemaText}`,
           }
         }
         console.log(`[sync-now] Lake ${lake.id} sync done — ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped, ${result.errors.length} errors`);
+
+        // ── Silver → Gold pipeline (auto-runs after every successful Bronze sync) ──
+        if (success && isMssql) {
+          // First time: generate Silver rules (if none exist) then Gold defs
+          const existingSr = await pool.query(
+            `SELECT id, rules FROM data_lake_silver_rules WHERE lake_id=$1`, [lake.id],
+          );
+          // Regenerate if no rules exist OR all saved rules arrays are empty
+          const needsSilverGen = existingSr.rows.length === 0 ||
+            existingSr.rows.every(r => !r.rules || (Array.isArray(r.rules) && r.rules.length === 0));
+          if (needsSilverGen) {
+            // Auto-generate silver rules for each unique destination bronze table
+            const bronzeTables = [...new Set(tableMapping.map(m => m.destinationTable).filter(Boolean))];
+            console.log(`[sync-now] generating silver rules for ${bronzeTables.length} bronze table(s)`);
+            for (const bt of bronzeTables) {
+              await generateSilverRules(lake.id, syncCompanyId, bt).catch((e: any) => {
+                console.warn(`[sync-now] silver rule generation failed for ${bt}:`, e?.message);
+              });
+            }
+
+            // Auto-generate gold definitions (always after silver)
+            await generateGoldDefinitions(lake.id, syncCompanyId, [
+              "Active employees only",
+              "Star schema",
+            ]).catch(() => {});
+          }
+
+          // Run the Silver → Gold pipeline
+          const sgResult = await runSilverGoldPipeline(lake.id, syncCompanyId, syncRunId).catch(() => ({ silver: [], gold: [] }));
+          const sgSilver = sgResult.silver.filter(s => s.status === "completed").length;
+          const sgGold = sgResult.gold.filter(g => g.status === "completed").length;
+          if (sgSilver > 0 || sgGold > 0) {
+            console.log(`[sync-now] Silver/Gold — ${sgSilver} silver table(s), ${sgGold} gold table(s) refreshed`);
+          }
+        }
 
         // ── Quality rules enforcement ──────────────────────────────────────────
         let quarantineCount = 0;
