@@ -27,6 +27,14 @@ import {
   users, resourceAccessMappings, roles,
 } from "@shared/schema";
 import { pool, db } from "./db";
+import {
+  runDataLakeEnhancementMigration,
+  registerDataLakeEnhancementRoutes,
+  createPipelineRun,
+  completePipelineRun,
+  upsertWatermark,
+  recordQuarantineViolation,
+} from "./dataLakeEnhancement";
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
 import { executeOrchestration } from "./orchestration-runner";
@@ -723,6 +731,7 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  await runDataLakeEnhancementMigration();
   const PgSession = connectPgSimple(session);
 
   // Trust Replit's reverse proxy so that secure cookies work correctly in production.
@@ -10298,20 +10307,35 @@ ${schemaText}`,
         const ddlResp = await anthropic.messages.create({
           model: "claude-opus-4-7",
           max_tokens: 8192,
-          system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema.
+          system: `You are a data warehouse architect. Generate DDL SQL scripts to create a data lake destination schema using a three-layer Bronze → Silver → Gold architecture.
 DESTINATION DATABASE: ${lake.destinationDbType || "postgresql"} — you MUST use ONLY the syntax rules for this database. Ignore the source database's type completely; the source is just data, not the target.
 
 ${syntaxRules}
 
-${hasStarSchema ? "IMPORTANT: A star schema design has been provided below. Use it as the PRIMARY blueprint for your DDL — implement its fact and dimension tables first, then supplement with any additional tables from the source schemas that match the objective." : ""}
+${hasStarSchema ? "IMPORTANT: A star schema design has been provided below. Use it as the PRIMARY blueprint for your DDL — implement its fact/dimension tables across all three layers." : ""}
 
-General DDL Guidelines:
-- Prefix all destination tables with "dl_" unless the prompt says otherwise
-- Add analytics-friendly columns: inserted_at (timestamp default now), source_system (string)
-- Use CREATE TABLE IF NOT EXISTS (PostgreSQL) or the sys.tables check (SQL Server)
-- Add useful indexes for common analytics queries (date columns, foreign keys)
-- For fact tables: add foreign key references to dimension tables (dl_ prefixed)
-- Return ONLY the SQL DDL script — no prose, no markdown fences, no explanatory comments`,
+LAYERED ARCHITECTURE — Generate ALL THREE layers in order:
+
+BRONZE LAYER (prefix: bronze_) — Raw ingested data:
+- Mirror source columns exactly; all columns nullable
+- Add: _ingested_at TIMESTAMPTZ DEFAULT NOW(), _source_system TEXT
+- These tables are the direct sync targets
+- One bronze table per source table (e.g. bronze_employees, bronze_payroll_runs)
+
+SILVER LAYER (prefix: silver_) — Cleaned and typed data:
+- Apply NOT NULL on primary key and business-critical fields
+- Standardise types: BIGINT for IDs, TIMESTAMPTZ for dates, BOOLEAN for flags
+- Add: _cleaned_at TIMESTAMPTZ DEFAULT NOW()
+- Add useful unique and non-null constraints
+
+GOLD LAYER (prefix: gold_) — Pre-aggregated HR analytics:
+- CREATE TABLE (not VIEW) for maximum query performance
+- Focus: headcount by dept/month, payroll totals, attrition rate, leave balance summaries
+- Add: _computed_at TIMESTAMPTZ DEFAULT NOW()
+- Example: gold_headcount_monthly, gold_payroll_summary, gold_attrition_trend
+
+Generate bronze_ first, then silver_, then gold_. Add indexes on date columns and foreign keys for each layer.
+Return ONLY the SQL DDL — no prose, no markdown fences, no explanatory comments.`,
           messages: [
             {
               role: "user",
@@ -10328,7 +10352,7 @@ ${schemaText}`,
 
       const rawMapping = capped.map((s: any) => ({
         sourceTable: s.tableName,
-        destinationTable: `dl_${s.tableName}`,
+        destinationTable: `bronze_${s.tableName.toLowerCase()}`,
         columns: (s.columns as any[]).map((c: any) => c.name),
       }));
       // Deduplicate by destinationTable before saving — prevents doubles if generate-ddl is called multiple times
@@ -10402,8 +10426,10 @@ ${schemaText}`,
 
     // Mark as constructing and respond immediately — the actual deploy runs in the background.
     // This prevents the browser from timing out on large datasets and retrying, which causes duplicate inserts.
+    const deployCompanyId = (req.session as any).companyId ?? (lake as any).companyId ?? "";
+    const deployRunId = await createPipelineRun(lake.id, deployCompanyId, "deploy", lake.name ?? "").catch(() => "");
     await storage.updateDataLake(lake.id, { status: "constructing", errorMessage: null });
-    res.json({ success: true, async: true, message: "Deploy started. Check the lake status for progress." });
+    res.json({ success: true, async: true, message: "Deploy started. Check the lake status for progress.", pipelineRunId: deployRunId });
 
     // Run deploy asynchronously — must not throw unhandled rejections
     (async () => {
@@ -10423,7 +10449,9 @@ ${schemaText}`,
         } else {
           await queryExternalDb(cfg, lake.ddlScript);
         }
+        const tableCount = ((lake as any).tableMapping as any[] || []).length;
         await storage.updateDataLake(lake.id, { status: "active" });
+        await completePipelineRun(deployRunId, "completed", tableCount, 0, 0).catch(() => {});
         console.log(`[construct] Lake ${lake.id} deployed successfully`);
       } catch (err: any) {
         let msg = err?.message || String(err);
@@ -10434,6 +10462,7 @@ ${schemaText}`,
         }
         console.error("[construct] Deploy error:", msg);
         await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg }).catch(() => {});
+        await completePipelineRun(deployRunId, "failed", 0, 0, 0, msg).catch(() => {});
       }
     })();
   });
@@ -10464,8 +10493,11 @@ ${schemaText}`,
     const tableMapping = ((lake as any).tableMapping as Array<{ sourceTable: string; destinationTable: string; columns: string[] }>) || [];
 
     // Respond immediately — run sync in background to avoid HTTP timeout on large datasets
+    const syncCompanyId = (req.session as any).companyId ?? (lake as any).companyId ?? "";
+    const syncMode = (req.body?.syncMode as string) || "full";
+    const syncRunId = await createPipelineRun(lake.id, syncCompanyId, "manual", lake.name ?? "").catch(() => "");
     await storage.updateDataLake(lake.id, { status: "syncing", errorMessage: null });
-    res.json({ success: true, async: true, message: "Sync started. Check the lake status for progress." });
+    res.json({ success: true, async: true, message: "Sync started. Check the lake status for progress.", pipelineRunId: syncRunId });
 
     (async () => {
       try {
@@ -10478,10 +10510,67 @@ ${schemaText}`,
           status: success ? "active" : "error",
         });
         console.log(`[sync-now] Lake ${lake.id} sync done — ${result.tablesSynced} loaded, ${result.tablesSkipped} skipped, ${result.errors.length} errors`);
+
+        // ── Quality rules enforcement ──────────────────────────────────────────
+        let quarantineCount = 0;
+        const isPgDest = !isMssql && !isMongo;
+        if (isPgDest && success) {
+          try {
+            const rulesResult = await pool.query(
+              `SELECT * FROM data_quality_rules WHERE lake_id=$1 AND is_enabled=true`,
+              [lake.id],
+            );
+            for (const rule of rulesResult.rows) {
+              for (const mapping of tableMapping) {
+                const tbl = mapping.destinationTable;
+                const pattern = rule.table_pattern as string;
+                if (pattern !== "*" && pattern !== tbl) continue;
+                let checkSql = "";
+                if (rule.rule_type === "not_null") {
+                  checkSql = `SELECT COUNT(*) AS cnt FROM "${tbl}" WHERE "${rule.field_name}" IS NULL`;
+                } else if (rule.rule_type === "range") {
+                  const conds: string[] = [];
+                  if (rule.min_value != null) conds.push(`"${rule.field_name}" < ${rule.min_value}`);
+                  if (rule.max_value != null) conds.push(`"${rule.field_name}" > ${rule.max_value}`);
+                  if (conds.length > 0) checkSql = `SELECT COUNT(*) AS cnt FROM "${tbl}" WHERE ${conds.join(" OR ")}`;
+                } else if (rule.rule_type === "no_duplicates") {
+                  checkSql = `SELECT COUNT(*) - COUNT(DISTINCT "${rule.field_name}") AS cnt FROM "${tbl}"`;
+                }
+                if (!checkSql) continue;
+                try {
+                  const rows = await queryExternalDb(cfg, checkSql);
+                  const cnt = parseInt(rows[0]?.cnt ?? "0", 10);
+                  if (cnt > 0) {
+                    quarantineCount += cnt;
+                    await recordQuarantineViolation(lake.id, syncCompanyId, syncRunId, tbl, rule.id, rule.rule_name, rule.rule_type, rule.field_name, cnt).catch(() => {});
+                  }
+                } catch { /* skip per-table check errors silently */ }
+              }
+            }
+          } catch (qErr: any) {
+            console.error("[sync-now] quality check error:", qErr?.message);
+          }
+        }
+
+        // ── Watermark update ───────────────────────────────────────────────────
+        const watermarkTs = new Date().toISOString();
+        for (const mapping of tableMapping) {
+          await upsertWatermark(lake.id, syncCompanyId, mapping.sourceTable, "updated_at", watermarkTs, result.tablesSynced).catch(() => {});
+        }
+
+        await completePipelineRun(
+          syncRunId,
+          success ? (quarantineCount > 0 ? "partial" : "completed") : "failed",
+          result.tablesSynced,
+          result.tablesSynced,
+          quarantineCount,
+          success ? undefined : result.errors.join("\n"),
+        ).catch(() => {});
       } catch (err: any) {
         const msg = err?.message || String(err);
         console.error("[sync-now] error:", msg);
         await storage.updateDataLake(lake.id, { errorMessage: msg, status: "error" }).catch(() => {});
+        await completePipelineRun(syncRunId, "failed", 0, 0, 0, msg).catch(() => {});
       }
     })();
   });
@@ -12253,6 +12342,8 @@ Rules:
       executionTimeMs,
     });
   });
+
+  registerDataLakeEnhancementRoutes(app, requireAdmin);
 
   return httpServer;
 }

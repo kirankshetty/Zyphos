@@ -6,6 +6,7 @@ import {
   Layers, Plus, Loader2, Wand2, Play, Copy, Check, CalendarClock,
   Database, Sparkles, ChevronDown, ChevronRight, Trash2, Eye, EyeOff,
   AlertCircle, CheckCircle2, Clock, RefreshCw, Zap, Pencil, Info,
+  BarChart2, Shield, ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -58,17 +59,95 @@ function statusBadge(status: string) {
   return <Badge variant={s.variant} className="text-[10px]">{s.label}</Badge>;
 }
 
-// ── Sync Scheduler (inline, per lake) ──────────────────────────────────────
-function LakeSyncSection({ lake }: { lake: DataLake }) {
+// ── Enhancement types ─────────────────────────────────────────────────────────
+type PipelineRun = {
+  id: string; trigger_type: string; layer: string; status: string;
+  source_name: string | null; tables_synced: number; rows_ingested: number;
+  rows_quarantined: number; duration_ms: number | null; error_message: string | null;
+  started_at: string; completed_at: string | null;
+};
+type QualityRule = {
+  id: string; rule_name: string; table_pattern: string; rule_type: string;
+  field_name: string; min_value: string | null; max_value: string | null;
+  is_enabled: boolean; created_at: string;
+};
+type Watermark = {
+  id: string; source_table: string; watermark_column: string; last_value: string | null;
+  rows_at_last_sync: number; updated_at: string;
+};
+type QuarantineSummary = {
+  destination_table: string; rule_name: string; rule_type: string;
+  total_violations: number; last_quarantined: string;
+};
+
+function runStatusBadge(status: string) {
+  if (status === "completed") return <Badge variant="default" className="text-[9px] bg-green-600 hover:bg-green-600">Completed</Badge>;
+  if (status === "running") return <Badge variant="secondary" className="text-[9px]">Running…</Badge>;
+  if (status === "partial") return <Badge variant="outline" className="text-[9px] border-yellow-500 text-yellow-600">Partial</Badge>;
+  if (status === "failed") return <Badge variant="destructive" className="text-[9px]">Failed</Badge>;
+  return <Badge variant="outline" className="text-[9px]">{status}</Badge>;
+}
+
+function fmtDur(ms: number | null) {
+  if (!ms) return "–";
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`;
+}
+
+function nextRunCountdown(nextRunAt: string | null) {
+  if (!nextRunAt) return "–";
+  const diff = new Date(nextRunAt).getTime() - Date.now();
+  if (diff <= 0) return "Overdue";
+  const h = Math.floor(diff / 3_600_000);
+  const m = Math.floor((diff % 3_600_000) / 60_000);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return "<1m";
+}
+
+// ── Pipeline Dashboard ────────────────────────────────────────────────────────
+function LakePipelineDashboard({ lake }: { lake: DataLake }) {
   const { toast } = useToast();
-  const [form, setForm] = useState({
-    frequency: "daily",
-    syncMode: "incremental",
-    isActive: false,
-    startTime: "00:00",
-    startDate: "",
+  const [tab, setTab] = useState<"pipeline" | "quality" | "schedule">("pipeline");
+  const isActive = lake.status === "syncing" || lake.status === "constructing";
+
+  const { data: runs = [], refetch: refetchRuns } = useQuery<PipelineRun[]>({
+    queryKey: ["/api/data-lakes", lake.id, "pipeline-runs"],
+    queryFn: async () => {
+      const r = await fetch(`/api/data-lakes/${lake.id}/pipeline-runs`, { credentials: "include" });
+      return r.json();
+    },
+    refetchInterval: isActive ? 4000 : false,
+    staleTime: 0,
   });
-  const [open, setOpen] = useState(false);
+
+  const { data: qualityRules = [], refetch: refetchRules } = useQuery<QualityRule[]>({
+    queryKey: ["/api/data-lakes", lake.id, "quality-rules"],
+    queryFn: async () => {
+      const r = await fetch(`/api/data-lakes/${lake.id}/quality-rules`, { credentials: "include" });
+      return r.json();
+    },
+    staleTime: 0,
+  });
+
+  const { data: watermarks = [] } = useQuery<Watermark[]>({
+    queryKey: ["/api/data-lakes", lake.id, "watermarks"],
+    queryFn: async () => {
+      const r = await fetch(`/api/data-lakes/${lake.id}/watermarks`, { credentials: "include" });
+      return r.json();
+    },
+    staleTime: 0,
+  });
+
+  const { data: quarantine = [] } = useQuery<QuarantineSummary[]>({
+    queryKey: ["/api/data-lakes", lake.id, "quarantine-summary"],
+    queryFn: async () => {
+      const r = await fetch(`/api/data-lakes/${lake.id}/quarantine-summary`, { credentials: "include" });
+      return r.json();
+    },
+    staleTime: 0,
+  });
 
   const { data: schedules = [] } = useQuery<DataLakeSyncSchedule[]>({
     queryKey: ["/api/data-lakes", lake.id, "sync-schedules"],
@@ -78,6 +157,299 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
     },
   });
 
+  useEffect(() => { if (!isActive) refetchRuns(); }, [lake.status]);
+
+  const lastRun = runs[0] ?? null;
+  const activeSchedule = schedules.find(s => s.isActive) ?? null;
+  const totalQuarantined = quarantine.reduce((s, q) => s + Number(q.total_violations), 0);
+
+  const TabBtn = ({ id, icon, label, count }: { id: typeof tab; icon: any; label: string; count?: number }) => (
+    <button onClick={() => setTab(id)} data-testid={`btn-tab-${id}-${lake.id}`}
+      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+        tab === id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
+      }`}>
+      {icon}
+      {label}
+      {(count ?? 0) > 0 && <Badge variant="secondary" className="text-[9px] py-0 px-1 h-3.5 ml-0.5">{count}</Badge>}
+    </button>
+  );
+
+  return (
+    <div className="border-t mt-3 pt-3 space-y-3">
+      {/* Deploy result inline banner */}
+      {lastRun && (
+        <div className={`flex items-center gap-2 rounded-md px-2.5 py-2 text-xs border ${
+          lastRun.status === "completed" ? "bg-green-950/20 border-green-800/30 text-green-400" :
+          lastRun.status === "failed" ? "bg-destructive/10 border-destructive/30 text-destructive" :
+          lastRun.status === "partial" ? "bg-yellow-950/20 border-yellow-700/30 text-yellow-400" :
+          "bg-muted/10 border-muted/30 text-muted-foreground"
+        }`} data-testid={`deploy-result-${lake.id}`}>
+          {lastRun.status === "completed" && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+          {lastRun.status === "failed" && <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
+          {lastRun.status === "running" && <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />}
+          {lastRun.status === "partial" && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
+          <div className="min-w-0 flex-1">
+            <span className="font-medium capitalize">{lastRun.trigger_type}</span>
+            {lastRun.status === "completed" && ` — ${lastRun.tables_synced} table${lastRun.tables_synced !== 1 ? "s" : ""} synced in ${fmtDur(lastRun.duration_ms)}`}
+            {lastRun.status === "partial" && ` — ${lastRun.tables_synced} tables, ${lastRun.rows_quarantined} quarantined`}
+            {lastRun.status === "failed" && lastRun.error_message && (
+              <span className="ml-1 truncate opacity-80">— {lastRun.error_message.slice(0, 80)}</span>
+            )}
+            {lastRun.status === "running" && " in progress…"}
+          </div>
+          <span className="text-[10px] opacity-60 shrink-0">{new Date(lastRun.started_at).toLocaleTimeString()}</span>
+        </div>
+      )}
+
+      {/* Tab bar */}
+      <div className="flex gap-0.5">
+        <TabBtn id="pipeline" icon={<BarChart2 className="w-3.5 h-3.5" />} label="Pipeline" count={runs.length} />
+        <TabBtn id="quality" icon={<Shield className="w-3.5 h-3.5" />} label="Quality" count={qualityRules.length} />
+        <TabBtn id="schedule" icon={<CalendarClock className="w-3.5 h-3.5" />} label="Schedule" count={schedules.length} />
+      </div>
+
+      {/* ── Pipeline Tab ──────────────────────────────────────────────────────── */}
+      {tab === "pipeline" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-lg border bg-muted/5 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">Last Run</div>
+              {lastRun ? (
+                <>
+                  <div className="mt-0.5">{runStatusBadge(lastRun.status)}</div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">{new Date(lastRun.started_at).toLocaleString()}</div>
+                </>
+              ) : <div className="text-xs text-muted-foreground mt-0.5">No runs yet</div>}
+            </div>
+            <div className="rounded-lg border bg-muted/5 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">Tables Synced</div>
+              <div className="text-sm font-semibold mt-0.5">{lastRun?.tables_synced ?? "–"}</div>
+              <div className="text-[10px] text-muted-foreground">{fmtDur(lastRun?.duration_ms ?? null)}</div>
+            </div>
+            <div className="rounded-lg border bg-muted/5 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">Quarantined</div>
+              <div className={`text-sm font-semibold mt-0.5 ${totalQuarantined > 0 ? "text-yellow-500" : ""}`}>{totalQuarantined}</div>
+              <div className="text-[10px] text-muted-foreground">rule violations</div>
+            </div>
+            <div className="rounded-lg border bg-muted/5 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">Next Run</div>
+              <div className="text-sm font-semibold mt-0.5">{activeSchedule ? nextRunCountdown((activeSchedule as any).nextRunAt) : "–"}</div>
+              <div className="text-[10px] text-muted-foreground capitalize">{activeSchedule ? activeSchedule.frequency : "No schedule"}</div>
+            </div>
+          </div>
+
+          {/* Layer architecture badge */}
+          <div className="flex items-center gap-1.5 text-[10px] flex-wrap">
+            <span className="px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-700/40 text-amber-400 font-mono font-medium">bronze_</span>
+            <span className="text-muted-foreground">→</span>
+            <span className="px-1.5 py-0.5 rounded bg-slate-800/60 border border-slate-600/40 text-slate-300 font-mono font-medium">silver_</span>
+            <span className="text-muted-foreground">→</span>
+            <span className="px-1.5 py-0.5 rounded bg-yellow-950/50 border border-yellow-700/40 text-yellow-400 font-mono font-medium">gold_</span>
+            <span className="text-muted-foreground">layered architecture</span>
+          </div>
+
+          {/* Recent runs */}
+          {runs.length > 0 ? (
+            <div className="space-y-1">
+              <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Recent Runs</div>
+              {runs.slice(0, 8).map(run => (
+                <div key={run.id} className="flex items-center justify-between rounded border px-2.5 py-2 gap-2 text-xs" data-testid={`row-run-${run.id}`}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    {runStatusBadge(run.status)}
+                    <span className="text-muted-foreground capitalize">{run.trigger_type}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0 text-[10px] text-muted-foreground">
+                    <span className="hidden sm:inline">{new Date(run.started_at).toLocaleString()}</span>
+                    <span>{run.tables_synced} tbl</span>
+                    {run.rows_quarantined > 0 && <span className="text-yellow-500">{run.rows_quarantined} quar.</span>}
+                    <span>{fmtDur(run.duration_ms)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-muted-foreground text-center py-4 border rounded-md">
+              No pipeline runs yet. Deploy the lake or trigger a sync to see run history.
+            </div>
+          )}
+
+          {/* Watermarks */}
+          {watermarks.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Incremental Watermarks</div>
+              <div className="rounded border divide-y">
+                {watermarks.slice(0, 6).map(wm => (
+                  <div key={wm.id} className="flex items-center justify-between px-2.5 py-1.5 text-[10px]">
+                    <span className="font-mono text-muted-foreground truncate mr-2">{wm.source_table}</span>
+                    <div className="text-right shrink-0">
+                      <div className="text-foreground">{wm.last_value ? new Date(wm.last_value).toLocaleString() : "–"}</div>
+                      <div className="text-muted-foreground">{wm.rows_at_last_sync} rows synced</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Quality Tab ───────────────────────────────────────────────────────── */}
+      {tab === "quality" && (
+        <QualityTabContent lake={lake} rules={qualityRules} quarantine={quarantine} onRuleChange={refetchRules} />
+      )}
+
+      {/* ── Schedule Tab ──────────────────────────────────────────────────────── */}
+      {tab === "schedule" && (
+        <ScheduleTabContent lake={lake} schedules={schedules} />
+      )}
+    </div>
+  );
+}
+
+// ── Quality Rules Tab ─────────────────────────────────────────────────────────
+function QualityTabContent({
+  lake, rules, quarantine, onRuleChange,
+}: { lake: DataLake; rules: QualityRule[]; quarantine: QuarantineSummary[]; onRuleChange: () => void }) {
+  const { toast } = useToast();
+  const [form, setForm] = useState({
+    ruleName: "", tablePattern: "*", ruleType: "not_null", fieldName: "", minValue: "", maxValue: "",
+  });
+
+  const createMutation = useMutation({
+    mutationFn: async (d: typeof form) => {
+      const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/quality-rules`, {
+        ruleName: d.ruleName, tablePattern: d.tablePattern, ruleType: d.ruleType,
+        fieldName: d.fieldName, minValue: d.minValue || undefined, maxValue: d.maxValue || undefined,
+      });
+      return r.json();
+    },
+    onSuccess: () => {
+      onRuleChange();
+      setForm({ ruleName: "", tablePattern: "*", ruleType: "not_null", fieldName: "", minValue: "", maxValue: "" });
+      toast({ title: "Quality rule added" });
+    },
+    onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const toggleMutation = useMutation({
+    mutationFn: async ({ id, isEnabled }: { id: string; isEnabled: boolean }) => {
+      const r = await apiRequest("PUT", `/api/data-lakes/${lake.id}/quality-rules/${id}`, { isEnabled });
+      return r.json();
+    },
+    onSuccess: () => onRuleChange(),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => { await apiRequest("DELETE", `/api/data-lakes/${lake.id}/quality-rules/${id}`); },
+    onSuccess: () => { onRuleChange(); toast({ title: "Rule deleted" }); },
+  });
+
+  return (
+    <div className="space-y-3">
+      {quarantine.length > 0 && (
+        <div className="rounded-lg border border-yellow-600/30 bg-yellow-950/20 p-3 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-yellow-500">
+            <ShieldAlert className="w-3.5 h-3.5" /> Quarantine Summary
+          </div>
+          {quarantine.map((q, i) => (
+            <div key={i} className="flex items-center justify-between text-[10px]">
+              <span className="font-mono text-muted-foreground truncate">{q.destination_table}</span>
+              <span className="text-yellow-500 font-medium shrink-0 ml-2">{q.total_violations} {q.rule_type} violations</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {rules.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">Rules ({rules.length})</div>
+          {rules.map(rule => (
+            <div key={rule.id} className="flex items-center justify-between rounded border px-2.5 py-2 gap-2" data-testid={`row-rule-${rule.id}`}>
+              <div className="min-w-0">
+                <div className="text-xs font-medium truncate">{rule.rule_name}</div>
+                <div className="text-[10px] text-muted-foreground">
+                  {rule.rule_type === "not_null" && `NOT NULL on ${rule.field_name}`}
+                  {rule.rule_type === "range" && `${rule.field_name}: [${rule.min_value ?? "–"}, ${rule.max_value ?? "–"}]`}
+                  {rule.rule_type === "no_duplicates" && `No duplicates on ${rule.field_name}`}
+                  {rule.table_pattern !== "*" && ` · table: ${rule.table_pattern}`}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Switch checked={rule.is_enabled}
+                  onCheckedChange={v => toggleMutation.mutate({ id: rule.id, isEnabled: v })}
+                  data-testid={`switch-rule-${rule.id}`} />
+                <button onClick={() => deleteMutation.mutate(rule.id)}
+                  className="text-muted-foreground hover:text-destructive" data-testid={`btn-del-rule-${rule.id}`}>
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="rounded-lg border bg-muted/10 p-3 space-y-2.5">
+        <div className="text-xs font-medium">Add Quality Rule</div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label className="text-xs">Rule Name</Label>
+            <Input className="h-8 text-xs" placeholder="Employee ID not null" value={form.ruleName}
+              onChange={e => setForm(p => ({ ...p, ruleName: e.target.value }))} data-testid={`input-rule-name-${lake.id}`} />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Check Type</Label>
+            <Select value={form.ruleType} onValueChange={v => setForm(p => ({ ...p, ruleType: v }))}>
+              <SelectTrigger className="h-8 text-xs" data-testid={`select-rule-type-${lake.id}`}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="not_null">Not Null</SelectItem>
+                <SelectItem value="range">Numeric Range</SelectItem>
+                <SelectItem value="no_duplicates">No Duplicates</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Field Name</Label>
+            <Input className="h-8 text-xs" placeholder="employee_id" value={form.fieldName}
+              onChange={e => setForm(p => ({ ...p, fieldName: e.target.value }))} data-testid={`input-field-name-${lake.id}`} />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Table Pattern</Label>
+            <Input className="h-8 text-xs" placeholder="* (all tables)" value={form.tablePattern}
+              onChange={e => setForm(p => ({ ...p, tablePattern: e.target.value }))} data-testid={`input-table-pattern-${lake.id}`} />
+          </div>
+          {form.ruleType === "range" && (
+            <>
+              <div className="space-y-1">
+                <Label className="text-xs">Min Value</Label>
+                <Input className="h-8 text-xs" type="number" placeholder="0" value={form.minValue}
+                  onChange={e => setForm(p => ({ ...p, minValue: e.target.value }))} data-testid={`input-min-${lake.id}`} />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Max Value</Label>
+                <Input className="h-8 text-xs" type="number" placeholder="999999" value={form.maxValue}
+                  onChange={e => setForm(p => ({ ...p, maxValue: e.target.value }))} data-testid={`input-max-${lake.id}`} />
+              </div>
+            </>
+          )}
+        </div>
+        <Button size="sm" className="h-7 text-xs w-full" onClick={() => createMutation.mutate(form)}
+          disabled={!form.ruleName || !form.fieldName || createMutation.isPending}
+          data-testid={`btn-add-rule-${lake.id}`}>
+          {createMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Plus className="w-3 h-3 mr-1" />}
+          Add Rule
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ── Schedule Tab ──────────────────────────────────────────────────────────────
+function ScheduleTabContent({ lake, schedules }: { lake: DataLake; schedules: DataLakeSyncSchedule[] }) {
+  const { toast } = useToast();
+  const [form, setForm] = useState({
+    frequency: "daily", syncMode: "incremental", isActive: false, startTime: "00:00", startDate: "",
+  });
+
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
       const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/sync-schedules`, data);
@@ -85,7 +457,7 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/data-lakes", lake.id, "sync-schedules"] });
-      toast({ title: "Sync schedule created" });
+      toast({ title: "Schedule created" });
     },
     onError: (e: any) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -99,139 +471,82 @@ function LakeSyncSection({ lake }: { lake: DataLake }) {
   });
 
   const isHourly = form.frequency === "hourly";
-  const needsDateAndTime = ["daily", "weekly", "monthly"].includes(form.frequency);
+  const needsDateTime = ["daily", "weekly", "monthly"].includes(form.frequency);
 
   return (
-    <div className="border-t mt-3 pt-3">
-      <button
-        className="w-full flex items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        onClick={() => setOpen(v => !v)}
-        data-testid={`btn-sync-toggle-${lake.id}`}
-      >
-        <span className="flex items-center gap-1.5">
-          <CalendarClock className="w-3.5 h-3.5" />
-          Sync Scheduler
-          {schedules.length > 0 && (
-            <Badge variant="secondary" className="text-[9px] py-0 px-1.5 h-4">{schedules.length}</Badge>
-          )}
-        </span>
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-      </button>
-
-      {open && (
-        <div className="mt-3 space-y-3">
-          <div className="rounded-lg border bg-muted/10 p-3 space-y-3">
-            <div className="text-xs font-medium">New Schedule</div>
-
-            {/* Row 1: Frequency + Mode */}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Frequency</Label>
-                <Select value={form.frequency} onValueChange={v => setForm(p => ({ ...p, frequency: v, startDate: "" }))}>
-                  <SelectTrigger className="h-8 text-xs" data-testid={`select-freq-${lake.id}`}><SelectValue /></SelectTrigger>
-                  <SelectContent>{FREQ_OPTIONS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Mode</Label>
-                <Select value={form.syncMode} onValueChange={v => setForm(p => ({ ...p, syncMode: v }))}>
-                  <SelectTrigger className="h-8 text-xs" data-testid={`select-mode-${lake.id}`}><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="incremental">Incremental</SelectItem>
-                    <SelectItem value="full">Full Replace</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+    <div className="space-y-3">
+      <div className="rounded-lg border bg-muted/10 p-3 space-y-3">
+        <div className="text-xs font-medium">New Schedule</div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <Label className="text-xs">Frequency</Label>
+            <Select value={form.frequency} onValueChange={v => setForm(p => ({ ...p, frequency: v, startDate: "" }))}>
+              <SelectTrigger className="h-8 text-xs" data-testid={`select-freq-${lake.id}`}><SelectValue /></SelectTrigger>
+              <SelectContent>{FREQ_OPTIONS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">Mode</Label>
+            <Select value={form.syncMode} onValueChange={v => setForm(p => ({ ...p, syncMode: v }))}>
+              <SelectTrigger className="h-8 text-xs" data-testid={`select-mode-${lake.id}`}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="incremental">Incremental</SelectItem>
+                <SelectItem value="full">Full Replace</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        {isHourly && (
+          <div className="space-y-1">
+            <Label className="text-xs">Start Time</Label>
+            <Input type="time" className="h-8 text-xs" value={form.startTime}
+              onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))} data-testid={`input-start-time-${lake.id}`} />
+          </div>
+        )}
+        {needsDateTime && (
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs">{form.frequency === "daily" ? "Start Date" : "First Run Date"}</Label>
+              <Input type="date" className="h-8 text-xs" value={form.startDate}
+                onChange={e => setForm(p => ({ ...p, startDate: e.target.value }))} data-testid={`input-start-date-${lake.id}`} />
             </div>
-
-            {/* Hourly → Start Time only */}
-            {isHourly && (
-              <div className="space-y-1">
-                <Label className="text-xs">Start Time</Label>
-                <Input
-                  type="time"
-                  className="h-8 text-xs"
-                  value={form.startTime}
-                  onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))}
-                  data-testid={`input-start-time-${lake.id}`}
-                />
-                <div className="text-[10px] text-muted-foreground">Sync runs every hour starting from this time.</div>
-              </div>
-            )}
-
-            {/* Daily / Weekly / Monthly → Date + Start Time */}
-            {needsDateAndTime && (
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label className="text-xs">
-                    {form.frequency === "daily" ? "Start Date" : form.frequency === "weekly" ? "Day of Week (first run)" : "Start Date"}
-                  </Label>
-                  <Input
-                    type="date"
-                    className="h-8 text-xs"
-                    value={form.startDate}
-                    onChange={e => setForm(p => ({ ...p, startDate: e.target.value }))}
-                    data-testid={`input-start-date-${lake.id}`}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Start Time</Label>
-                  <Input
-                    type="time"
-                    className="h-8 text-xs"
-                    value={form.startTime}
-                    onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))}
-                    data-testid={`input-start-time-${lake.id}`}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Activate + Add */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id={`sched-active-${lake.id}`}
-                  checked={form.isActive}
-                  onCheckedChange={v => setForm(p => ({ ...p, isActive: v }))}
-                  data-testid={`switch-sched-active-${lake.id}`}
-                />
-                <Label htmlFor={`sched-active-${lake.id}`} className="text-xs cursor-pointer">Activate immediately</Label>
-              </div>
-              <Button size="sm" className="h-7 text-xs"
-                onClick={() => createMutation.mutate(form)}
-                disabled={createMutation.isPending}
-                data-testid={`btn-create-sched-${lake.id}`}
-              >
-                {createMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Plus className="w-3 h-3 mr-1" />}
-                Add
-              </Button>
+            <div className="space-y-1">
+              <Label className="text-xs">Start Time</Label>
+              <Input type="time" className="h-8 text-xs" value={form.startTime}
+                onChange={e => setForm(p => ({ ...p, startTime: e.target.value }))} data-testid={`input-start-time-${lake.id}`} />
             </div>
           </div>
-
-          {schedules.length > 0 && (
-            <div className="space-y-1.5">
-              {schedules.map(sch => (
-                <div key={sch.id} className="flex items-center justify-between rounded-md border px-3 py-2" data-testid={`row-sch-${sch.id}`}>
-                  <div>
-                    <span className="text-xs font-medium capitalize">{sch.frequency}</span>
-                    <span className="text-xs text-muted-foreground"> · {sch.syncMode}</span>
-                    {(sch as any).startTime && (
-                      <span className="text-xs text-muted-foreground"> · {(sch as any).startTime}</span>
-                    )}
-                    {sch.lastRunAt && (
-                      <div className="text-[10px] text-muted-foreground">Last: {new Date(sch.lastRunAt).toLocaleString()} · {sch.lastRunStatus}</div>
-                    )}
-                  </div>
-                  <Switch
-                    checked={sch.isActive}
-                    onCheckedChange={v => toggleMutation.mutate({ scheduleId: sch.id, isActive: v })}
-                    data-testid={`switch-toggle-sch-${sch.id}`}
-                  />
-                </div>
-              ))}
+        )}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Switch id={`sched-active-${lake.id}`} checked={form.isActive}
+              onCheckedChange={v => setForm(p => ({ ...p, isActive: v }))} data-testid={`switch-sched-active-${lake.id}`} />
+            <Label htmlFor={`sched-active-${lake.id}`} className="text-xs cursor-pointer">Activate immediately</Label>
+          </div>
+          <Button size="sm" className="h-7 text-xs" onClick={() => createMutation.mutate(form)}
+            disabled={createMutation.isPending} data-testid={`btn-create-sched-${lake.id}`}>
+            {createMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Plus className="w-3 h-3 mr-1" />}
+            Add
+          </Button>
+        </div>
+      </div>
+      {schedules.length > 0 && (
+        <div className="space-y-1.5">
+          {schedules.map(sch => (
+            <div key={sch.id} className="flex items-center justify-between rounded-md border px-3 py-2" data-testid={`row-sch-${sch.id}`}>
+              <div>
+                <span className="text-xs font-medium capitalize">{sch.frequency}</span>
+                <span className="text-xs text-muted-foreground"> · {sch.syncMode}</span>
+                {(sch as any).startTime && <span className="text-xs text-muted-foreground"> · {(sch as any).startTime}</span>}
+                {sch.lastRunAt && (
+                  <div className="text-[10px] text-muted-foreground">Last: {new Date(sch.lastRunAt).toLocaleString()} · {sch.lastRunStatus}</div>
+                )}
+              </div>
+              <Switch checked={sch.isActive}
+                onCheckedChange={v => toggleMutation.mutate({ scheduleId: sch.id, isActive: v })}
+                data-testid={`switch-toggle-sch-${sch.id}`} />
             </div>
-          )}
+          ))}
         </div>
       )}
     </div>
@@ -643,7 +958,7 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
               </div>
             );
           })()}
-          <LakeSyncSection lake={lake} />
+          <LakePipelineDashboard lake={lake} />
         </CardContent>
       </Card>
 
