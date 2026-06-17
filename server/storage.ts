@@ -11,13 +11,14 @@ import {
   employeePayComponents, payTransactions, payItems,
   pricingConfig,
   customApps,
-  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, dataSemanticEntities,
+  dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, dataSemanticEntities, dataSemanticLayers,
   type DataRepository, type InsertDataRepository,
   type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
   type DataLake, type InsertDataLake,
   type DataLakeSyncSchedule, type InsertDataLakeSyncSchedule,
   type DataInsightQuery, type InsertDataInsightQuery,
   type DataSemanticEntity, type InsertDataSemanticEntity,
+  type DataSemanticLayer, type InsertDataSemanticLayer,
   type PricingConfig, type InsertPricingConfig,
   type CustomApp, type InsertCustomApp,
   integrationFolders, integrations, integrationLogs,
@@ -1621,6 +1622,49 @@ export class DatabaseStorage implements IStorage {
 
   async deleteDataSemanticEntities(repositoryId: string): Promise<void> {
     await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.repositoryId, repositoryId));
+  }
+
+  async getDataSemanticEntitiesByLayer(layerId: string): Promise<DataSemanticEntity[]> {
+    return db.select().from(dataSemanticEntities).where(eq(dataSemanticEntities.layerId, layerId)).orderBy(dataSemanticEntities.entityType, dataSemanticEntities.entityName);
+  }
+
+  async deleteDataSemanticEntitiesByLayer(layerId: string): Promise<void> {
+    await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.layerId, layerId));
+  }
+
+  // ── Data Semantic Layers ────────────────────────────────────────────────────
+
+  async getDataSemanticLayers(repositoryId: string): Promise<DataSemanticLayer[]> {
+    return db.select().from(dataSemanticLayers).where(eq(dataSemanticLayers.repositoryId, repositoryId)).orderBy(desc(dataSemanticLayers.createdAt));
+  }
+
+  async getAllDataSemanticLayers(companyId: string): Promise<Array<DataSemanticLayer & { repoName: string; dbType: string }>> {
+    const result = await db.select({ layer: dataSemanticLayers, repoName: dataRepositories.name, dbType: dataRepositories.dbType })
+      .from(dataSemanticLayers)
+      .innerJoin(dataRepositories, eq(dataSemanticLayers.repositoryId, dataRepositories.id))
+      .where(eq(dataRepositories.companyId, companyId))
+      .orderBy(desc(dataSemanticLayers.createdAt));
+    return result.map(r => ({ ...r.layer, repoName: r.repoName, dbType: r.dbType }));
+  }
+
+  async getDataSemanticLayer(id: string): Promise<DataSemanticLayer | undefined> {
+    const [row] = await db.select().from(dataSemanticLayers).where(eq(dataSemanticLayers.id, id));
+    return row;
+  }
+
+  async createDataSemanticLayer(data: InsertDataSemanticLayer): Promise<DataSemanticLayer> {
+    const [row] = await db.insert(dataSemanticLayers).values(data).returning();
+    return row;
+  }
+
+  async updateDataSemanticLayer(id: string, data: Partial<InsertDataSemanticLayer>): Promise<DataSemanticLayer | undefined> {
+    const [row] = await db.update(dataSemanticLayers).set({ ...data, updatedAt: new Date() }).where(eq(dataSemanticLayers.id, id)).returning();
+    return row;
+  }
+
+  async deleteDataSemanticLayer(id: string): Promise<void> {
+    await db.delete(dataSemanticEntities).where(eq(dataSemanticEntities.layerId, id));
+    await db.delete(dataSemanticLayers).where(eq(dataSemanticLayers.id, id));
   }
 }
 

@@ -10623,6 +10623,415 @@ Return JSON exactly:
     res.json(entities);
   });
 
+  // ── Semantic Layers: company-level index ──────────────────────────────────────
+  app.get("/api/semantic-layers", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    const layers = await storage.getAllDataSemanticLayers(companyId);
+    res.json(layers);
+  });
+
+  // ── Semantic Layer CRUD ───────────────────────────────────────────────────────
+
+  app.get("/api/data-repositories/:id/semantic-layers", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    const layers = await storage.getDataSemanticLayers(repo.id);
+    res.json(layers);
+  });
+
+  app.post("/api/data-repositories/:id/semantic-layers", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    const repo = await storage.getDataRepository(req.params.id);
+    if (!repo) return res.status(404).json({ message: "Not found" });
+    const layer = await storage.createDataSemanticLayer({
+      repositoryId: repo.id,
+      name: req.body.name || "Untitled Layer",
+      description: req.body.description || null,
+      businessContext: req.body.businessContext || null,
+      analyticalFocus: req.body.analyticalFocus || null,
+      status: "draft",
+    });
+    res.json(layer);
+  });
+
+  app.put("/api/data-repositories/:id/semantic-layers/:layerId", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    const layer = await storage.updateDataSemanticLayer(req.params.layerId, req.body);
+    if (!layer) return res.status(404).json({ message: "Layer not found" });
+    res.json(layer);
+  });
+
+  app.delete("/api/data-repositories/:id/semantic-layers/:layerId", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    await storage.deleteDataSemanticLayer(req.params.layerId);
+    res.json({ ok: true });
+  });
+
+  app.get("/api/data-repositories/:id/semantic-layers/:layerId/entities", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    if (!companyId) return res.status(401).json({ error: "Unauthorized" });
+    const entities = await storage.getDataSemanticEntitiesByLayer(req.params.layerId);
+    res.json(entities);
+  });
+
+  // ── Semantic Layer AI Generation (multi-phase business-intent analysis) ───────
+  app.post("/api/data-repositories/:id/semantic-layers/:layerId/generate", requireAdmin, async (req, res) => {
+    req.setTimeout(180_000);
+    res.setTimeout(180_000);
+    try {
+      const repo = await storage.getDataRepository(req.params.id);
+      if (!repo) return res.status(404).json({ message: "Repository not found" });
+      const layer = await storage.getDataSemanticLayer(req.params.layerId);
+      if (!layer) return res.status(404).json({ message: "Semantic layer not found" });
+
+      const allSchemas = await storage.getDataRepositorySchemas(repo.id);
+      if (!allSchemas.length) return res.status(400).json({ message: "No schema discovered yet. Run AI Scan first." });
+
+      const analyticalFocus: string = typeof req.body?.analyticalFocus === "string" ? req.body.analyticalFocus.trim() : (layer.analyticalFocus || "");
+      console.log(`[sem-layer-v2] ${repo.name}/${layer.name} — ${allSchemas.length} tables${analyticalFocus ? ` | focus: "${analyticalFocus.slice(0,80)}"` : ""}`);
+
+      await storage.updateDataSemanticLayer(layer.id, { status: "generating", errorMessage: null });
+
+      // ── Helpers ────────────────────────────────────────────────────────────────
+      const buildSchemaText = (schemas: typeof allSchemas) => schemas.map(s => {
+        const cols = (s.columns as any[] || []);
+        const pkCols = cols.filter((c: any) => c.isPrimaryKey).map((c: any) => c.name);
+        const fkCols = cols.filter((c: any) => c.isForeignKey).map((c: any) => {
+          const ref = (c.references || "?").replace(/\[.*?\]/g, "").trim();
+          return `${c.name}→${ref}`;
+        });
+        const otherNames = cols.filter((c: any) => !c.isPrimaryKey && !c.isForeignKey).map((c: any) => c.name);
+        const parts: string[] = [];
+        if (pkCols.length) parts.push(`PK:${pkCols.join(",")}`);
+        if (fkCols.length) parts.push(`FK:${fkCols.join(",")}`);
+        if (otherNames.length) parts.push(otherNames.join(","));
+        return `${s.tableName}[${s.tableType}]:${parts.join("|")}`;
+      }).join("\n");
+
+      const extractArrayItems = (text: string, key: string): any[] => {
+        const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        try {
+          const parsed = JSON.parse(stripped);
+          if (Array.isArray(parsed[key])) return parsed[key];
+        } catch { /* fall through */ }
+        const keyIdx = stripped.indexOf(`"${key}"`);
+        if (keyIdx === -1) return [];
+        const arrStart = stripped.indexOf("[", keyIdx);
+        if (arrStart === -1) return [];
+        const items: any[] = [];
+        let depth = 0, objStart = -1, inStr = false, esc = false;
+        for (let i = arrStart + 1; i < stripped.length; i++) {
+          const ch = stripped[i];
+          if (esc) { esc = false; continue; }
+          if (ch === "\\" && inStr) { esc = true; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (ch === "{") { if (depth === 0) objStart = i; depth++; }
+          else if (ch === "}") {
+            depth--;
+            if (depth === 0 && objStart !== -1) {
+              try { items.push(JSON.parse(stripped.slice(objStart, i + 1))); } catch { /* skip */ }
+              objStart = -1;
+            }
+          } else if (ch === "]" && depth === 0) break;
+        }
+        return items;
+      };
+
+      const extractObject = (text: string): any => {
+        const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "").trim();
+        try { return JSON.parse(stripped); } catch { return {}; }
+      };
+
+      const capToInputBudget = (text: string, budget: number): string => {
+        if (text.length <= budget) return text;
+        const lastNl = text.lastIndexOf("\n", budget);
+        return lastNl > 0 ? text.slice(0, lastNl) : text.slice(0, budget);
+      };
+
+      const anthropic = new Anthropic({
+        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+        timeout: 170_000,
+      });
+
+      // Sort: FK-heavy tables first
+      const sorted = [...allSchemas].sort((a, b) => {
+        const fa = (a.columns as any[] || []).filter((c: any) => c.isForeignKey).length;
+        const fb = (b.columns as any[] || []).filter((c: any) => c.isForeignKey).length;
+        return fb - fa;
+      });
+
+      const INPUT_BUDGET = 80_000;
+      const fullSchemaText = buildSchemaText(sorted);
+      const schemaForGeneration = capToInputBudget(fullSchemaText, INPUT_BUDGET);
+      const schemaForRels = capToInputBudget(
+        fullSchemaText.length <= INPUT_BUDGET
+          ? fullSchemaText
+          : buildSchemaText(sorted.slice(Math.ceil(allSchemas.length * 0.30))),
+        INPUT_BUDGET
+      );
+
+      // Table names only — for fast Phase 1 analysis
+      const tableNamesOnly = sorted.map(s => s.tableName).join(", ");
+
+      const dbCtx = `Database: ${repo.name} (${repo.dbType}) | Semantic Layer: ${layer.name} | Total tables: ${allSchemas.length}`;
+      const focusClause = analyticalFocus
+        ? `\n\nUSER ANALYTICAL FOCUS: ${analyticalFocus}\nTailor ALL design decisions to match this intent above all else.`
+        : "";
+
+      // ── PHASE 1: Business Intelligence Analysis (fast, table names only) ───────
+      console.log(`[sem-layer-v2] Phase 1: Business intelligence analysis…`);
+      const phase1Resp = await anthropic.messages.create({
+        model: "claude-opus-4-7",
+        max_tokens: 2048,
+        system: `You are a senior business intelligence architect. Analyze the database table names to understand the business domain deeply.
+
+Return ONLY raw JSON (no markdown):
+{
+  "domain": "string — e.g. HR & Payroll Management, CRM, ERP, Finance, Supply Chain",
+  "coreProcesses": ["array of 6-10 specific business processes — e.g. Monthly payroll calculation, Employee onboarding, Leave application workflow"],
+  "keyEntities": ["array of 8-15 core business entities — e.g. Employee, Department, PayGroup, Candidate, Client"],
+  "analyticalQuestions": ["array of 8-12 specific business questions analysts would ask — e.g. What is payroll cost by department this quarter?"],
+  "availableMeasures": ["array of quantitative measures available — amounts, counts, durations, rates"],
+  "timeDimensions": ["key time patterns — pay periods, fiscal years, academic terms, billing cycles"],
+  "orgHierarchy": "string — e.g. Company → Division → Department → Team → Employee",
+  "analyticalIntent": "2-3 sentence summary of what this data should enable analytically"
+}`,
+        messages: [{ role: "user", content: `${dbCtx}\n\nTable names: ${tableNamesOnly}${focusClause}` }],
+      });
+      const businessAnalysis = extractObject(phase1Resp.content[0]?.type === "text" ? phase1Resp.content[0].text : "{}");
+      console.log(`[sem-layer-v2] Phase 1 complete: domain=${businessAnalysis.domain} | ${(businessAnalysis.coreProcesses||[]).length} processes`);
+
+      const analysisCtx = `
+BUSINESS ANALYSIS:
+Domain: ${businessAnalysis.domain || "Unknown"}
+Core Processes: ${(businessAnalysis.coreProcesses || []).join("; ")}
+Key Entities: ${(businessAnalysis.keyEntities || []).join(", ")}
+Analytical Intent: ${businessAnalysis.analyticalIntent || ""}
+Available Measures: ${(businessAnalysis.availableMeasures || []).join(", ")}
+Time Dimensions: ${(businessAnalysis.timeDimensions || []).join(", ")}
+Org Hierarchy: ${businessAnalysis.orgHierarchy || ""}
+Analytical Questions: ${(businessAnalysis.analyticalQuestions || []).join(" | ")}`;
+
+      // ── PHASE 2: Parallel generation (4 calls) ─────────────────────────────────
+      console.log(`[sem-layer-v2] Phase 2: Firing 4 parallel Claude calls…`);
+      const [callFactsResp, callDimsResp, callEntitiesResp, callRelsResp] = await Promise.all([
+
+        // Call A: Fact Tables
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 6144,
+          system: `You are a data warehouse architect designing FACT TABLES for a star schema semantic layer.
+
+Using the provided business analysis and schema, design 6-10 analytical fact tables grounded in BUSINESS INTENT.
+
+FACT TABLE RULES:
+- Each fact = one distinct BUSINESS PROCESS / MEASURABLE EVENT
+- Naming: Fact{BusinessProcess} — e.g. FactPayrollRun, FactLeaveTransaction, FactAttendanceSummary, FactRecruitmentStage
+- Each must have: grain (one row = one ___), measures (quantitative columns), source tables, dimension links
+- grain: be very specific — "one payroll calculation per employee per pay period"
+- measures: list specific columns like gross_pay, deductions, net_pay, overtime_hours, leave_days_taken
+- dimensionLinks: array of dimension table names this fact joins to
+
+Return ONLY raw JSON (no markdown):
+{"factTables":[{"entityName":"FactXxx","businessName":"Human Name","description":"what event/process this measures and at what grain","grain":"One row = one ___","measures":[{"name":"column_name","type":"DECIMAL|INTEGER|BOOLEAN","description":"what it measures","aggregation":"SUM|COUNT|AVG|MIN|MAX"}],"sourceTables":["T1","T2"],"dimensionLinks":["DimEmployee","DimTimePeriod"]}]}${focusClause}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\n${analysisCtx}\n\nSCHEMA:\n${schemaForGeneration}` }],
+        }),
+
+        // Call B: Dimension Tables
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 6144,
+          system: `You are a data warehouse architect designing DIMENSION TABLES for a star schema semantic layer.
+
+Using the provided business analysis and schema, design 10-18 analytical dimension tables.
+
+DIMENSION TABLE RULES:
+- Each dimension = a stable descriptive entity providing analytical context to facts
+- Naming: Dim{Concept} — e.g. DimEmployee, DimDepartment, DimPosition, DimCalendar, DimPayGrade, DimLocation, DimLeaveType
+- Always include DimCalendar or DimTimePeriod with fiscal year, quarter, month, week hierarchies
+- For HR domain: always include DimEmployee, DimDepartment, DimPosition, DimPayGrade, DimLocation
+- hierarchies: array of hierarchy levels from broadest to narrowest — e.g. ["Company","Division","Department","Team"]
+- attributes: list key descriptive columns like employee_name, designation, grade_band, department_name
+- scdType: 1 (overwrite), 2 (track history), or 6 (hybrid)
+
+Return ONLY raw JSON (no markdown):
+{"dimensionTables":[{"entityName":"DimXxx","businessName":"Human Name","description":"what analytical context this provides","naturalKey":"the business identifier field","attributes":[{"name":"column_name","type":"VARCHAR|DATE|INTEGER|BOOLEAN","description":"what it represents"}],"hierarchies":["Level1","Level2"],"sourceTables":["T1"],"scdType":2}]}${focusClause}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\n${analysisCtx}\n\nSCHEMA:\n${schemaForGeneration}` }],
+        }),
+
+        // Call C: Business Entities
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 5120,
+          system: `You are a business analyst creating a BUSINESS ENTITY CATALOGUE — the logical "nouns" of the business domain.
+
+Business entities = logical domain objects that the business cares about (people, contracts, accounts, cycles, etc.)
+Merge related tables: Employee+EmployeeDetail+EmploymentInfo → EmployeeProfile
+Aim for 20–30 entities covering ALL functional areas visible in the schema.
+Each entity name should be PascalCase business terminology, not technical table names.
+
+Return ONLY raw JSON (no markdown):
+{"businessEntities":[{"entityName":"PascalCase","businessName":"Human Readable Name","description":"one sentence business definition","sourceTables":["T1","T2"]}]}${focusClause}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\n${analysisCtx}\n\nSCHEMA:\n${schemaForGeneration}` }],
+        }),
+
+        // Call D: Relationships
+        anthropic.messages.create({
+          model: "claude-opus-4-7",
+          max_tokens: 6144,
+          system: `You are a database relationship analyst. Identify ALL relationships — explicit FK and AI-inferred — with business-analytical intent.
+
+Detect:
+1. Explicit FK constraints in schema → confidence 1.0
+2. *Id / *Code / *Key column name matches (e.g. EmployeeId → Employee.Id) → confidence 0.92
+3. Domain-semantic matches (CompanyId, DepartmentId, CostCentreId, PayGradeId etc.) → confidence 0.88
+4. Naming-pattern pairs (XxxCode in A matches XxxCode in B) → confidence 0.82
+5. Transitive / inferred links → confidence 0.7
+
+Be exhaustive — aim for 80–150 relationships.
+
+Return ONLY raw JSON (no markdown):
+{"inferredRelationships":[{"fromTable":"T1","fromColumn":"col","toTable":"T2","toColumn":"col","relationshipType":"many-to-one","confidence":0.95,"reasoning":"brief reason"}]}`,
+          messages: [{ role: "user", content: `${dbCtx}\n\nSCHEMA:\n${schemaForRels}` }],
+        }),
+      ]);
+
+      const rawFacts = callFactsResp.content[0]?.type === "text" ? callFactsResp.content[0].text : "";
+      const rawDims = callDimsResp.content[0]?.type === "text" ? callDimsResp.content[0].text : "";
+      const rawEntities = callEntitiesResp.content[0]?.type === "text" ? callEntitiesResp.content[0].text : "";
+      const rawRels = callRelsResp.content[0]?.type === "text" ? callRelsResp.content[0].text : "";
+
+      const factTables = extractArrayItems(rawFacts, "factTables");
+      const dimensionTables = extractArrayItems(rawDims, "dimensionTables");
+      const businessEntities = extractArrayItems(rawEntities, "businessEntities");
+      const inferredRelationships = extractArrayItems(rawRels, "inferredRelationships");
+
+      console.log(`[sem-layer-v2] Extracted: ${factTables.length} facts, ${dimensionTables.length} dims, ${businessEntities.length} entities, ${inferredRelationships.length} rels`);
+
+      // Clear existing layer entities and recreate
+      await storage.deleteDataSemanticEntitiesByLayer(layer.id);
+      const safeStr = (v: any, fallback: string) => (typeof v === "string" && v.trim() ? v.trim() : fallback);
+      const created: any[] = [];
+
+      for (const entity of businessEntities) {
+        if (!entity || typeof entity !== "object") continue;
+        const entityName = safeStr(entity.entityName, "UnknownEntity");
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          layerId: layer.id,
+          entityType: "business_entity",
+          entityName,
+          businessName: safeStr(entity.businessName, entityName),
+          description: typeof entity.description === "string" ? entity.description : null,
+          sourceTables: Array.isArray(entity.sourceTables) ? entity.sourceTables : [],
+          columns: [],
+          relationships: [],
+          starSchemaRole: null,
+        });
+        created.push(e);
+      }
+
+      for (const ft of factTables) {
+        if (!ft || typeof ft !== "object") continue;
+        const entityName = safeStr(ft.entityName, "FactTable");
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          layerId: layer.id,
+          entityType: "fact_table",
+          entityName,
+          businessName: safeStr(ft.businessName, entityName),
+          description: [ft.description, ft.grain ? `Grain: ${ft.grain}` : null].filter(Boolean).join(" | ") || null,
+          sourceTables: Array.isArray(ft.sourceTables) ? ft.sourceTables : [],
+          columns: Array.isArray(ft.measures) ? ft.measures.map((m: any) => ({
+            name: m.name || "",
+            sourceTable: ft.sourceTables?.[0] || "",
+            sourceColumn: m.name || "",
+            type: m.type || "DECIMAL",
+            description: [m.description, m.aggregation ? `(${m.aggregation})` : ""].filter(Boolean).join(" "),
+          })) : [],
+          relationships: Array.isArray(ft.dimensionLinks) ? ft.dimensionLinks.map((d: string) => ({ relatedEntity: d, type: "many-to-one", joinKeys: [] })) : [],
+          starSchemaRole: "fact",
+        });
+        created.push(e);
+      }
+
+      for (const dim of dimensionTables) {
+        if (!dim || typeof dim !== "object") continue;
+        const entityName = safeStr(dim.entityName, "DimTable");
+        const e = await storage.createDataSemanticEntity({
+          repositoryId: repo.id,
+          layerId: layer.id,
+          entityType: "dimension_table",
+          entityName,
+          businessName: safeStr(dim.businessName, entityName),
+          description: [dim.description, dim.hierarchies?.length ? `Hierarchy: ${dim.hierarchies.join(" → ")}` : null, dim.scdType ? `SCD Type ${dim.scdType}` : null].filter(Boolean).join(" | ") || null,
+          sourceTables: Array.isArray(dim.sourceTables) ? dim.sourceTables : [],
+          columns: Array.isArray(dim.attributes) ? dim.attributes.map((a: any) => ({
+            name: a.name || "",
+            sourceTable: dim.sourceTables?.[0] || "",
+            sourceColumn: a.name || "",
+            type: a.type || "VARCHAR",
+            description: a.description || "",
+          })) : [],
+          relationships: [],
+          starSchemaRole: "dimension",
+        });
+        created.push(e);
+      }
+
+      // Store inferred relationships back onto schema items
+      if (inferredRelationships.length) {
+        const grouped: Record<string, any[]> = {};
+        for (const rel of inferredRelationships) {
+          if (!rel?.fromTable) continue;
+          if (!grouped[rel.fromTable]) grouped[rel.fromTable] = [];
+          grouped[rel.fromTable].push({
+            relatedTable: rel.toTable, relationshipType: rel.relationshipType || "unknown",
+            joinColumn: rel.fromColumn, relatedColumn: rel.toColumn,
+            confidence: rel.confidence || 0, reasoning: rel.reasoning || "",
+          });
+        }
+        for (const schema of allSchemas) {
+          if (grouped[schema.tableName]) {
+            const existing = (schema.aiRelationships as any[] || []);
+            const merged = [...existing];
+            for (const newRel of grouped[schema.tableName]) {
+              if (!merged.find((r: any) => r.relatedTable === newRel.relatedTable && r.joinColumn === newRel.joinColumn)) {
+                merged.push(newRel);
+              }
+            }
+            await storage.updateDataRepositorySchemaItem(schema.id, { aiRelationships: merged } as any);
+          }
+        }
+      }
+
+      // Update layer status + save business analysis as context
+      await storage.updateDataSemanticLayer(layer.id, {
+        status: "ready",
+        businessContext: businessAnalysis.analyticalIntent || null,
+        analyticalFocus: analyticalFocus || layer.analyticalFocus || null,
+        errorMessage: null,
+      });
+
+      console.log(`[sem-layer-v2] Done — ${created.length} entities, ${inferredRelationships.length} rels`);
+      res.json({ success: true, entitiesCreated: created.length, factTables: factTables.length, dimensionTables: dimensionTables.length, businessEntities: businessEntities.length, inferredRelationships: inferredRelationships.length });
+    } catch (err: any) {
+      console.error(`[sem-layer-v2] Error:`, err.message);
+      await storage.updateDataSemanticLayer(req.params.layerId, { status: "error", errorMessage: err.message }).catch(() => {});
+      res.status(500).json({ message: err.message || "Generation failed" });
+    }
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // Legacy single-repo semantic layer generation (kept for backward compat)
   app.post("/api/data-repositories/:id/generate-semantic-layer", requireAdmin, async (req, res) => {
     // Semantic layer generation fires large parallel Claude calls — allow up to 3 minutes
     req.setTimeout(180_000);

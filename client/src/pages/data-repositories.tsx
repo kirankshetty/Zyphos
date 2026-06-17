@@ -434,6 +434,586 @@ function EntityCard({ schema, onSave }: {
   );
 }
 
+// ── Add Semantic Layer Dialog ─────────────────────────────────────────────────
+function AddSemanticLayerDialog({
+  open,
+  onClose,
+  repos,
+  defaultRepoId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  repos: DataRepository[];
+  defaultRepoId?: string;
+}) {
+  const { toast } = useToast();
+  const [form, setForm] = useState({ name: "", description: "", analyticalFocus: "", repositoryId: defaultRepoId || "" });
+
+  useEffect(() => {
+    if (open) setForm({ name: "", description: "", analyticalFocus: "", repositoryId: defaultRepoId || repos[0]?.id || "" });
+  }, [open, defaultRepoId, repos]);
+
+  const createMutation = useMutation({
+    mutationFn: async () => {
+      if (!form.repositoryId) throw new Error("Select a data source");
+      if (!form.name.trim()) throw new Error("Layer name is required");
+      const res = await apiRequest("POST", `/api/data-repositories/${form.repositoryId}/semantic-layers`, {
+        name: form.name.trim(),
+        description: form.description.trim() || null,
+        analyticalFocus: form.analyticalFocus.trim() || null,
+      });
+      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/semantic-layers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", form.repositoryId, "semantic-layers"] });
+      toast({ title: "Semantic layer created" });
+      onClose();
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-md" data-testid="dialog-add-semantic-layer">
+        <DialogHeader>
+          <DialogTitle>New Semantic Layer</DialogTitle>
+          <DialogDescription>Define a business analytics schema — fact + dimension tables — over a data source.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label>Data Source</Label>
+            <Select value={form.repositoryId} onValueChange={v => setForm(p => ({ ...p, repositoryId: v }))}>
+              <SelectTrigger data-testid="select-layer-repo">
+                <SelectValue placeholder="Choose a data source…" />
+              </SelectTrigger>
+              <SelectContent>
+                {repos.map(r => (
+                  <SelectItem key={r.id} value={r.id}>
+                    <div className="flex items-center gap-2">
+                      <Database className="w-3.5 h-3.5 text-muted-foreground" />
+                      {r.name}
+                      <span className="text-xs text-muted-foreground">({r.dbType})</span>
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Layer Name</Label>
+            <Input
+              data-testid="input-layer-name"
+              placeholder="e.g. HR Analytics Layer, Payroll Intelligence"
+              value={form.name}
+              onChange={e => setForm(p => ({ ...p, name: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Description <span className="text-muted-foreground font-normal">(optional)</span></Label>
+            <Input
+              data-testid="input-layer-description"
+              placeholder="What analytical use case does this layer serve?"
+              value={form.description}
+              onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Analytics Focus <span className="text-muted-foreground font-normal">(optional — for AI generation)</span></Label>
+            <Textarea
+              data-testid="textarea-layer-focus"
+              className="text-sm min-h-[70px] resize-none"
+              placeholder='e.g. "Focus on payroll cost analytics by department and grade" or "Prioritise recruitment funnel and headcount trends"'
+              value={form.analyticalFocus}
+              onChange={e => setForm(p => ({ ...p, analyticalFocus: e.target.value }))}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => createMutation.mutate()} disabled={createMutation.isPending} data-testid="button-create-semantic-layer">
+            {createMutation.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Creating…</> : "Create Layer"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Semantic Layer Detail View ─────────────────────────────────────────────────
+function SemanticLayerDetailView({
+  layer,
+  repo,
+  onDeleted,
+}: {
+  layer: any;
+  repo: DataRepository;
+  onDeleted: () => void;
+}) {
+  const { toast } = useToast();
+  const [activeTab, setActiveTab] = useState("facts");
+  const [analyticalFocus, setAnalyticalFocus] = useState(layer.analyticalFocus || "");
+  const [isEditing, setIsEditing] = useState(false);
+  const [editName, setEditName] = useState(layer.name);
+  const [editDesc, setEditDesc] = useState(layer.description || "");
+
+  const { data: entities = [], refetch: refetchEntities } = useQuery<any[]>({
+    queryKey: ["/api/data-repositories", repo.id, "semantic-layers", layer.id, "entities"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-repositories/${repo.id}/semantic-layers/${layer.id}/entities`, { credentials: "include" });
+      return res.json();
+    },
+  });
+
+  const { data: schemas = [] } = useQuery<DataRepositorySchemaItem[]>({
+    queryKey: ["/api/data-repositories", repo.id, "schemas"],
+    queryFn: async () => {
+      const res = await fetch(`/api/data-repositories/${repo.id}/schemas`, { credentials: "include" });
+      return res.json();
+    },
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}/generate`, {
+        analyticalFocus: analyticalFocus.trim() || undefined,
+      });
+      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      refetchEntities();
+      queryClient.invalidateQueries({ queryKey: ["/api/semantic-layers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "semantic-layers"] });
+      toast({ title: "Layer generated", description: `${data.factTables} fact tables, ${data.dimensionTables} dimension tables, ${data.businessEntities} entities.` });
+    },
+    onError: (err: any) => toast({ title: "Generation failed", description: err.message, variant: "destructive" }),
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PUT", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {
+        name: editName.trim() || layer.name,
+        description: editDesc.trim() || null,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/semantic-layers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "semantic-layers"] });
+      setIsEditing(false);
+      toast({ title: "Layer updated" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", `/api/data-repositories/${repo.id}/semantic-layers/${layer.id}`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories", repo.id, "semantic-layers"] });
+      onDeleted();
+      toast({ title: "Layer deleted" });
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const factTables = entities.filter((e: any) => e.entityType === "fact_table");
+  const dimTables = entities.filter((e: any) => e.entityType === "dimension_table");
+  const bizEntities = entities.filter((e: any) => e.entityType === "business_entity");
+  const isGenerating = layer.status === "generating" || generateMutation.isPending;
+
+  const statusColors: Record<string, string> = {
+    draft: "text-muted-foreground",
+    generating: "text-amber-500",
+    ready: "text-green-500",
+    error: "text-destructive",
+  };
+
+  return (
+    <div className="h-full flex flex-col">
+      {/* Layer Header */}
+      <div className="p-6 border-b space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            {isEditing ? (
+              <div className="space-y-2">
+                <Input
+                  className="text-base font-semibold h-9"
+                  value={editName}
+                  onChange={e => setEditName(e.target.value)}
+                  data-testid="input-edit-layer-name"
+                />
+                <Input
+                  className="text-sm"
+                  value={editDesc}
+                  onChange={e => setEditDesc(e.target.value)}
+                  placeholder="Layer description…"
+                  data-testid="input-edit-layer-desc"
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => updateMutation.mutate()} disabled={updateMutation.isPending}>
+                    {updateMutation.isPending ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : null}Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setIsEditing(false)}>Cancel</Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-primary shrink-0" />
+                  <h2 className="text-lg font-bold truncate">{layer.name}</h2>
+                  <span className={`text-xs font-medium capitalize ${statusColors[layer.status] || "text-muted-foreground"}`}>
+                    {layer.status === "generating" ? "Generating…" : layer.status}
+                  </span>
+                </div>
+                <div className="text-sm text-muted-foreground mt-0.5">
+                  Source: <span className="font-medium">{repo.name}</span>
+                  {layer.description && <span> · {layer.description}</span>}
+                </div>
+                {layer.businessContext && (
+                  <div className="text-xs text-muted-foreground/70 mt-1 italic">{layer.businessContext}</div>
+                )}
+              </>
+            )}
+          </div>
+          {!isEditing && (
+            <div className="flex items-center gap-1 shrink-0">
+              <Button size="sm" variant="ghost" className="h-8 px-2" onClick={() => { setEditName(layer.name); setEditDesc(layer.description || ""); setIsEditing(true); }} data-testid="button-edit-layer">
+                <Pencil className="w-3.5 h-3.5" />
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 px-2 text-destructive hover:text-destructive" onClick={() => deleteMutation.mutate()} disabled={deleteMutation.isPending} data-testid="button-delete-layer">
+                <Trash2 className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Generate Panel */}
+        <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <Wand2 className="w-3.5 h-3.5 text-primary" />
+            <span>AI Generation — deep business-intent analysis</span>
+          </div>
+          <Textarea
+            className="text-sm min-h-[56px] bg-background resize-none text-xs"
+            placeholder='Optional focus: e.g. "Payroll cost analytics by department" or "Recruitment funnel and headcount trends" — leave blank for full auto-detection.'
+            value={analyticalFocus}
+            onChange={e => setAnalyticalFocus(e.target.value)}
+            disabled={isGenerating}
+            data-testid="textarea-layer-focus-generate"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] text-muted-foreground">
+              {schemas.length > 0
+                ? `${schemas.length} source tables available · 3-phase AI analysis: domain → facts → dimensions`
+                : "No schema discovered yet — run AI Scan on the source first."}
+            </div>
+            <Button
+              size="sm"
+              onClick={() => generateMutation.mutate()}
+              disabled={isGenerating || !schemas.length}
+              className="shrink-0"
+              data-testid="button-generate-semantic-layer"
+            >
+              {isGenerating
+                ? <><Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />Generating…</>
+                : <><Sparkles className="w-3.5 h-3.5 mr-1.5" />{entities.length > 0 ? "Regenerate" : "Generate Layer"}</>}
+            </Button>
+          </div>
+          {layer.status === "error" && layer.errorMessage && (
+            <div className="text-xs text-destructive flex items-start gap-1.5 pt-1">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              {layer.errorMessage}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex-1 overflow-y-auto">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full flex flex-col">
+          <div className="px-6 pt-4 border-b shrink-0">
+            <TabsList className="h-auto gap-1">
+              <TabsTrigger value="facts" data-testid="tab-facts" className="text-xs">
+                <BarChart3 className="w-3.5 h-3.5 mr-1" />Facts {factTables.length > 0 && `(${factTables.length})`}
+              </TabsTrigger>
+              <TabsTrigger value="dimensions" data-testid="tab-dimensions" className="text-xs">
+                <Layers className="w-3.5 h-3.5 mr-1" />Dimensions {dimTables.length > 0 && `(${dimTables.length})`}
+              </TabsTrigger>
+              <TabsTrigger value="entities" data-testid="tab-entities" className="text-xs">
+                <Boxes className="w-3.5 h-3.5 mr-1" />Entities {bizEntities.length > 0 && `(${bizEntities.length})`}
+              </TabsTrigger>
+              <TabsTrigger value="schema-ref" data-testid="tab-schema-ref" className="text-xs">
+                <Table2 className="w-3.5 h-3.5 mr-1" />Schema Reference
+              </TabsTrigger>
+              <TabsTrigger value="relationships" data-testid="tab-relationships" className="text-xs">
+                <Network className="w-3.5 h-3.5 mr-1" />Relationships
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-6">
+            <TabsContent value="facts" className="mt-0">
+              {factTables.length === 0 ? (
+                <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-52 text-muted-foreground text-sm text-center gap-3 px-6">
+                  <BarChart3 className="w-8 h-8 opacity-30" />
+                  <div>
+                    <div className="font-medium text-foreground">No fact tables yet</div>
+                    <div className="text-xs mt-1">Click "Generate Layer" above to AI-design fact tables for each business process.</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                    <BarChart3 className="w-3.5 h-3.5" /> Fact Tables ({factTables.length})
+                  </div>
+                  {factTables.map((ft: any) => (
+                    <div key={ft.id} className="rounded-lg border bg-primary/5 border-primary/20 p-4" data-testid={`fact-table-${ft.entityName}`}>
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center shrink-0">
+                          <BarChart3 className="w-5 h-5 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold">{ft.businessName}</div>
+                          <div className="text-xs font-mono text-muted-foreground">{ft.entityName}</div>
+                          {ft.description && <div className="text-xs text-muted-foreground mt-1 leading-relaxed">{ft.description}</div>}
+                          {(ft.sourceTables || []).length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {ft.sourceTables.map((t: string, i: number) => (
+                                <span key={i} className="text-[10px] bg-muted/60 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+                              ))}
+                            </div>
+                          )}
+                          {(ft.columns || []).length > 0 && (
+                            <div className="mt-3 space-y-1 border-t pt-3">
+                              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">Measures ({ft.columns.length})</div>
+                              {ft.columns.map((col: any, i: number) => (
+                                <div key={i} className="flex items-center gap-2 text-xs">
+                                  <span className="font-mono text-foreground w-36 shrink-0 truncate">{col.name}</span>
+                                  <span className="text-muted-foreground/50 w-20 shrink-0 truncate">{col.type}</span>
+                                  <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {(ft.relationships || []).length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              <span className="text-[10px] text-muted-foreground/60 mr-1">Links to:</span>
+                              {ft.relationships.map((r: any, i: number) => (
+                                <Badge key={i} variant="outline" className="text-[10px] py-0">
+                                  <Link className="w-2 h-2 mr-0.5" />{r.relatedEntity}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="dimensions" className="mt-0">
+              {dimTables.length === 0 ? (
+                <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-52 text-muted-foreground text-sm text-center gap-3 px-6">
+                  <Layers className="w-8 h-8 opacity-30" />
+                  <div>
+                    <div className="font-medium text-foreground">No dimension tables yet</div>
+                    <div className="text-xs mt-1">Dimension tables will be designed during AI generation.</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5" /> Dimension Tables ({dimTables.length})
+                  </div>
+                  {dimTables.map((dim: any) => (
+                    <div key={dim.id} className="rounded-lg border bg-card p-3" data-testid={`dim-table-${dim.entityName}`}>
+                      <div className="flex items-start gap-2">
+                        <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
+                          <Layers className="w-4 h-4 text-muted-foreground" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-medium text-sm">{dim.businessName}</div>
+                          <div className="text-[10px] font-mono text-muted-foreground">{dim.entityName}</div>
+                          {dim.description && <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{dim.description}</div>}
+                          {(dim.sourceTables || []).length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {dim.sourceTables.map((t: string, i: number) => (
+                                <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+                              ))}
+                            </div>
+                          )}
+                          {(dim.columns || []).length > 0 && (
+                            <div className="mt-2 space-y-0.5 border-t pt-2">
+                              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Attributes ({dim.columns.length})</div>
+                              {dim.columns.slice(0, 8).map((col: any, i: number) => (
+                                <div key={i} className="flex items-center gap-2 text-[11px]">
+                                  <span className="font-mono text-foreground w-32 shrink-0 truncate">{col.name}</span>
+                                  <span className="text-muted-foreground/50 w-16 shrink-0 truncate">{col.type}</span>
+                                  <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
+                                </div>
+                              ))}
+                              {dim.columns.length > 8 && <div className="text-[10px] text-muted-foreground/50 pt-1">+{dim.columns.length - 8} more attributes</div>}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="entities" className="mt-0">
+              {bizEntities.length === 0 ? (
+                <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-52 text-muted-foreground text-sm text-center gap-3 px-6">
+                  <Boxes className="w-8 h-8 opacity-30" />
+                  <div>
+                    <div className="font-medium text-foreground">No business entities yet</div>
+                    <div className="text-xs mt-1">Business entity catalogue will be built during AI generation.</div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                    <Boxes className="w-3.5 h-3.5" /> Business Entities ({bizEntities.length})
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {bizEntities.map((e: any) => <BusinessEntityCard key={e.id} entity={e} />)}
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+
+            <TabsContent value="schema-ref" className="mt-0">
+              <div className="space-y-3">
+                <div className="rounded-lg border bg-amber-500/5 border-amber-500/20 px-3 py-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-2">
+                  <Table2 className="w-3.5 h-3.5 shrink-0" />
+                  Schema reference — source tables from <strong>{repo.name}</strong>. Use this while designing your semantic layer.
+                </div>
+                {schemas.length === 0 ? (
+                  <div className="rounded-lg border border-dashed flex items-center justify-center h-40 text-muted-foreground text-sm">
+                    No schema discovered. Go to Data Sources and run AI Scan first.
+                  </div>
+                ) : (
+                  <Accordion type="multiple" className="space-y-1">
+                    {schemas.map((schema) => (
+                      <AccordionItem key={schema.id} value={schema.id} className="border rounded-lg px-3" data-testid={`ref-schema-${schema.tableName}`}>
+                        <AccordionTrigger className="hover:no-underline py-2.5">
+                          <div className="flex items-center gap-2 text-sm">
+                            <Table2 className="w-3.5 h-3.5 text-muted-foreground" />
+                            <span className="font-medium">{schema.tableName}</span>
+                            <Badge variant="outline" className="text-xs py-0 px-1.5">{schema.tableType}</Badge>
+                            <span className="text-xs text-muted-foreground ml-auto mr-2">{(schema.columns as any[]).length} cols</span>
+                          </div>
+                        </AccordionTrigger>
+                        <AccordionContent className="pb-3">
+                          <div className="space-y-0.5">
+                            {(schema.columns as any[]).map((col) => (
+                              <div key={col.name} className="flex items-center gap-2 text-xs py-0.5 px-1.5 rounded hover:bg-muted/50">
+                                <span className="font-mono font-medium w-32 truncate">{col.name}</span>
+                                <span className="text-muted-foreground">{col.type}</span>
+                                <div className="flex items-center gap-1 ml-auto">
+                                  {col.isPrimaryKey && <Badge variant="outline" className="text-[10px] py-0 px-1">PK</Badge>}
+                                  {col.isForeignKey && <Badge variant="outline" className="text-[10px] py-0 px-1">FK</Badge>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </AccordionContent>
+                      </AccordionItem>
+                    ))}
+                  </Accordion>
+                )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value="relationships" className="mt-0">
+              <RelationshipView schemas={schemas} />
+            </TabsContent>
+          </div>
+        </Tabs>
+      </div>
+    </div>
+  );
+}
+
+// ── Data Source View ───────────────────────────────────────────────────────────
+function DataSourceView({ repo, onDelete }: { repo: DataRepository; onDelete: () => void }) {
+  const [activeTab, setActiveTab] = useState("schema");
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("DELETE", `/api/data-repositories/${repo.id}`, {});
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
+      onDelete();
+    },
+  });
+
+  return (
+    <div className="h-full flex flex-col">
+      <div className="p-6 border-b">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <StatusIcon status={repo.status} />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold truncate">{repo.name}</h2>
+              <div className="text-sm text-muted-foreground flex items-center gap-2 mt-0.5">
+                <Database className="w-3.5 h-3.5" />
+                <span className="capitalize">{repo.dbType}</span>
+                {statusBadge(repo.status)}
+              </div>
+            </div>
+          </div>
+          <button
+            className="p-2 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors shrink-0"
+            onClick={() => deleteMutation.mutate()}
+            disabled={deleteMutation.isPending}
+            data-testid="button-delete-repo-detail"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+        {repo.description && <p className="text-sm text-muted-foreground mt-2">{repo.description}</p>}
+      </div>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col min-h-0">
+        <div className="px-6 pt-4 border-b shrink-0">
+          <TabsList className="h-auto gap-1">
+            <TabsTrigger value="schema" data-testid="tab-schema" className="text-xs">
+              <Table2 className="w-3.5 h-3.5 mr-1" />Schema
+            </TabsTrigger>
+            <TabsTrigger value="connection" data-testid="tab-connection" className="text-xs">
+              <Link2 className="w-3.5 h-3.5 mr-1" />Connection
+            </TabsTrigger>
+            <TabsTrigger value="lake-data" data-testid="tab-lake-data" className="text-xs">
+              <Layers className="w-3.5 h-3.5 mr-1" />Lake Data
+            </TabsTrigger>
+            <TabsTrigger value="access" data-testid="tab-access" className="text-xs">
+              <ShieldCheck className="w-3.5 h-3.5 mr-1" />Access
+            </TabsTrigger>
+          </TabsList>
+        </div>
+        <div className="flex-1 overflow-y-auto p-6">
+          <TabsContent value="schema" className="mt-0"><SchemaTab repo={repo} /></TabsContent>
+          <TabsContent value="connection" className="mt-0"><ConnectionTab repo={repo} /></TabsContent>
+          <TabsContent value="lake-data" className="mt-0"><LakeDataTab repo={repo} /></TabsContent>
+          <TabsContent value="access" className="mt-0"><AccessTab repo={repo} /></TabsContent>
+        </div>
+      </Tabs>
+    </div>
+  );
+}
+
+// ── (Legacy) SemanticTab kept for backward compat if called directly ────────────
 function SemanticTab({ repo }: { repo: DataRepository }) {
   const { toast } = useToast();
   const [contextEdit, setContextEdit] = useState<string | null>(null);
@@ -2065,182 +2645,210 @@ function LakeDataTab({ repo }: { repo: DataRepository }) {
   );
 }
 
-// ── Repository Detail Sheet ────────────────────────────────────────────────────
-function RepositorySheet({ repo, onClose }: { repo: DataRepository; onClose: () => void }) {
-  const [activeTab, setActiveTab] = useState("schema");
-
-  return (
-    <Sheet open onOpenChange={onClose}>
-      <SheetContent className="w-full sm:max-w-5xl overflow-hidden flex flex-col" data-testid="sheet-repository-detail">
-        <SheetHeader className="pb-4">
-          <div className="flex items-center gap-2">
-            <StatusIcon status={repo.status} />
-            <SheetTitle>{repo.name}</SheetTitle>
-            {statusBadge(repo.status)}
-          </div>
-          <SheetDescription>{repo.description || `${repo.dbType} data source`}</SheetDescription>
-        </SheetHeader>
-        <ScrollArea className="flex-1">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full">
-            <TabsList className="mb-4 flex-wrap h-auto gap-1" data-testid="tabs-repo-detail">
-              <TabsTrigger value="schema" data-testid="tab-schema">
-                <Table2 className="w-3.5 h-3.5 mr-1.5" />Schema
-              </TabsTrigger>
-              <TabsTrigger value="semantic" data-testid="tab-semantic">
-                <Brain className="w-3.5 h-3.5 mr-1.5" />Semantic
-              </TabsTrigger>
-              <TabsTrigger value="lake-data" data-testid="tab-lake-data">
-                <Layers className="w-3.5 h-3.5 mr-1.5" />Lake Data
-              </TabsTrigger>
-              <TabsTrigger value="connection" data-testid="tab-connection">
-                <Link2 className="w-3.5 h-3.5 mr-1.5" />Connection
-              </TabsTrigger>
-              <TabsTrigger value="access" data-testid="tab-access">
-                <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />Access
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="schema" className="pr-4">
-              <SchemaTab repo={repo} />
-            </TabsContent>
-            <TabsContent value="semantic" className="pr-4">
-              <SemanticTab repo={repo} />
-            </TabsContent>
-            <TabsContent value="lake-data" className="pr-4">
-              <LakeDataTab repo={repo} />
-            </TabsContent>
-            <TabsContent value="connection" className="pr-4">
-              <ConnectionTab repo={repo} />
-            </TabsContent>
-            <TabsContent value="access" className="pr-4">
-              <AccessTab repo={repo} />
-            </TabsContent>
-          </Tabs>
-        </ScrollArea>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-// ── Main Page ──────────────────────────────────────────────────────────────────
+// ── Main Page (Two-Pane Layout) ────────────────────────────────────────────────
 export default function DataRepositoriesPage() {
-  const { toast } = useToast();
-  const [showAdd, setShowAdd] = useState(false);
-  const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
+  const [showAddRepo, setShowAddRepo] = useState(false);
+  const [showAddLayer, setShowAddLayer] = useState(false);
+  const [selectedView, setSelectedView] = useState<
+    | { type: "source"; repoId: string }
+    | { type: "layer"; layerId: string; repoId: string }
+    | null
+  >(null);
+  const [addLayerDefaultRepo, setAddLayerDefaultRepo] = useState<string | undefined>(undefined);
 
-  const { data: repos = [], isLoading } = useQuery<DataRepository[]>({
+  const { data: repos = [], isLoading: reposLoading } = useQuery<DataRepository[]>({
     queryKey: ["/api/data-repositories"],
   });
 
-  // Always derive from live query data so status badge refreshes after test-connection
-  const selectedRepo = selectedRepoId ? (repos.find(r => r.id === selectedRepoId) ?? null) : null;
-
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await apiRequest("DELETE", `/api/data-repositories/${id}`, {});
+  // Load all semantic layers for the company in one call
+  const { data: allLayersRaw = [] } = useQuery<any[]>({
+    queryKey: ["/api/semantic-layers"],
+    queryFn: async () => {
+      const res = await fetch("/api/semantic-layers", { credentials: "include" });
       return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/data-repositories"] });
-      setSelectedRepoId(null);
-      toast({ title: "Repository removed" });
-    },
-    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+    refetchInterval: 8000, // auto-refresh to pick up generating → ready status
   });
 
+  const allLayers = allLayersRaw.map((l: any) => ({
+    ...l,
+    _repoName: l.repoName || repos.find(r => r.id === l.repositoryId)?.name || "Unknown",
+    _repoId: l.repositoryId,
+  }));
+
+  // Derive selected objects from state
+  const selectedRepo = selectedView?.type === "source"
+    ? repos.find(r => r.id === selectedView.repoId) ?? null
+    : selectedView?.type === "layer"
+      ? repos.find(r => r.id === selectedView.repoId) ?? null
+      : null;
+
+  const selectedLayer = selectedView?.type === "layer"
+    ? allLayers.find(l => l.id === selectedView.layerId) ?? null
+    : null;
+
+  const layerStatusDot: Record<string, string> = {
+    draft: "bg-muted-foreground/40",
+    generating: "bg-amber-400 animate-pulse",
+    ready: "bg-green-400",
+    error: "bg-destructive",
+  };
+
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Data Repositories</h1>
-          <p className="text-muted-foreground mt-1">
-            Connect database sources, discover schemas with AI, and build data lakes.
-          </p>
+    <div className="flex h-[calc(100vh-64px)] overflow-hidden" data-testid="page-data-repositories">
+      {/* ── Left Sidebar ───────────────────────────────────────────────────────── */}
+      <div className="w-72 shrink-0 border-r flex flex-col overflow-hidden bg-muted/10">
+        <div className="p-4 border-b shrink-0">
+          <h1 className="text-base font-bold tracking-tight">Data Repository</h1>
+          <p className="text-xs text-muted-foreground mt-0.5">Sources · Schema · Semantic Layers</p>
         </div>
-        <Button onClick={() => setShowAdd(true)} data-testid="button-add-repository">
-          <Plus className="w-4 h-4 mr-2" />
-          Connect Source
-        </Button>
-      </div>
 
-      {/* Workflow steps banner */}
-      <div className="flex items-center gap-1 text-xs text-muted-foreground overflow-x-auto pb-1">
-        {["Connect Source", "Test Connection", "AI Schema Scan", "Review Relationships", "Build Data Lake", "Configure Sync", "Manage Access"].map((step, i) => (
-          <div key={step} className="flex items-center gap-1 shrink-0">
-            <span className="flex items-center gap-1 bg-muted/60 rounded px-2 py-1">
-              <span className="font-medium text-foreground/70">{i + 1}.</span> {step}
-            </span>
-            {i < 6 && <ChevronRight className="w-3 h-3 shrink-0" />}
-          </div>
-        ))}
-      </div>
+        <div className="flex-1 overflow-y-auto">
+          {/* ── DATA SOURCES section ────────────────────────────────────────────── */}
+          <div className="p-3 space-y-1">
+            <div className="flex items-center justify-between px-1 mb-2">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60">Data Sources</span>
+              <button
+                className="text-[10px] text-primary hover:underline flex items-center gap-0.5 font-medium"
+                onClick={() => setShowAddRepo(true)}
+                data-testid="button-connect-source-sidebar"
+              >
+                <Plus className="w-3 h-3" />Connect
+              </button>
+            </div>
 
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map(i => (
-            <div key={i} className="h-32 rounded-lg bg-muted/40 animate-pulse" />
-          ))}
-        </div>
-      ) : repos.length === 0 ? (
-        <div className="rounded-lg border border-dashed flex flex-col items-center justify-center h-64 gap-4 text-center">
-          <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
-            <Database className="w-7 h-7 text-muted-foreground" />
-          </div>
-          <div>
-            <h3 className="font-semibold">No repositories connected</h3>
-            <p className="text-sm text-muted-foreground mt-1">
-              Connect a database source to start building your data lake.
-            </p>
-          </div>
-          <Button onClick={() => setShowAdd(true)} data-testid="button-first-repository">
-            <Plus className="w-4 h-4 mr-2" />
-            Connect First Source
-          </Button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {repos.map((repo) => (
-            <Card
-              key={repo.id}
-              className="cursor-pointer hover:border-primary/40 transition-colors"
-              onClick={() => setSelectedRepoId(repo.id)}
-              data-testid={`card-repo-${repo.id}`}
-            >
-              <CardHeader className="pb-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <StatusIcon status={repo.status} />
-                    <CardTitle className="text-sm truncate">{repo.name}</CardTitle>
-                  </div>
-                  {statusBadge(repo.status)}
-                </div>
-                {repo.description && (
-                  <CardDescription className="text-xs line-clamp-2">{repo.description}</CardDescription>
-                )}
-              </CardHeader>
-              <CardContent className="pt-0">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Database className="w-3 h-3" />
-                    <span className="capitalize">{repo.dbType}</span>
-                    <span>·</span>
-                    <span>{repo.connectionType === "connection_string" ? "Direct" : "Integrator"}</span>
-                  </div>
+            {reposLoading ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground px-2 py-3">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />Loading…
+              </div>
+            ) : repos.length === 0 ? (
+              <button
+                className="w-full rounded-lg border border-dashed py-4 text-xs text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors flex flex-col items-center gap-1"
+                onClick={() => setShowAddRepo(true)}
+                data-testid="button-first-connect-source"
+              >
+                <Database className="w-5 h-5 opacity-30" />
+                Connect first data source
+              </button>
+            ) : (
+              repos.map(repo => {
+                const isSelected = selectedView?.type === "source" && selectedView.repoId === repo.id;
+                return (
                   <button
-                    className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-                    onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(repo.id); }}
-                    data-testid={`button-delete-repo-${repo.id}`}
+                    key={repo.id}
+                    className={`w-full text-left rounded-lg px-3 py-2.5 transition-colors flex items-start gap-2 ${isSelected ? "bg-primary/10 border border-primary/20" : "hover:bg-muted/40 border border-transparent"}`}
+                    onClick={() => setSelectedView({ type: "source", repoId: repo.id })}
+                    data-testid={`sidebar-repo-${repo.id}`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <StatusIcon status={repo.status} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium truncate">{repo.name}</div>
+                      <div className="text-[11px] text-muted-foreground capitalize truncate">{repo.dbType} · {repo.status}</div>
+                    </div>
                   </button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
+                );
+              })
+            )}
+          </div>
 
-      <AddRepositoryDialog open={showAdd} onClose={() => setShowAdd(false)} />
-      {selectedRepo && <RepositorySheet repo={selectedRepo} onClose={() => setSelectedRepoId(null)} />}
+          <Separator className="mx-3" />
+
+          {/* ── SEMANTIC LAYERS section ─────────────────────────────────────────── */}
+          <div className="p-3 space-y-1">
+            <div className="flex items-center justify-between px-1 mb-2">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/60">Semantic Layers</span>
+              <button
+                className="text-[10px] text-primary hover:underline flex items-center gap-0.5 font-medium"
+                onClick={() => { setAddLayerDefaultRepo(undefined); setShowAddLayer(true); }}
+                data-testid="button-add-semantic-layer-sidebar"
+              >
+                <Plus className="w-3 h-3" />Add
+              </button>
+            </div>
+
+            {allLayers.length === 0 && !reposLoading ? (
+              <button
+                className="w-full rounded-lg border border-dashed py-4 text-xs text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors flex flex-col items-center gap-1"
+                onClick={() => { setAddLayerDefaultRepo(undefined); setShowAddLayer(true); }}
+                data-testid="button-first-add-layer"
+              >
+                <Sparkles className="w-5 h-5 opacity-30" />
+                Add first semantic layer
+              </button>
+            ) : (
+              allLayers.map(layer => {
+                const isSelected = selectedView?.type === "layer" && selectedView.layerId === layer.id;
+                return (
+                  <button
+                    key={layer.id}
+                    className={`w-full text-left rounded-lg px-3 py-2.5 transition-colors flex items-start gap-2 ${isSelected ? "bg-primary/10 border border-primary/20" : "hover:bg-muted/40 border border-transparent"}`}
+                    onClick={() => setSelectedView({ type: "layer", layerId: layer.id, repoId: layer._repoId })}
+                    data-testid={`sidebar-layer-${layer.id}`}
+                  >
+                    <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${layerStatusDot[layer.status] || "bg-muted-foreground/40"}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium truncate">{layer.name}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">{layer._repoName}</div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Right Content Pane ─────────────────────────────────────────────────── */}
+      <div className="flex-1 min-w-0 overflow-hidden bg-background">
+        {!selectedView ? (
+          /* Empty state */
+          <div className="h-full flex flex-col items-center justify-center gap-4 text-center p-8">
+            <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center">
+              <Database className="w-8 h-8 text-muted-foreground/40" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-lg">Data Repository</h3>
+              <p className="text-sm text-muted-foreground mt-1 max-w-sm">
+                Select a <strong>Data Source</strong> to view its schema, connection, and lake configuration — or select a <strong>Semantic Layer</strong> to build and generate your analytical schema.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 flex-wrap justify-center">
+              <Button onClick={() => setShowAddRepo(true)} data-testid="button-add-repository">
+                <Plus className="w-4 h-4 mr-2" />Connect Source
+              </Button>
+              {repos.length > 0 && (
+                <Button variant="outline" onClick={() => { setAddLayerDefaultRepo(undefined); setShowAddLayer(true); }} data-testid="button-add-layer-empty">
+                  <Sparkles className="w-4 h-4 mr-2" />Add Semantic Layer
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : selectedView.type === "source" && selectedRepo ? (
+          <DataSourceView
+            repo={selectedRepo}
+            onDelete={() => setSelectedView(null)}
+          />
+        ) : selectedView.type === "layer" && selectedLayer && selectedRepo ? (
+          <SemanticLayerDetailView
+            layer={selectedLayer}
+            repo={selectedRepo}
+            onDeleted={() => setSelectedView(null)}
+          />
+        ) : (
+          <div className="h-full flex items-center justify-center text-muted-foreground text-sm">
+            <Loader2 className="w-4 h-4 animate-spin mr-2" />Loading…
+          </div>
+        )}
+      </div>
+
+      {/* Dialogs */}
+      <AddRepositoryDialog open={showAddRepo} onClose={() => setShowAddRepo(false)} />
+      <AddSemanticLayerDialog
+        open={showAddLayer}
+        onClose={() => setShowAddLayer(false)}
+        repos={repos}
+        defaultRepoId={addLayerDefaultRepo}
+      />
     </div>
   );
 }

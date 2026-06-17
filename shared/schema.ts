@@ -1008,6 +1008,7 @@ export type DataInsightQuery = typeof dataInsightQueries.$inferSelect;
 export const dataSemanticEntities = pgTable("data_semantic_entities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   repositoryId: varchar("repository_id").notNull(),
+  layerId: varchar("layer_id"),
   entityType: text("entity_type").notNull().default("business_entity"),
   entityName: text("entity_name").notNull(),
   businessName: text("business_name").notNull(),
@@ -1021,6 +1022,22 @@ export const dataSemanticEntities = pgTable("data_semantic_entities", {
 export const insertDataSemanticEntitySchema = createInsertSchema(dataSemanticEntities).omit({ id: true, createdAt: true });
 export type InsertDataSemanticEntity = z.infer<typeof insertDataSemanticEntitySchema>;
 export type DataSemanticEntity = typeof dataSemanticEntities.$inferSelect;
+
+export const dataSemanticLayers = pgTable("data_semantic_layers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  repositoryId: varchar("repository_id").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  businessContext: text("business_context"),
+  analyticalFocus: text("analytical_focus"),
+  status: text("status").notNull().default("draft"),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+export const insertDataSemanticLayerSchema = createInsertSchema(dataSemanticLayers).omit({ id: true, createdAt: true, updatedAt: true });
+export type InsertDataSemanticLayer = z.infer<typeof insertDataSemanticLayerSchema>;
+export type DataSemanticLayer = typeof dataSemanticLayers.$inferSelect;
 
 export const registrationRequests = pgTable("registration_requests", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
