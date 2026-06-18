@@ -13195,6 +13195,64 @@ async function deployToMssql(
         }
         console.log(`[deployToMssql] ${resolvedDestTable} ← ${srcTbl}: matched ${colPairs.length}/${destCols.length} columns`);
 
+        // ── Schema evolution ────────────────────────────────────────────────
+        // Find source columns that have no matching dest column (new attributes
+        // added to the semantic layer after the table was originally deployed).
+        // For each one: infer an SQL type, ALTER TABLE to add the column, then
+        // include it in the colPairs so this sync already writes the data.
+        {
+          // Detect the naming prefix used by existing dest cols (e.g. "bronze_")
+          const prefixCounts = new Map<string, number>();
+          for (const dc of destCols) {
+            const m = dc.match(/^(bronze|silver|gold)_/i);
+            const p = m ? m[1].toLowerCase() + "_" : "";
+            prefixCounts.set(p, (prefixCounts.get(p) || 0) + 1);
+          }
+          let destPrefix = "";
+          let maxPfx = 0;
+          for (const [p, cnt] of prefixCounts) { if (cnt > maxPfx) { maxPfx = cnt; destPrefix = p; } }
+
+          // Helper: infer an appropriate SQL Server column type from a JS value
+          function inferSqlType(val: any): string {
+            if (val instanceof Date) return "DATETIME2(0)";
+            if (typeof val === "boolean") return "BIT";
+            if (typeof val === "number") return Number.isInteger(val) ? "INT" : "FLOAT";
+            const s = String(val);
+            if (/^\d{4}-\d{2}-\d{2}(T|\s|$)/.test(s)) return "DATETIME2(0)";
+            return s.length > 500 ? "NVARCHAR(MAX)" : "NVARCHAR(500)";
+          }
+
+          const alreadyMappedSrc = new Set(colPairs.map(p => p.srcCol.toLowerCase()));
+          const destColsLower = new Set(destCols.map(c => c.toLowerCase()));
+
+          for (const [srcLower, srcCol] of srcColsByLower) {
+            if (srcCol.startsWith("__")) continue; // skip internal sentinels
+            if (alreadyMappedSrc.has(srcLower)) continue; // already handled
+            const newDestCol = destPrefix ? `${destPrefix}${srcCol}` : srcCol;
+            if (destColsLower.has(newDestCol.toLowerCase())) continue; // col exists, skip
+            // Infer type from first non-null sample value
+            const sample = sourceRows.find(r => r[srcCol] != null)?.[srcCol];
+            if (sample === undefined) continue; // all nulls — skip (no type info)
+            const sqlType = inferSqlType(sample);
+            try {
+              await destPool.request().query(
+                `ALTER TABLE [${resolvedDestTable}] ADD [${newDestCol}] ${sqlType} NULL`
+              );
+              destCols.push(newDestCol);
+              destTypeMap.set(newDestCol, sqlType.split("(")[0].toLowerCase());
+              destColsLower.add(newDestCol.toLowerCase());
+              colPairs.push({ destCol: newDestCol, srcCol });
+              console.log(`[deployToMssql] schema evolution: +[${newDestCol}] ${sqlType} to [${resolvedDestTable}]`);
+            } catch (altErr: any) {
+              // Column may already exist (race / retry) — ignore that specific error
+              const em = (altErr?.message || "").toLowerCase();
+              if (!em.includes("already") && !em.includes("column names in each table must be unique")) {
+                console.warn(`[deployToMssql] schema evolution skipped [${newDestCol}]:`, altErr?.message);
+              }
+            }
+          }
+        }
+
         let upserted = 0;
         for (let i = 0; i < sourceRows.length; i += BATCH) {
           const batch = sourceRows.slice(i, i + BATCH);
