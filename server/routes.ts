@@ -13157,6 +13157,15 @@ async function deployToMssql(
         const srcColsByLower = new Map<string, string>();
         for (const c of Object.keys(sourceRows[0])) srcColsByLower.set(c.toLowerCase(), c);
 
+        // Normalized lookup: strip underscores/hyphens and lowercase
+        // e.g. "DateOfJoining" → "dateofjoining", "date_of_joining" → "dateofjoining"
+        const normalizeCol = (s: string) => s.replace(/[_\-\s]/g, "").toLowerCase();
+        const srcColsByNorm = new Map<string, string>(); // normalised → actual column name
+        for (const [lower, actual] of srcColsByLower) {
+          const norm = normalizeCol(lower);
+          if (!srcColsByNorm.has(norm)) srcColsByNorm.set(norm, actual);
+        }
+
         // Pair each dest column with its source column (alias first, then case-insensitive match)
         const colPairs: Array<{ destCol: string; srcCol: string }> = [];
         for (const destCol of destCols) {
@@ -13178,6 +13187,17 @@ async function deployToMssql(
                 //    e.g. "bronze_ZPEmployeeCode" → strip "bronze_" → "ZPEmployeeCode" → strip "ZP" → "EmployeeCode"
                 const withoutAbbr = withoutLayer.replace(/^[A-Z]{2,4}(?=[A-Z])/i, "");
                 actual = srcColsByLower.get(withoutAbbr.toLowerCase());
+              }
+            }
+            if (!actual) {
+              // 4. Underscore/hyphen-normalised match
+              //    e.g. dest "date_of_joining" → "dateofjoining" matches source "DateOfJoining"
+              //    Also applies after prefix/abbr stripping for compound names
+              const withoutLayer = destCol.replace(/^(bronze|silver|gold)_/i, "");
+              const withoutAbbr = withoutLayer.replace(/^[A-Z]{2,4}(?=[A-Z])/i, "");
+              for (const candidate of [destCol, withoutLayer, withoutAbbr]) {
+                actual = srcColsByNorm.get(normalizeCol(candidate));
+                if (actual) break;
               }
             }
             if (actual) colPairs.push({ destCol, srcCol: actual });
