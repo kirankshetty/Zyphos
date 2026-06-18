@@ -13161,11 +13161,25 @@ async function deployToMssql(
         const colPairs: Array<{ destCol: string; srcCol: string }> = [];
         for (const destCol of destCols) {
           if (destToSrc.has(destCol)) {
+            // Explicit alias wins
             const srcName = destToSrc.get(destCol)!;
             const actual = srcColsByLower.get(srcName.toLowerCase());
             if (actual) colPairs.push({ destCol, srcCol: actual });
           } else {
-            const actual = srcColsByLower.get(destCol.toLowerCase());
+            // 1. Try direct case-insensitive match
+            let actual = srcColsByLower.get(destCol.toLowerCase());
+            if (!actual) {
+              // 2. Strip medallion-layer prefix (bronze_/silver_/gold_) then retry
+              //    e.g. "bronze_EmployeeCode" → "EmployeeCode"
+              const withoutLayer = destCol.replace(/^(bronze|silver|gold)_/i, "");
+              actual = srcColsByLower.get(withoutLayer.toLowerCase());
+              if (!actual && withoutLayer !== destCol) {
+                // 3. Also strip a leading 2–4 char table abbreviation left by naming convention
+                //    e.g. "bronze_ZPEmployeeCode" → strip "bronze_" → "ZPEmployeeCode" → strip "ZP" → "EmployeeCode"
+                const withoutAbbr = withoutLayer.replace(/^[A-Z]{2,4}(?=[A-Z])/i, "");
+                actual = srcColsByLower.get(withoutAbbr.toLowerCase());
+              }
+            }
             if (actual) colPairs.push({ destCol, srcCol: actual });
           }
         }
@@ -13175,7 +13189,11 @@ async function deployToMssql(
         if (destCols.includes("_source_system")) colPairs.push({ destCol: "_source_system", srcCol: "__source_system__" });
         if (destCols.includes("source_system")) colPairs.push({ destCol: "source_system", srcCol: "__source_system__" });
 
-        if (colPairs.length === 0) continue; // no overlap between this source and dest — skip
+        if (colPairs.length === 0) {
+          console.warn(`[deployToMssql] ${resolvedDestTable} ← ${srcTbl}: no matching columns found — dest cols sample: [${destCols.slice(0, 5).join(", ")}], src cols sample: [${[...srcColsByLower.keys()].slice(0, 5).join(", ")}]`);
+          continue; // no overlap between this source and dest — skip
+        }
+        console.log(`[deployToMssql] ${resolvedDestTable} ← ${srcTbl}: matched ${colPairs.length}/${destCols.length} columns`);
 
         let upserted = 0;
         for (let i = 0; i < sourceRows.length; i += BATCH) {
