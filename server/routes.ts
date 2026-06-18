@@ -12215,13 +12215,31 @@ Return ONLY raw JSON, no markdown:
       const meta: typeof lakeGoldSilverMeta[string] = { gold: [], silver: [] };
       lakeGoldSilverMeta[lakeId] = meta;
 
-      // Helper: get columns from INFORMATION_SCHEMA + sample values
-      const discoverCols = async (tableName: string): Promise<string> => {
+      // ── Parse columns from transform_sql without MSSQL (zero-network fallback) ──
+      // Used when INFORMATION_SCHEMA discovery fails (firewall / timeout).
+      const parseColsFromSql = (sql: string): string => {
+        try {
+          // Handle: SELECT [DISTINCT] col1, col2, ... FROM ...
+          const upper = sql.trim().toUpperCase();
+          const selectStart = upper.indexOf("SELECT ");
+          const fromIdx = upper.lastIndexOf(" FROM ");
+          if (selectStart === -1 || fromIdx === -1 || fromIdx <= selectStart) return "";
+          let colsPart = sql.substring(selectStart + 7, fromIdx).trim();
+          if (colsPart.toUpperCase().startsWith("DISTINCT ")) colsPart = colsPart.substring(9).trim();
+          // Return comma-separated column names (no type info — type added below as "unknown")
+          return colsPart.split(",").map((c: string) => c.trim()).filter(Boolean).map((c: string) => `${c}:unknown`).join(", ");
+        } catch { return ""; }
+      };
+
+      // ── Primary: INFORMATION_SCHEMA + sample values; Fallback: SQL parsing ──
+      const discoverCols = async (tableName: string, fallbackSql?: string): Promise<string> => {
         try {
           const colRows = await queryMsSqlDb(lakeCfg,
             `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${tableName}' ORDER BY ORDINAL_POSITION`
           );
-          if (!colRows.length) return "UNKNOWN";
+          if (!colRows.length) {
+            return fallbackSql ? parseColsFromSql(fallbackSql) : "UNKNOWN";
+          }
           const colMeta: Array<{ name: string; type: string }> = (colRows as any[])
             .filter((c: any) => c.COLUMN_NAME)
             .map((c: any) => ({ name: c.COLUMN_NAME, type: (c.DATA_TYPE || "text").toLowerCase() }));
@@ -12244,30 +12262,44 @@ Return ONLY raw JSON, no markdown:
             const s = sampleVals[c.name];
             return `${c.name}:${c.type}${s && s.length ? `[${s.join(",")}]` : ""}`;
           }).join(", ");
-        } catch { return "UNKNOWN"; }
+        } catch {
+          // MSSQL unreachable — fall back to column names parsed from transform SQL
+          return fallbackSql ? parseColsFromSql(fallbackSql) : "UNKNOWN";
+        }
       };
 
-      // Gold definitions
+      // Gold definitions — fetch transform_sql so it can be parsed as fallback
       try {
         const goldRows = await pool.query(
-          `SELECT gold_table, gold_type, description FROM data_lake_gold_definitions WHERE lake_id = $1 AND status = 'active'`,
+          `SELECT gold_table, gold_type, description, transform_sql FROM data_lake_gold_definitions WHERE lake_id = $1 AND status = 'active'`,
           [lakeId]
         );
         await Promise.allSettled(goldRows.rows.map(async (gd: any) => {
-          const columns = await discoverCols(gd.gold_table);
-          meta.gold.push({ table: gd.gold_table, goldType: gd.gold_type, description: gd.description || "", columns });
+          const columns = await discoverCols(gd.gold_table, gd.transform_sql || "");
+          meta.gold.push({ table: gd.gold_table, goldType: gd.gold_type, description: gd.description || "", columns: columns || "UNKNOWN" });
         }));
       } catch { /* best-effort */ }
 
-      // Silver rules
+      // Silver rules — extract column names from rules JSON as fallback (no MSSQL needed)
       try {
         const silverRows = await pool.query(
-          `SELECT DISTINCT destination_silver_table FROM data_lake_silver_rules WHERE lake_id = $1`,
+          `SELECT destination_silver_table, rules FROM data_lake_silver_rules WHERE lake_id = $1`,
           [lakeId]
         );
+        // Deduplicate silver tables (multiple rules may reference the same table)
+        const seenSilver = new Set<string>();
         await Promise.allSettled(silverRows.rows.map(async (sr: any) => {
-          const columns = await discoverCols(sr.destination_silver_table);
-          meta.silver.push({ table: sr.destination_silver_table, columns });
+          if (seenSilver.has(sr.destination_silver_table)) return;
+          seenSilver.add(sr.destination_silver_table);
+          // Build fallback col list from rules (each rule has a `column` field, skip '*')
+          let fallbackSilverCols = "";
+          try {
+            const rules: Array<{ column: string }> = typeof sr.rules === "string" ? JSON.parse(sr.rules) : (sr.rules || []);
+            const uniqueCols = [...new Set(rules.map(r => r.column).filter(c => c && c !== "*"))];
+            fallbackSilverCols = uniqueCols.map(c => `${c}:unknown`).join(", ");
+          } catch { /* ignore */ }
+          const columns = await discoverCols(sr.destination_silver_table, fallbackSilverCols ? `SELECT ${fallbackSilverCols.split(",").map(c => c.split(":")[0].trim()).join(",")} FROM dummy` : undefined);
+          meta.silver.push({ table: sr.destination_silver_table, columns: columns || fallbackSilverCols || "UNKNOWN" });
         }));
       } catch { /* best-effort */ }
     }));
