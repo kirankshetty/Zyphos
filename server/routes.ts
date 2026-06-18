@@ -10035,7 +10035,11 @@ Return JSON in this exact format:
           // Build synthetic schema rows from entity definitions so the rest of the pipeline works
           for (const entity of layerEntities) {
             const cols = ((entity.columns as any[]) ?? []).map((c: any) => ({
-              name: c.name ?? c.sourceColumn ?? "col",
+              // Prefer the actual source column name so the generated DDL and
+              // tableMapping use names that exactly match the source table,
+              // eliminating snake_case ↔ PascalCase mismatches at deploy time.
+              name: c.sourceColumn ?? c.name ?? "col",
+              attributeName: c.name,   // kept for alias generation below
               type: c.type ?? "TEXT",
               isPrimaryKey: false,
               isForeignKey: false,
@@ -10239,20 +10243,31 @@ Example for payroll objective: ["PayRun","PayRunDetails","PaySlipView","PayGroup
       // Build star schema context block if entities exist
       let starSchemaContext = "";
       if (hasStarSchema) {
+        // Use source column name (c.sourceColumn) in the context shown to the AI —
+        // this is the exact name that appears in the source table and must appear
+        // in the bronze layer DDL so the sync can match without any mapping.
         const factBlock = factEntities.map((e: any) => {
-          const cols = (e.columns as any[] || []).map((c: any) => `  - ${c.name} (${c.type || "TEXT"}) — from ${c.sourceTable}.${c.sourceColumn}`).join("\n");
+          const cols = (e.columns as any[] || []).map((c: any) => {
+            const srcCol = c.sourceColumn ?? c.name;
+            return `  - ${srcCol} (${c.type || "TEXT"}) — from ${c.sourceTable || "?"}.${srcCol}`;
+          }).join("\n");
           const rels = (e.relationships as any[] || []).map((r: any) => `  - ${r.type} → ${r.relatedEntity} (keys: ${(r.joinKeys || []).join(", ")})`).join("\n");
           return `FACT TABLE: ${e.entityName} (business: "${e.businessName}")\nSource tables: ${(e.sourceTables as string[] || []).join(", ")}\nColumns:\n${cols || "  (see source tables)"}\nRelationships:\n${rels || "  (none defined)"}`;
         }).join("\n\n");
 
         const dimBlock = dimEntities.map((e: any) => {
-          const cols = (e.columns as any[] || []).map((c: any) => `  - ${c.name} (${c.type || "TEXT"}) — from ${c.sourceTable}.${c.sourceColumn}`).join("\n");
+          const cols = (e.columns as any[] || []).map((c: any) => {
+            const srcCol = c.sourceColumn ?? c.name;
+            return `  - ${srcCol} (${c.type || "TEXT"}) — from ${c.sourceTable || "?"}.${srcCol}`;
+          }).join("\n");
           return `DIMENSION TABLE: ${e.entityName} (business: "${e.businessName}")\nSource tables: ${(e.sourceTables as string[] || []).join(", ")}\nColumns:\n${cols || "  (see source tables)"}`;
         }).join("\n\n");
 
         starSchemaContext = `
 ═══ STAR SCHEMA DESIGN (from repository semantic layer) ═══
 The source repository has a pre-analysed star schema. Use this as your PRIMARY design blueprint — it defines how the raw source tables map to analytical fact and dimension tables.
+
+CRITICAL COLUMN NAMING RULE: The column names shown below are the EXACT names from the source tables. You MUST use these exact names (preserving PascalCase, camelCase, or snake_case as shown) in your bronze layer DDL — never translate them to a different case or style. The destination bronze column name (after the bronze_ table prefix) must match the source column name character-for-character so the sync engine can match them without any alias mapping.
 
 ${factBlock ? `── FACT TABLES ──\n${factBlock}` : ""}
 
@@ -10368,7 +10383,8 @@ ${hasStarSchema ? "IMPORTANT: A star schema design has been provided below. Use 
 LAYERED ARCHITECTURE — Generate ALL THREE layers in order:
 
 BRONZE LAYER (prefix: bronze_) — Raw ingested data:
-- Mirror source columns exactly; all columns nullable
+- Mirror source columns EXACTLY — preserve the original column name character-for-character (PascalCase, camelCase, or snake_case as it appears in the source). NEVER rename, reformat or translate column names (e.g. source has "DateOfJoining" → bronze column must be "DateOfJoining", NOT "date_of_joining"). This strict 1-to-1 naming lets the sync engine match source ↔ destination without any alias mapping.
+- All columns nullable
 - Add: _ingested_at ${layerIngestedAt}, _source_system (short text/nvarchar)
 - These tables are the direct sync targets
 - One bronze table per source table (e.g. bronze_employees, bronze_payroll_runs)
@@ -10418,12 +10434,28 @@ ${schemaText}`,
         }
       }
 
+      // Build columnAliases for each synthetic schema: maps srcColName → attrName
+      // Only populated where they differ (e.g. sourceColumn="DateOfJoining" but
+      // the original attribute name was "date_of_joining").
+      // This lets the sync engine use an explicit alias rather than heuristic matching.
+      const buildAliases = (cols: any[]): Record<string, string> => {
+        const aliases: Record<string, string> = {};
+        for (const c of cols) {
+          const srcName = c.name;           // now = c.sourceColumn (after the fix above)
+          const attrName = c.attributeName; // original semantic layer attribute name
+          if (attrName && attrName !== srcName) aliases[srcName] = attrName;
+        }
+        return aliases;
+      };
+
       const rawMapping = capped.map((s: any) => ({
         sourceTable: s.tableName,
         // Single-table mode: all source tables feed into the one user-specified destination table.
         // Default mode: each source table gets its own bronze_ prefixed destination.
         destinationTable: customDestTable ?? `bronze_${s.tableName.toLowerCase()}`,
+        // columns now uses source column names (c.name = c.sourceColumn after synthetic schema fix)
         columns: (s.columns as any[]).map((c: any) => c.name),
+        columnAliases: buildAliases(s.columns as any[]),
       }));
       // Deduplicate by destinationTable before saving — prevents doubles if generate-ddl is called multiple times.
       // In single-table mode this collapses all rows into one entry (all source tables → customDestTable).
@@ -10434,6 +10466,7 @@ ${schemaText}`,
             sourceTable: capped.map((s: any) => s.tableName).join(","),
             destinationTable: customDestTable,
             columns: [...new Set(capped.flatMap((s: any) => (s.columns as any[]).map((c: any) => c.name)))],
+            columnAliases: Object.assign({}, ...capped.map((s: any) => buildAliases(s.columns as any[]))),
           }]
         : rawMapping.filter(m => {
             if (seenDest.has(m.destinationTable)) return false;
