@@ -642,6 +642,59 @@ function EntityHITLBar({
   );
 }
 
+// ── Dim Table Card (with expandable attributes) ───────────────────────────────
+function DimTableCard({ dim, repoId, layerId, onUpdated }: { dim: any; repoId: string; layerId: string; onUpdated: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const VISIBLE = 8;
+  const cols: any[] = dim.columns || [];
+  const visible = expanded ? cols : cols.slice(0, VISIBLE);
+  const overflow = cols.length - VISIBLE;
+
+  return (
+    <div className={`rounded-lg border p-3 transition-colors ${dim.approved ? "bg-green-500/5 border-green-500/30" : "bg-card"}`} data-testid={`dim-table-${dim.entityName}`}>
+      <div className="flex items-start gap-2">
+        <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
+          <Layers className="w-4 h-4 text-muted-foreground" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="font-medium text-sm">{dim.businessName}</div>
+          <div className="text-[10px] font-mono text-muted-foreground">{dim.entityName}</div>
+          {dim.description && <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{dim.description}</div>}
+          {(dim.sourceTables || []).length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {dim.sourceTables.map((t: string, i: number) => (
+                <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
+              ))}
+            </div>
+          )}
+          {cols.length > 0 && (
+            <div className="mt-2 space-y-0.5 border-t pt-2">
+              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Attributes ({cols.length})</div>
+              {visible.map((col: any, i: number) => (
+                <div key={i} className="flex items-center gap-2 text-[11px]">
+                  <span className="font-mono text-foreground w-32 shrink-0 truncate">{col.name}</span>
+                  <span className="text-muted-foreground/50 w-16 shrink-0 truncate">{col.type}</span>
+                  <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
+                </div>
+              ))}
+              {overflow > 0 && (
+                <button
+                  onClick={() => setExpanded(v => !v)}
+                  className="text-[10px] text-primary hover:text-primary/80 pt-1 flex items-center gap-1 transition-colors"
+                  data-testid={`btn-expand-attrs-${dim.entityName}`}
+                >
+                  {expanded ? "▲ Show less" : `▼ +${overflow} more attributes`}
+                </button>
+              )}
+            </div>
+          )}
+          <EntityHITLBar entity={dim} repoId={repoId} layerId={layerId} onUpdated={onUpdated} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Batch Refine Bar (applies one prompt to all facts OR all dims) ─────────────
 function BatchRefineBar({
   entityType,
@@ -1038,39 +1091,7 @@ function SemanticLayerDetailView({
                     onUpdated={refetchEntities}
                   />
                   {dimTables.map((dim: any) => (
-                    <div key={dim.id} className={`rounded-lg border p-3 transition-colors ${dim.approved ? "bg-green-500/5 border-green-500/30" : "bg-card"}`} data-testid={`dim-table-${dim.entityName}`}>
-                      <div className="flex items-start gap-2">
-                        <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
-                          <Layers className="w-4 h-4 text-muted-foreground" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="font-medium text-sm">{dim.businessName}</div>
-                          <div className="text-[10px] font-mono text-muted-foreground">{dim.entityName}</div>
-                          {dim.description && <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{dim.description}</div>}
-                          {(dim.sourceTables || []).length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-1.5">
-                              {dim.sourceTables.map((t: string, i: number) => (
-                                <span key={i} className="text-[10px] bg-muted/50 border rounded px-1.5 py-0.5 font-mono">{t}</span>
-                              ))}
-                            </div>
-                          )}
-                          {(dim.columns || []).length > 0 && (
-                            <div className="mt-2 space-y-0.5 border-t pt-2">
-                              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Attributes ({dim.columns.length})</div>
-                              {dim.columns.slice(0, 8).map((col: any, i: number) => (
-                                <div key={i} className="flex items-center gap-2 text-[11px]">
-                                  <span className="font-mono text-foreground w-32 shrink-0 truncate">{col.name}</span>
-                                  <span className="text-muted-foreground/50 w-16 shrink-0 truncate">{col.type}</span>
-                                  <span className="text-muted-foreground flex-1 truncate">{col.description}</span>
-                                </div>
-                              ))}
-                              {dim.columns.length > 8 && <div className="text-[10px] text-muted-foreground/50 pt-1">+{dim.columns.length - 8} more attributes</div>}
-                            </div>
-                          )}
-                          <EntityHITLBar entity={dim} repoId={repo.id} layerId={layer.id} onUpdated={refetchEntities} />
-                        </div>
-                      </div>
-                    </div>
+                    <DimTableCard key={dim.id} dim={dim} repoId={repo.id} layerId={layer.id} onUpdated={refetchEntities} />
                   ))}
                 </div>
               )}
