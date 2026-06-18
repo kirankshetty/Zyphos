@@ -12195,6 +12195,83 @@ Return ONLY raw JSON, no markdown:
       }
     }));
 
+    // ── Discover Gold + Silver table columns for every MSSQL lake in context ─────
+    // Gold/silver tables are the business-ready analytics layer. They must appear
+    // in the schema context so the AI prefers them over raw bronze tables.
+    const lakeGoldSilverMeta: Record<string, {
+      gold: Array<{ table: string; goldType: string; description: string; columns: string }>;
+      silver: Array<{ table: string; columns: string }>;
+    }> = {};
+
+    await Promise.allSettled(reposForContext.map(async (r: any) => {
+      const lake = repoLakeMap[r.id];
+      if (!lake) return;
+      const dbType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
+      if (dbType !== "mssql" && dbType !== "sqlserver" && dbType !== "sql_server") return;
+      const lakeCfg = ((lake as any).destinationConfig as Record<string, any>) || {};
+      const lakeId = (lake as any).id as string;
+      if (lakeGoldSilverMeta[lakeId]) return; // already done for this lake
+
+      const meta: typeof lakeGoldSilverMeta[string] = { gold: [], silver: [] };
+      lakeGoldSilverMeta[lakeId] = meta;
+
+      // Helper: get columns from INFORMATION_SCHEMA + sample values
+      const discoverCols = async (tableName: string): Promise<string> => {
+        try {
+          const colRows = await queryMsSqlDb(lakeCfg,
+            `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${tableName}' ORDER BY ORDINAL_POSITION`
+          );
+          if (!colRows.length) return "UNKNOWN";
+          const colMeta: Array<{ name: string; type: string }> = (colRows as any[])
+            .filter((c: any) => c.COLUMN_NAME)
+            .map((c: any) => ({ name: c.COLUMN_NAME, type: (c.DATA_TYPE || "text").toLowerCase() }));
+          let sampleVals: Record<string, string[]> = {};
+          try {
+            const rows = await queryMsSqlDb(lakeCfg, `SELECT TOP 20 * FROM [${tableName}]`);
+            if (rows.length > 0) {
+              for (const col of colMeta) {
+                const isNumeric = ["int","bigint","smallint","tinyint","bit","decimal","numeric","float","real"].includes(col.type);
+                const isShortStr = ["nvarchar","varchar","char","nchar"].includes(col.type);
+                if (!isNumeric && !isShortStr) continue;
+                const vals = [...new Set((rows as any[]).map((row: any) => row[col.name])
+                  .filter((v: any) => v !== null && v !== undefined && String(v).length < 30)
+                )].slice(0, 5).map(String);
+                if (vals.length > 0 && vals.length <= 10) sampleVals[col.name] = vals;
+              }
+            }
+          } catch { /* sample is best-effort */ }
+          return colMeta.map(c => {
+            const s = sampleVals[c.name];
+            return `${c.name}:${c.type}${s && s.length ? `[${s.join(",")}]` : ""}`;
+          }).join(", ");
+        } catch { return "UNKNOWN"; }
+      };
+
+      // Gold definitions
+      try {
+        const goldRows = await pool.query(
+          `SELECT gold_table, gold_type, description FROM data_lake_gold_definitions WHERE lake_id = $1 AND status = 'active'`,
+          [lakeId]
+        );
+        await Promise.allSettled(goldRows.rows.map(async (gd: any) => {
+          const columns = await discoverCols(gd.gold_table);
+          meta.gold.push({ table: gd.gold_table, goldType: gd.gold_type, description: gd.description || "", columns });
+        }));
+      } catch { /* best-effort */ }
+
+      // Silver rules
+      try {
+        const silverRows = await pool.query(
+          `SELECT DISTINCT destination_silver_table FROM data_lake_silver_rules WHERE lake_id = $1`,
+          [lakeId]
+        );
+        await Promise.allSettled(silverRows.rows.map(async (sr: any) => {
+          const columns = await discoverCols(sr.destination_silver_table);
+          meta.silver.push({ table: sr.destination_silver_table, columns });
+        }));
+      } catch { /* best-effort */ }
+    }));
+
     const externalRepoContext = reposForContext.map((r: any) => {
       const lake = repoLakeMap[r.id];
       const semanticCtx = (r as any).semanticContext ? `\n  Business context: ${(r as any).semanticContext}` : "";
@@ -12204,6 +12281,8 @@ Return ONLY raw JSON, no markdown:
         const destType = ((lake as any).destinationDbType || "postgresql").toLowerCase();
         const tableMapping: Array<{ sourceTable: string; destinationTable: string; columns: string[] }> =
           (lake as any).tableMapping || [];
+        const lakeId = (lake as any).id as string;
+        const goldSilver = lakeGoldSilverMeta[lakeId] || { gold: [], silver: [] };
 
         let schemaText: string;
         if (tableMapping.length > 0) {
@@ -12214,17 +12293,33 @@ Return ONLY raw JSON, no markdown:
             if (!sourceSchemasByName[s.tableName]) sourceSchemasByName[s.tableName] = s.columns || [];
           }
 
-          schemaText = tableMapping.map((m: any) => {
-            const destCols: string[] = m.columns || [];
-            // IMPORTANT: only use columns that are confirmed to exist in the destination.
-            // Never fall back to source schema columns — the destination may only carry a subset.
-            const colList = destCols.length > 0
-              ? destCols.join(", ")
-              : `UNKNOWN — destination columns not yet discovered. ` +
-                `Use SELECT * FROM [${m.destinationTable}] with no explicit column list. ` +
-                `DO NOT guess or invent column names for this table.`;
-            return `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${colList}]`;
-          }).join("\n");
+          // ── GOLD layer (business-ready — prefer these for analytics) ──────
+          const goldSection = goldSilver.gold.length > 0
+            ? `  [GOLD — business-ready, prefer for analytics]\n` +
+              goldSilver.gold.map(g =>
+                `  ${g.table} (${g.goldType}) — ${g.description}\n    columns: [${g.columns}]`
+              ).join("\n")
+            : "";
+
+          // ── SILVER layer (cleaned, nullable removed) ──────────────────────
+          const silverSection = goldSilver.silver.length > 0
+            ? `  [SILVER — cleaned source data]\n` +
+              goldSilver.silver.map(s =>
+                `  ${s.table}\n    columns: [${s.columns}]`
+              ).join("\n")
+            : "";
+
+          // ── BRONZE layer (raw copy — use only if gold/silver lack the column) ─
+          const bronzeSection = `  [BRONZE — raw source copy, fallback only]\n` +
+            tableMapping.map((m: any) => {
+              const destCols: string[] = m.columns || [];
+              const colList = destCols.length > 0
+                ? destCols.join(", ")
+                : `UNKNOWN — use SELECT * FROM [${m.destinationTable}] with no explicit column list`;
+              return `  ${m.destinationTable} (source: ${m.sourceTable})\n    columns: [${colList}]`;
+            }).join("\n");
+
+          schemaText = [goldSection, silverSection, bronzeSection].filter(Boolean).join("\n\n");
         } else {
           // Fall back to source schemas if tableMapping is empty
           const schemas = repoSchemasMap[r.id] || [];
@@ -12238,7 +12333,8 @@ Return ONLY raw JSON, no markdown:
 
         return `Repo "${r.name}" (id: ${r.id}, type: ${destType}, via Data Lake "${(lake as any).name}", read-only: true)${semanticCtx}
   ⚠️ IMPORTANT: This repo has an ACTIVE DATA LAKE. DO NOT query the source server directly.
-  Query the destination tables listed below (they exist in the lake's ${destType} destination).
+  Query the destination tables in the lake's ${destType} destination — PREFER GOLD tables for analytics.
+  TABLE HIERARCHY (Gold > Silver > Bronze):
 ${schemaText || "  Tables being mapped."}`;
       }
 
@@ -12293,11 +12389,20 @@ INSTRUCTIONS:
    ${isScopedToLake
      ? `• You are operating in SCOPED mode for Data Lake "${(scopedLake as any).name}".
    • Query ONLY the destination tables listed under that lake's repositories.
-   • Do NOT generate any "builtin" queries — built-in HR tables are excluded from this scope.`
+   • Do NOT generate any "builtin" queries — built-in HR tables are excluded from this scope.
+   • TABLE PREFERENCE ORDER (strictly follow): Gold > Silver > Bronze.
+     – GOLD tables (prefixed gold_) are business-ready analytics views — USE THESE FIRST for any aggregation, headcount, or reporting question.
+     – SILVER tables (prefixed silver_) are cleaned source rows — use only if a gold table doesn't cover the column you need.
+     – BRONZE tables (prefixed bronze_) are raw source copies with many NULL columns — NEVER use bronze for aggregation or filtering. Only use bronze for diagnostic queries if explicitly asked.
+   • If a gold table exists that covers the question (e.g. gold_ZPDimEmployee for employee count, gold_ZPActiveEmployees for active employee list), query it — do NOT query the bronze table instead.`
      : `• If an active Data Lake covers the relevant domain, query the lake destination tables ONLY for that domain.
    • Do NOT also query the built-in HR table for the same domain (e.g. do NOT query both ZPEmployeeDetails AND employees for employee data).
    • Use the built-in HR tables ONLY for domains NOT covered by any active Data Lake (e.g. job_postings, leave_requests, attendance).
-   • NEVER mix rows from a Data Lake table with rows from a built-in platform table in the same analysis — they are different data sources and produce inconsistent results.`
+   • NEVER mix rows from a Data Lake table with rows from a built-in platform table in the same analysis — they are different data sources and produce inconsistent results.
+   • For repos with an active Data Lake, TABLE PREFERENCE ORDER: Gold > Silver > Bronze.
+     – GOLD tables (prefixed gold_) are business-ready — use for aggregation, headcount, and reporting.
+     – SILVER tables (prefixed silver_) are cleaned rows — use when gold doesn't cover the column needed.
+     – BRONZE tables (prefixed bronze_) have many NULL columns — NEVER aggregate on bronze.`
    }
 3. For each selected source, generate an appropriate SELECT query in the correct SQL dialect.
 4. Join related tables within the SAME source when it produces richer answers.
