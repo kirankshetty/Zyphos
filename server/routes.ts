@@ -10018,6 +10018,9 @@ Return JSON in this exact format:
 
   // Generate DDL for data lake using AI
   app.post("/api/data-lakes/:id/generate-ddl", requireAdmin, async (req, res) => {
+    // Declared outside try so the catch block can safely reference it even if the
+    // error fires before the lake is fetched (avoids TDZ ReferenceError in catch).
+    let preDdlStatus = "draft";
     try {
       const lake = await storage.getDataLake(req.params.id);
       if (!lake) return res.status(404).json({ message: "Not found" });
@@ -10097,6 +10100,9 @@ Return JSON in this exact format:
       const prompt = lake.constructionPrompt
         || "Create a data lake schema optimised for analytics, using all provided source tables.";
 
+      // Capture the current status so we can restore it on failure (an active lake
+      // that fails DDL re-generation should not regress to draft — it was deployed).
+      preDdlStatus = ((lake as any).status as string) ?? "draft";
       await storage.updateDataLake(lake.id, { status: "generating" });
 
       // Use a long-timeout client — DDL for 20 tables can take > 1 min
@@ -10482,8 +10488,11 @@ ${schemaText}`,
       res.json({ lake: updated, ddl });
     } catch (err: any) {
       console.error("[generate-ddl] Error:", err?.message || err);
-      // Revert status back to draft on failure
-      try { await storage.updateDataLake(req.params.id, { status: "draft", errorMessage: err?.message }); } catch {}
+      // Restore the pre-generation status on failure.
+      // If the lake was already active/deployed, keep it active so it continues
+      // to serve data — only new (never-deployed) lakes revert to draft.
+      const fallbackStatus = (preDdlStatus === "active" || preDdlStatus === "deployed") ? preDdlStatus : "draft";
+      try { await storage.updateDataLake(req.params.id, { status: fallbackStatus, errorMessage: err?.message }); } catch {}
       const status = err?.status || err?.statusCode || 500;
       const isRateLimit = status === 429 || String(err?.message).includes("rate_limit") || String(err?.code).includes("rate_limit");
       res.status(isRateLimit ? 429 : 500).json({
@@ -10636,6 +10645,23 @@ ${schemaText}`,
 
     (async () => {
       try {
+        // ── Safeguard: validate tableMapping has deployable entries ────────────
+        if (tableMapping.length === 0) {
+          const msg = "No table mappings configured. Please regenerate and deploy the DDL first.";
+          console.warn(`[sync-now] Lake ${lake.id} blocked: ${msg}`);
+          await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
+          await completePipelineRun(syncRunId, "failed", 0, 0, 0, msg).catch(() => {});
+          return;
+        }
+        const badEntries = tableMapping.filter((m: any) => !m.sourceTable || !m.destinationTable);
+        if (badEntries.length > 0) {
+          const msg = `${badEntries.length} mapping entries are missing sourceTable or destinationTable. Please regenerate and re-deploy the DDL.`;
+          console.warn(`[sync-now] Lake ${lake.id} blocked: ${msg}`);
+          await storage.updateDataLake(lake.id, { status: "error", errorMessage: msg });
+          await completePipelineRun(syncRunId, "failed", 0, 0, 0, msg).catch(() => {});
+          return;
+        }
+
         const result = isMssql
           ? await deployToMssql(cfg, repos, tableMapping, syncMode as "full" | "incremental")
           : await deployToMongoDB(cfg, repos, tableMapping);
@@ -13133,7 +13159,41 @@ async function deployToMssql(
         destToSrc.set(destCol, srcCol);
       }
 
+      // For single-table mappings the sourceTable field may be a comma-joined list of multiple
+      // source tables. Each is processed independently so column matching is per-source-schema.
+      const sourceTables = sourceTable.split(",").map(t => t.trim()).filter(Boolean);
+
+      // ── Pre-flight: verify at least one source is reachable BEFORE touching dest ──
+      // This prevents TRUNCATE from wiping the destination when the source is temporarily
+      // unavailable (e.g. relay timeout, network glitch), which would leave the dest empty.
+      if (syncMode === "full" && !doMerge && !truncatedDestTables.has(resolvedDestTable)) {
+        let anySourceReachable = false;
+        for (const srcTbl of sourceTables) {
+          if (anySourceReachable) break;
+          for (const repo of repos) {
+            try {
+              const repoCfg = (repo.connectionConfig || {}) as Record<string, any>;
+              const repoDbType = (repo.dbType || "postgresql").toLowerCase();
+              if (repoDbType === "mssql" || repoDbType === "sqlserver") {
+                if (repoCfg.relayToken) registerToken(repo.id, repoCfg.relayToken);
+                await queryMsSqlDb(repoCfg, `SELECT TOP 1 1 AS _probe FROM [${srcTbl}]`, repo.id);
+              } else {
+                await queryExternalDb(repoCfg, `SELECT 1 AS _probe FROM "${srcTbl}" LIMIT 1`);
+              }
+              anySourceReachable = true;
+              break;
+            } catch (_) { /* probe failed for this repo — try next */ }
+          }
+        }
+        if (!anySourceReachable) {
+          console.warn(`[deployToMssql] Pre-flight: all sources unreachable for "${destinationTable}" — TRUNCATE skipped, destination preserved`);
+          result.tablesSkipped += sourceTables.length;
+          continue;
+        }
+      }
+
       // Full sync: truncate destination table before inserting fresh data (once per dest)
+      // Only reached after the pre-flight probe confirms at least one source is reachable.
       if (syncMode === "full" && !doMerge && !truncatedDestTables.has(resolvedDestTable)) {
         try {
           await destPool.request().query(`TRUNCATE TABLE [${resolvedDestTable}]`);
@@ -13148,10 +13208,6 @@ async function deployToMssql(
           await destPool.request().query(`DELETE FROM [${resolvedDestTable}] WHERE [${naturalKey}] IS NULL`);
         } catch (_) { /* ignore */ }
       }
-
-      // For single-table mappings the sourceTable field may be a comma-joined list of multiple
-      // source tables. Each is processed independently so column matching is per-source-schema.
-      const sourceTables = sourceTable.split(",").map(t => t.trim()).filter(Boolean);
       let totalUpserted = 0;
       let anySourceFound = false;
       const BATCH = 50;
