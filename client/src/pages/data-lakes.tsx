@@ -6,7 +6,7 @@ import {
   Layers, Plus, Loader2, Wand2, Play, Copy, Check, CalendarClock,
   Database, Sparkles, ChevronDown, ChevronRight, Trash2, Eye, EyeOff,
   AlertCircle, CheckCircle2, Clock, RefreshCw, Zap, Pencil, Info,
-  BarChart2, Shield, ShieldAlert,
+  BarChart2, Shield, ShieldAlert, Table2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -124,7 +124,7 @@ function nextRunCountdown(nextRunAt: string | null) {
 // ── Pipeline Dashboard ────────────────────────────────────────────────────────
 function LakePipelineDashboard({ lake }: { lake: DataLake }) {
   const { toast } = useToast();
-  const [tab, setTab] = useState<"pipeline" | "quality" | "schedule">("pipeline");
+  const [tab, setTab] = useState<"pipeline" | "quality" | "schedule" | "data">("pipeline");
   const isActive = lake.status === "syncing" || lake.status === "constructing";
 
   const { data: runs = [], refetch: refetchRuns } = useQuery<PipelineRun[]>({
@@ -229,10 +229,13 @@ function LakePipelineDashboard({ lake }: { lake: DataLake }) {
       )}
 
       {/* Tab bar */}
-      <div className="flex gap-0.5">
+      <div className="flex gap-0.5 flex-wrap">
         <TabBtn id="pipeline" icon={<BarChart2 className="w-3.5 h-3.5" />} label="Pipeline" count={runs.length} />
         <TabBtn id="quality" icon={<Shield className="w-3.5 h-3.5" />} label="Quality" count={qualityRules.length} />
         <TabBtn id="schedule" icon={<CalendarClock className="w-3.5 h-3.5" />} label="Schedule" count={schedules.length} />
+        {lake.status === "active" && (
+          <TabBtn id="data" icon={<Table2 className="w-3.5 h-3.5" />} label="Data" />
+        )}
       </div>
 
       {/* ── Pipeline Tab ──────────────────────────────────────────────────────── */}
