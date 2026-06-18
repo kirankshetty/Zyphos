@@ -10283,6 +10283,9 @@ Your DDL MUST implement the above star schema structure. Each fact/dimension ent
       const isMongoDb = destType === "mongodb" || destType === "mongo";
 
       let ddl = "";
+      // Declared here (outer scope) so it's accessible after the if/else for tableMapping.
+      // Assigned inside the SQL branch below.
+      let customDestTable: string | null = null;
 
       if (isMongoDb) {
         // ── MongoDB: generate collection validator scripts ────────────────────
@@ -10354,7 +10357,8 @@ ${schemaText}`,
         const customTableMatch = prompt.match(
           /(?:table\s+called|table\s+named|into\s+(?:a\s+)?(?:single\s+)?(?:table\s+)?|create\s+(?:a\s+)?(?:single\s+)?table\s+(?:called\s+|named\s+)?)([A-Za-z_][A-Za-z0-9_]{2,})/i,
         );
-        const customDestTable = customTableMatch
+        // Assign to the outer-scoped let (declared before the if/isMongoDb block)
+        customDestTable = customTableMatch
           ? customTableMatch[1].replace(/['"]/g, "").trim()
           : null;
 
