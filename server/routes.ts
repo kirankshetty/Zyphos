@@ -12493,7 +12493,13 @@ Rules:
     – Example: EmploymentType:nvarchar[Full Time,Contract] → WHERE EmploymentType = 'Full Time'
   • DATE columns (date, datetime, datetime2, smalldatetime): use DATEDIFF / DATEADD — NEVER UPPER() or LIKE.
   • If no sample values shown for a string column, use UPPER(col) LIKE UPPER('%value%') for case-insensitive matching.
-  • NEVER apply UPPER(), LOWER(), or LIKE to a numeric/integer column — this causes a database type error.`;
+  • NEVER apply UPPER(), LOWER(), or LIKE to a numeric/integer column — this causes a database type error.
+- CRITICAL — Data completeness for aggregate queries: When computing AVG, SUM, or any metric on a nullable column, ALWAYS include:
+  • COUNT(*) AS total_rows — total records in the table
+  • COUNT(<col>) AS non_null_count — how many records have a non-null value for the aggregated column
+  This ensures the analysis can report "139 employees found, but date_of_birth is empty for all (0% completeness)" rather than just returning NULL.
+  – Example for average age: SELECT COUNT(*) AS total_employees, COUNT(date_of_birth) AS employees_with_dob, AVG(DATEDIFF(year, date_of_birth, GETDATE())) AS avg_age FROM [gold_ZPDimEmployee]
+  – Example for average salary: SELECT COUNT(*) AS total_employees, COUNT(monthly_billing_amount) AS with_salary, AVG(monthly_billing_amount) AS avg_salary FROM [gold_ZPDimEmployee]`;
 
     let plan: any;
     try {
@@ -12705,9 +12711,11 @@ Rules:
       if (!rows.length) return "[]";
       // Prefer a meaningful subset of columns (avoid huge binary/text blobs)
       const allKeys = Object.keys(rows[0]);
-      // Drop columns whose values are consistently null/empty — not useful for analysis
+      // Drop columns whose values are consistently null/empty — ONLY when there are populated alternatives.
+      // When ALL columns are null (e.g. AVG returns a single null row), keep all keys so the AI
+      // can still see the column names and report "field is empty in the source system".
       const usefulKeys = allKeys.filter(k => rows.slice(0, 10).some(r => r[k] != null && r[k] !== ""));
-      const keys = usefulKeys.length ? usefulKeys : allKeys;
+      const keys = usefulKeys.length > 0 ? usefulKeys : allKeys; // fall back to all keys when everything is null
       // Try progressively fewer rows until it fits
       for (let n = Math.min(30, rows.length); n >= 5; n -= 5) {
         const subset = rows.slice(0, n).map(row => {
@@ -12757,6 +12765,14 @@ Rules:
   • Example: {"avg_salary": 75000} → card with title "Average Salary", value "₹75,000", vizType "cards"
   • Example: {"employee_count": 139, "avg_ctc": 850000} → two separate metric cards
   • NEVER show a one-row aggregate as a table with a single cell — it must be metric cards.
+- CRITICAL — NULL aggregation handling: When an aggregate metric (AVG, SUM) returns null, it means the source field is empty for all records. Handle this explicitly:
+  • If the row contains total_rows or total_employees (e.g. {total_employees: 139, employees_with_dob: 0, avg_age: null}):
+    – Show "Total Employees: 139" as a metric card
+    – Show the null metric as "N/A — field not populated in source" 
+    – In summary, state: "139 employees were found. The date_of_birth field is not populated in the source system for any employee, so average age cannot be calculated. To enable age analytics, update DateOfBirth in the source HR system."
+    – In insights, give actionable data hygiene guidance.
+  • NEVER just say "no data returned" when total_rows > 0 — employees were found, just the specific field is empty.
+  • The difference between 0 rows and null metric: 0 rows = no employees matched; null metric = employees exist but the field is empty.
 - Grouped aggregate results (AVG/SUM/COUNT with GROUP BY department/location/etc.): these ARE tabular — put them in tableData AND show as a bar chart. Each row is department/group + metric value.
 - Zero-result rule (STRICT): If the primary metric being asked about has 0 records (e.g. attrition count = 0, no exit rows found):
   1. Set tableData = [] (empty array — do NOT show a table full of zeros)
