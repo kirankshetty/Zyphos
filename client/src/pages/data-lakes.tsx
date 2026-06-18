@@ -859,6 +859,20 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
     pollRef.current = setInterval(() => { onRefresh(); }, 4000);
   }
 
+  const syncNowMutation = useMutation({
+    mutationFn: async () => {
+      const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/sync-now`, {});
+      if (!r.ok) { const e = await r.json(); throw new Error(e.message); }
+      return r.json();
+    },
+    onSuccess: () => {
+      onRefresh();
+      toast({ title: "Sync started", description: "Pulling latest data from source — status will update automatically." });
+      startPolling();
+    },
+    onError: (e: any) => toast({ title: "Sync failed", description: e.message, variant: "destructive" }),
+  });
+
   const generateDDLMutation = useMutation({
     mutationFn: async () => {
       const r = await apiRequest("POST", `/api/data-lakes/${lake.id}/generate-ddl`, {});
@@ -984,6 +998,29 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
                 </TooltipContent>
               </Tooltip>
 
+              {lake.status === "active" && (() => {
+                const isSyncBusy = syncNowMutation.isPending || lake.status === "syncing";
+                return (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="sm" className="h-7 text-xs"
+                        onClick={() => syncNowMutation.mutate()}
+                        disabled={isSyncBusy}
+                        data-testid={`btn-sync-now-${lake.id}`}
+                      >
+                        {isSyncBusy
+                          ? <Loader2 className="w-3 h-3 animate-spin mr-1" />
+                          : <Zap className="w-3 h-3 mr-1" />}
+                        {isSyncBusy ? "Syncing…" : "Sync Now"}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="max-w-[220px] text-xs leading-relaxed">
+                      <p className="font-medium mb-0.5">Sync Now</p>
+                      <p>Pull the latest data from your source into the bronze layer, then auto-apply silver and gold transforms.</p>
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })()}
               {lake.ddlScript && lake.status !== "active" && (() => {
                 const directDeploy = ["postgresql", "postgres", "mssql", "sqlserver", "sql_server", "mongodb"].includes((lake.destinationDbType || "postgresql").toLowerCase());
                 const isDeployBusy = deployMutation.isPending
