@@ -592,21 +592,21 @@ export default function CustomPagesPage() {
   }, [pages, searchQuery, sortBy]);
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
-    queryKey: ["/api/ai-agents"],
+    queryKey: ["/api/ai-agents?limit=200"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: workflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
-    queryKey: ["/api/ai-workflows"],
+    queryKey: ["/api/ai-workflows?limit=200"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: integrations = [] } = useQuery<Integration[]>({
-    queryKey: ["/api/integrations"],
+    queryKey: ["/api/integrations?limit=200"],
   });
 
   const { data: pageSectionsData = [] } = useQuery<PageSection[]>({
-    queryKey: ["/api/page-sections"],
+    queryKey: ["/api/page-sections?limit=200"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 

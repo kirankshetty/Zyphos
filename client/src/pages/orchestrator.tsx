@@ -589,17 +589,17 @@ export default function OrchestratorPage() {
   }, [workflows, searchQuery, sortBy]);
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
-    queryKey: ["/api/ai-agents"],
+    queryKey: ["/api/ai-agents?limit=200"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: allIntegrations = [] } = useQuery<Integration[]>({
-    queryKey: ["/api/integrations"],
+    queryKey: ["/api/integrations?limit=200"],
     enabled: !isPlatformUser,
   });
 
   const { data: allWorkflows = [] } = useQuery<AiOrchestratorWorkflow[]>({
-    queryKey: ["/api/ai-workflows"],
+    queryKey: ["/api/ai-workflows?limit=200"],
     enabled: !isPlatformUser,
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });

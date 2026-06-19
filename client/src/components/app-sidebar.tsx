@@ -37,7 +37,7 @@ import {
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
   Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers, Palette,
-  Database, LineChart,
+  Database, LineChart, Stethoscope,
 } from "lucide-react";
 import type { CustomApp, Company } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
@@ -61,6 +61,7 @@ const mainNav = [
 const commandCentreNav = [
   { title: "Control Panel", url: "/control-panel", icon: LayoutDashboard },
   { title: "Payroll Command Centre", url: "/payroll-command-centre", icon: Sparkles },
+  { title: "Self-Healing", url: "/self-healing", icon: Stethoscope },
 ];
 
 const adminNav = [
@@ -106,6 +107,7 @@ const supportNav = [
 
 const operationsNav = [
   { title: "Observability", url: "/observability", icon: Activity },
+  { title: "Self-Healing", url: "/self-healing", icon: Stethoscope },
 ];
 
 const configurationNav = [
@@ -164,6 +166,7 @@ const URL_TO_PERMISSION_MODULE: Record<string, string> = {
   "/access-control": "access-control",
   "/control-panel": "payroll",
   "/payroll-command-centre": "payroll",
+  "/self-healing": "self-healing",
 };
 
 export function AppSidebar() {

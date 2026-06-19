@@ -4,6 +4,7 @@ import { db } from "./db";
 import { sql } from "drizzle-orm";
 import { executeOrchestration } from "./orchestration-runner";
 import { runDataLakeSync } from "./routes";
+import { runSelfHealingChecks } from "./self-healing";
 
 const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
 const DEFAULT_HOUR_IST = 22;
@@ -260,4 +261,37 @@ export async function startScheduler() {
   setInterval(() => { tickDataLakeSyncs().catch(() => {}); }, 60_000);
   // Run lake sync check immediately on startup too
   tickDataLakeSyncs().catch(() => {});
+
+  // ── Self-healing tick every 15 minutes ──
+  const SELF_HEALING_INTERVAL_MS = 15 * 60_000;
+  let healingRunning = false;
+  async function tickSelfHealing() {
+    if (healingRunning) return;
+    healingRunning = true;
+    try {
+      log("[self-healing] Starting scheduled scan...", "self-healing");
+      const companies = await storage.getCompanies();
+      for (const company of companies) {
+        const run = await storage.createSelfHealingRun({ companyId: company.id, status: "running" });
+        try {
+          const issues = await runSelfHealingChecks(company.id);
+          await storage.updateSelfHealingRun(run.id, { issueCount: issues.length, status: "completed", completedAt: new Date() });
+          for (const issue of issues) {
+            await storage.createSelfHealingIssue({ ...issue, runId: run.id, companyId: company.id });
+          }
+          log(`[self-healing] Company ${company.id} scan done — ${issues.length} issue(s) found`, "self-healing");
+        } catch (err: any) {
+          await storage.updateSelfHealingRun(run.id, { status: "failed", errorMessage: err.message });
+          log(`[self-healing] Company ${company.id} scan error — ${err.message}`, "self-healing");
+        }
+      }
+    } catch (err: any) {
+      log(`[self-healing] tick error — ${err.message}`, "self-healing");
+    } finally {
+      healingRunning = false;
+    }
+  }
+  setInterval(() => { tickSelfHealing().catch(() => {}); }, SELF_HEALING_INTERVAL_MS);
+  // Run self-healing check immediately on startup too
+  tickSelfHealing().catch(() => {});
 }

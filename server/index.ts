@@ -7,6 +7,7 @@ import { initJobQueue, startJobWorker } from "./job-queue";
 import { startBullWorker } from "./bull-worker";
 import { attachRelayServer } from "./relay";
 import { generalApiLimiter } from "./rate-limit";
+import { runSelfHealingMigration } from "./self-healing-migration";
 
 const app = express();
 const httpServer = createServer(app);
@@ -60,6 +61,7 @@ app.use((req, res, next) => {
 (async () => {
   // Initialize PostgreSQL job queue table + critical DB indexes (req 2, 7)
   await initJobQueue();
+  await runSelfHealingMigration();
 
   await registerRoutes(httpServer, app);
 

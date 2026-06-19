@@ -66,6 +66,7 @@ import PortalThemePage from "@/pages/portal-theme";
 import DataRepositoriesPage from "@/pages/data-repositories";
 import DataInsightsPage from "@/pages/data-insights";
 import DataLakesPage from "@/pages/data-lakes";
+import SelfHealingPage from "@/pages/self-healing";
 
 const RESERVED_PATHS = [
   "/", "/super-admin", "/setup-password", "/employees", "/leave", "/attendance", "/recruitment",
@@ -79,6 +80,7 @@ const RESERVED_PATHS = [
   "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
   "/app-builder", "/apps", "/portal-theme",
   "/data-repositories", "/data-insights", "/data-lakes",
+  "/self-healing",
 ];
 
 function PlatformHeaderBar() {
@@ -271,6 +273,7 @@ function AuthenticatedLayout() {
               <Route path="/data-repositories" component={DataRepositoriesPage} />
               <Route path="/data-lakes" component={DataLakesPage} />
               <Route path="/data-insights" component={DataInsightsPage} />
+              <Route path="/self-healing" component={SelfHealingPage} />
               <Route path="/pages/:slug">
                 {(params: { slug: string }) => <PageRenderer slug={params.slug} />}
               </Route>

@@ -5323,6 +5323,95 @@ RULES:
     res.json(agents);
   });
 
+  // ── Self-Healing ──────────────────────────────────────────────────
+  app.get("/api/self-healing/runs", requireAdmin, async (req, res) => {
+    const { page, limit } = parsePagination(req);
+    res.json(await storage.getSelfHealingRunsPaginated(page, limit));
+  });
+
+  app.get("/api/self-healing/runs/:id", requireAdmin, async (req, res) => {
+    const run = await storage.getSelfHealingRun(req.params.id);
+    if (!run) return res.status(404).json({ message: "Run not found" });
+    res.json(run);
+  });
+
+  app.get("/api/self-healing/issues", requireAdmin, async (req, res) => {
+    const { page, limit } = parsePagination(req);
+    const runId = req.query.runId as string | null;
+    res.json(await storage.getSelfHealingIssuesPaginated(runId, page, limit));
+  });
+
+  app.get("/api/self-healing/issues/:id", requireAdmin, async (req, res) => {
+    const issue = await storage.getSelfHealingIssue(req.params.id);
+    if (!issue) return res.status(404).json({ message: "Issue not found" });
+    res.json(issue);
+  });
+
+  app.post("/api/self-healing/scan", requireAdmin, async (req, res) => {
+    const companyId = await getSessionCompanyId(req);
+    const run = await storage.createSelfHealingRun({ companyId, status: "running" });
+    try {
+      const issues = await runSelfHealingChecks(companyId || undefined);
+      await storage.updateSelfHealingRun(run.id, { issueCount: issues.length, status: "completed", completedAt: new Date() });
+      for (const issue of issues) {
+        await storage.createSelfHealingIssue({ ...issue, runId: run.id, companyId });
+      }
+      res.json({ runId: run.id, issuesFound: issues.length });
+    } catch (err: any) {
+      await storage.updateSelfHealingRun(run.id, { status: "failed", errorMessage: err.message });
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/self-healing/approve", requireAdmin, async (req, res) => {
+    const { issueIds, confirmText } = req.body;
+    if (!Array.isArray(issueIds) || issueIds.length === 0) return res.status(400).json({ message: "issueIds array required" });
+    const issues: any[] = [];
+    for (const id of issueIds) {
+      const issue = await storage.getSelfHealingIssue(id);
+      if (!issue) continue;
+      if (issue.status !== "pending_review") continue;
+      if (issue.riskLevel === "destructive" && confirmText !== "CONFIRM") {
+        return res.status(403).json({ message: `Destructive fix "${issue.title}" requires typing "CONFIRM"` });
+      }
+      if (issue.severity === "critical" && issueIds.length > 1) {
+        return res.status(403).json({ message: "Critical issues must be approved individually" });
+      }
+      issues.push(issue);
+    }
+    for (const issue of issues) {
+      await storage.updateSelfHealingIssue(issue.id, { status: "approved", approvedBy: req.session.userId || "system", approvedAt: new Date() });
+    }
+    res.json({ approved: issues.length });
+  });
+
+  app.post("/api/self-healing/execute", requireAdmin, async (req, res) => {
+    const { issueId } = req.body;
+    if (!issueId) return res.status(400).json({ message: "issueId required" });
+    const issue = await storage.getSelfHealingIssue(issueId);
+    if (!issue) return res.status(404).json({ message: "Issue not found" });
+    if (issue.status !== "approved") return res.status(403).json({ message: "Issue must be approved before execution" });
+    if (!issue.fixSql) return res.status(400).json({ message: "No fix SQL available for this issue" });
+    await storage.updateSelfHealingIssue(issueId, { status: "fixing", executedBy: req.session.userId || "system", executedAt: new Date() });
+    try {
+      const result = await executeFix(issue.fixSql);
+      await storage.updateSelfHealingIssue(issueId, { status: "verified", verifiedAt: new Date(), resultMessage: result.message, resultRowsAffected: result.rowsAffected });
+      res.json({ success: true, rowsAffected: result.rowsAffected, message: result.message });
+    } catch (err: any) {
+      await storage.updateSelfHealingIssue(issueId, { status: "failed", resultMessage: err.message });
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/self-healing/dismiss", requireAdmin, async (req, res) => {
+    const { issueId } = req.body;
+    if (!issueId) return res.status(400).json({ message: "issueId required" });
+    const issue = await storage.getSelfHealingIssue(issueId);
+    if (!issue) return res.status(404).json({ message: "Issue not found" });
+    await storage.updateSelfHealingIssue(issueId, { status: "dismissed" });
+    res.json({ success: true });
+  });
+
   app.get("/api/ai-agents/:id", requireAdmin, async (req, res) => {
     const agent = await storage.getAiAgent(req.params.id);
     if (!agent) return res.status(404).json({ message: "Agent not found" });
