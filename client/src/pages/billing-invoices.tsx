@@ -198,6 +198,7 @@ export default function BillingInvoicesPage() {
 
   const { data: invoices = [], isLoading } = useQuery<Invoice[]>({
     queryKey: ["/api/invoices"],
+    select: (res: any) => Array.isArray(res) ? res : res?.data ?? [],
   });
 
   const totalBilled = invoices.reduce((s, inv) => s + parseFloat(inv.totalAmount || "0"), 0);

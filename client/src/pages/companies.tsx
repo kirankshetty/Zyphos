@@ -33,6 +33,7 @@ export default function CompaniesPage() {
 
   const { data: companies = [], isLoading } = useQuery<Company[]>({
     queryKey: ["/api/companies"],
+    select: (res: any) => Array.isArray(res) ? res : res?.data ?? [],
   });
 
   const createMutation = useMutation({
