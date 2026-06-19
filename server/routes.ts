@@ -27,6 +27,7 @@ import {
   users, resourceAccessMappings, roles,
 } from "@shared/schema";
 import { pool, db } from "./db";
+import { runSelfHealingChecks, executeFix } from "./self-healing";
 import {
   runDataLakeEnhancementMigration,
   registerDataLakeEnhancementRoutes,

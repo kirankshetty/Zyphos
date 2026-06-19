@@ -1074,3 +1074,48 @@ export const registrationRequests = pgTable("registration_requests", {
 export const insertRegistrationRequestSchema = createInsertSchema(registrationRequests).omit({ id: true, createdAt: true, status: true, setupToken: true, setupTokenExpiresAt: true });
 export type InsertRegistrationRequest = z.infer<typeof insertRegistrationRequestSchema>;
 export type RegistrationRequest = typeof registrationRequests.$inferSelect;
+
+// ─── Self-Healing System ──────────────────────────────────────────────────
+export const selfHealingRuns = pgTable("self_healing_runs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id"),
+  startedAt: timestamp("started_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+  issueCount: integer("issue_count").notNull().default(0),
+  status: text("status").notNull().default("running"), // running | completed | failed
+  errorMessage: text("error_message"),
+});
+export const insertSelfHealingRunSchema = createInsertSchema(selfHealingRuns).omit({ id: true, startedAt: true });
+export type InsertSelfHealingRun = z.infer<typeof insertSelfHealingRunSchema>;
+export type SelfHealingRun = typeof selfHealingRuns.$inferSelect;
+
+export const selfHealingIssues = pgTable("self_healing_issues", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  runId: varchar("run_id").notNull(),
+  checkId: text("check_id").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull(),
+  severity: text("severity").notNull().default("medium"),
+  category: text("category").notNull().default("data_quality"),
+  riskLevel: text("risk_level").notNull().default("safe"),
+  affectedTarget: text("affected_target").notNull(),
+  diagnosis: text("diagnosis").notNull(),
+  proposedFix: text("proposed_fix").notNull(),
+  fixSql: text("fix_sql"),
+  fixPayload: jsonb("fix_payload"),
+  estimatedImpact: text("estimated_impact").notNull(),
+  requiresConfirmation: boolean("requires_confirmation").notNull().default(false),
+  status: text("status").notNull().default("pending_review"), // pending_review | approved | fixing | verified | dismissed | failed
+  approvedBy: varchar("approved_by"),
+  approvedAt: timestamp("approved_at"),
+  executedAt: timestamp("executed_at"),
+  verifiedAt: timestamp("verified_at"),
+  executedBy: varchar("executed_by"),
+  resultMessage: text("result_message"),
+  resultRowsAffected: integer("result_rows_affected"),
+  companyId: varchar("company_id"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+export const insertSelfHealingIssueSchema = createInsertSchema(selfHealingIssues).omit({ id: true, createdAt: true });
+export type InsertSelfHealingIssue = z.infer<typeof insertSelfHealingIssueSchema>;
+export type SelfHealingIssue = typeof selfHealingIssues.$inferSelect;

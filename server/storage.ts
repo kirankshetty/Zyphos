@@ -12,6 +12,7 @@ import {
   pricingConfig,
   customApps,
   dataRepositories, dataRepositorySchemas, dataLakes, dataLakeSyncSchedules, dataInsightQueries, insightReportSchedules, dataSemanticEntities, dataSemanticLayers,
+  selfHealingRuns, selfHealingIssues,
   type DataRepository, type InsertDataRepository,
   type DataRepositorySchemaItem, type InsertDataRepositorySchemaItem,
   type DataLake, type InsertDataLake,
@@ -57,6 +58,8 @@ import {
   type AiOrchestratorWorkflow, type InsertAiOrchestratorWorkflow,
   type WorkflowSubscription, type InsertWorkflowSubscription,
   type PayrollConfigSubscription, type InsertPayrollConfigSubscription,
+  type SelfHealingRun, type InsertSelfHealingRun,
+  type SelfHealingIssue, type InsertSelfHealingIssue,
   type AiExecutionLog, type InsertAiExecutionLog,
   type OrchestratorRoleMapping, type InsertOrchestratorRoleMapping,
   type Notification, type InsertNotification,
@@ -242,6 +245,19 @@ export interface IStorage {
   deleteWorkflowSubscription(workflowId: string, companyId: string): Promise<void>;
 
   getPublishedPayrollConfigs(): Promise<CountryPayrollConfig[]>;
+
+  // Self-healing
+  getSelfHealingRuns(): Promise<SelfHealingRun[]>;
+  getSelfHealingRunsPaginated(page: number, limit: number): Promise<PaginatedResult<SelfHealingRun>>;
+  getSelfHealingRun(id: string): Promise<SelfHealingRun | undefined>;
+  createSelfHealingRun(run: InsertSelfHealingRun): Promise<SelfHealingRun>;
+  updateSelfHealingRun(id: string, data: Partial<SelfHealingRun>): Promise<SelfHealingRun | undefined>;
+  getSelfHealingIssues(runId?: string | null): Promise<SelfHealingIssue[]>;
+  getSelfHealingIssuesPaginated(runId: string | null, page: number, limit: number): Promise<PaginatedResult<SelfHealingIssue>>;
+  getSelfHealingIssue(id: string): Promise<SelfHealingIssue | undefined>;
+  createSelfHealingIssue(issue: InsertSelfHealingIssue): Promise<SelfHealingIssue>;
+  updateSelfHealingIssue(id: string, data: Partial<SelfHealingIssue>): Promise<SelfHealingIssue | undefined>;
+  deleteSelfHealingIssue(id: string): Promise<void>;
   getPayrollConfigSubscriptions(configId: string): Promise<PayrollConfigSubscription[]>;
   getPayrollConfigSubscriptionsByCompany(companyId: string): Promise<PayrollConfigSubscription[]>;
   createPayrollConfigSubscription(sub: InsertPayrollConfigSubscription): Promise<PayrollConfigSubscription>;
@@ -1776,6 +1792,60 @@ export class DatabaseStorage implements IStorage {
     } finally {
       client.release();
     }
+  }
+
+  // ─── Self-Healing ──────────────────────────────────────────────────
+  async getSelfHealingRuns(): Promise<SelfHealingRun[]> {
+    return db.select().from(selfHealingRuns).orderBy(desc(selfHealingRuns.startedAt));
+  }
+  async getSelfHealingRunsPaginated(page: number, limit: number): Promise<PaginatedResult<SelfHealingRun>> {
+    const rows = await db.select().from(selfHealingRuns).orderBy(desc(selfHealingRuns.startedAt));
+    const total = rows.length;
+    return { data: rows.slice((page - 1) * limit, page * limit), total, page, limit, pages: Math.ceil(total / limit) };
+  }
+  async getSelfHealingRun(id: string): Promise<SelfHealingRun | undefined> {
+    const [run] = await db.select().from(selfHealingRuns).where(eq(selfHealingRuns.id, id));
+    return run;
+  }
+  async createSelfHealingRun(run: InsertSelfHealingRun): Promise<SelfHealingRun> {
+    const [created] = await db.insert(selfHealingRuns).values(run).returning();
+    return created;
+  }
+  async updateSelfHealingRun(id: string, data: Partial<SelfHealingRun>): Promise<SelfHealingRun | undefined> {
+    const [updated] = await db.update(selfHealingRuns).set(data).where(eq(selfHealingRuns.id, id)).returning();
+    return updated;
+  }
+
+  async getSelfHealingIssues(runId?: string | null): Promise<SelfHealingIssue[]> {
+    if (runId) {
+      return db.select().from(selfHealingIssues).where(eq(selfHealingIssues.runId, runId)).orderBy(desc(selfHealingIssues.createdAt));
+    }
+    return db.select().from(selfHealingIssues).orderBy(desc(selfHealingIssues.createdAt));
+  }
+  async getSelfHealingIssuesPaginated(runId: string | null, page: number, limit: number): Promise<PaginatedResult<SelfHealingIssue>> {
+    let rows: SelfHealingIssue[];
+    if (runId) {
+      rows = await db.select().from(selfHealingIssues).where(eq(selfHealingIssues.runId, runId)).orderBy(desc(selfHealingIssues.createdAt));
+    } else {
+      rows = await db.select().from(selfHealingIssues).orderBy(desc(selfHealingIssues.createdAt));
+    }
+    const total = rows.length;
+    return { data: rows.slice((page - 1) * limit, page * limit), total, page, limit, pages: Math.ceil(total / limit) };
+  }
+  async getSelfHealingIssue(id: string): Promise<SelfHealingIssue | undefined> {
+    const [issue] = await db.select().from(selfHealingIssues).where(eq(selfHealingIssues.id, id));
+    return issue;
+  }
+  async createSelfHealingIssue(issue: InsertSelfHealingIssue): Promise<SelfHealingIssue> {
+    const [created] = await db.insert(selfHealingIssues).values(issue).returning();
+    return created;
+  }
+  async updateSelfHealingIssue(id: string, data: Partial<SelfHealingIssue>): Promise<SelfHealingIssue | undefined> {
+    const [updated] = await db.update(selfHealingIssues).set(data).where(eq(selfHealingIssues.id, id)).returning();
+    return updated;
+  }
+  async deleteSelfHealingIssue(id: string): Promise<void> {
+    await db.delete(selfHealingIssues).where(eq(selfHealingIssues.id, id));
   }
 }
 
