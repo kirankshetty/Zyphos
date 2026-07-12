@@ -35,6 +35,30 @@ import {
   MessageSquare,
   AlertCircle,
   Loader2,
+  ChevronDown,
+  X,
+  Users,
+  Workflow,
+  Plug,
+  Monitor,
+  BarChart3,
+  HardDrive,
+  Building2,
+  KeyRound,
+  Wand2,
+  CircleDot,
+  RefreshCw,
+  CreditCard,
+  Calculator,
+  BookOpen,
+  HelpCircle,
+  Mail,
+  Calendar,
+  Clock,
+  Briefcase,
+  Search,
+  TrendingUp,
+  FolderOpen,
 } from "lucide-react";
 
 const FEATURES = [
@@ -563,14 +587,256 @@ function RegisterDialog({
   );
 }
 
-export default function HomePage() {
-  const [registerOpen, setRegisterOpen] = useState(false);
+const SOLUTIONS_ITEMS = [
+  {
+    label: "People & HR",
+    icon: Users,
+    desc: "Employee lifecycle, payroll, leave, attendance, recruitment",
+    href: "#features",
+  },
+  {
+    label: "Operations",
+    icon: Workflow,
+    desc: "Orchestration, workflows, process automation, execution logs",
+    href: "#features",
+  },
+  {
+    label: "Finance",
+    icon: CreditCard,
+    desc: "Billing, invoicing, cost tracking, credit management",
+    href: "#features",
+  },
+  {
+    label: "Sales & CRM",
+    icon: TrendingUp,
+    desc: "Pipeline management, deals, customer engagement",
+    href: "#features",
+  },
+  {
+    label: "Projects",
+    icon: FolderOpen,
+    desc: "Project tracking, resource allocation, timelines",
+    href: "#features",
+  },
+  {
+    label: "Communications",
+    icon: Mail,
+    desc: "Email service, notifications, helpdesk, announcements",
+    href: "#features",
+  },
+];
+
+const INDUSTRY_ITEMS = [
+  { label: "Technology", icon: Monitor, desc: "Built for SaaS and tech teams" },
+  { label: "Professional Services", icon: Briefcase, desc: "Consulting, legal, agency workflows" },
+  { label: "Healthcare", icon: Activity, desc: "Compliance-first operations" },
+  { label: "Retail & Commerce", icon: Building2, desc: "Store operations and workforce" },
+];
+
+const PLATFORM_CORE = [
+  {
+    label: "AI Agents",
+    icon: Bot,
+    desc: "Intelligent agents that reason, plan, and execute",
+    href: "#features",
+  },
+  {
+    label: "Orchestrator",
+    icon: GitFork,
+    desc: "Multi-step workflow engine with conditional logic",
+    href: "#features",
+  },
+  {
+    label: "Integrators",
+    icon: Plug,
+    desc: "Connect any REST, GraphQL, or database source",
+    href: "#features",
+  },
+  {
+    label: "Page Builder",
+    icon: LayoutTemplate,
+    desc: "Build pages and dashboards without frontend code",
+    href: "#features",
+  },
+  {
+    label: "App Builder",
+    icon: Monitor,
+    desc: "Generate full applications from natural language",
+    href: "#features",
+  },
+  {
+    label: "Data Repositories",
+    icon: HardDrive,
+    desc: "Connect lakes, run analytics, build semantic layers",
+    href: "#features",
+  },
+];
+
+const PLATFORM_ENTERPRISE = [
+  { label: "RBAC & Security", icon: Shield, desc: "Granular role-based access control" },
+  { label: "Multi-tenancy", icon: Layers, desc: "Company and sub-company isolation" },
+  { label: "Observability", icon: BarChart3, desc: "Logs, metrics, and health monitoring" },
+  { label: "Self-healing", icon: RefreshCw, desc: "Auto-recovery and anomaly detection" },
+];
+
+function MegaMenu({
+  open,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function onClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    }
+    if (open) {
+      document.addEventListener("mousedown", onClick);
+      return () => document.removeEventListener("mousedown", onClick);
+    }
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div
+      ref={ref}
+      className="absolute top-full left-0 mt-2 w-[640px] rounded-xl border border-white/10 bg-[#0f0f12] shadow-2xl shadow-black/50 overflow-hidden z-50"
+    >
+      {children}
+    </div>
+  );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  desc,
+  href,
+  onClick,
+}: {
+  icon: React.ElementType;
+  label: string;
+  desc: string;
+  href?: string;
+  onClick?: () => void;
+}) {
+  const content = (
+    <div className="flex items-start gap-3 p-3 rounded-lg hover:bg-white/5 transition-colors cursor-pointer group">
+      <div className="w-8 h-8 rounded-md bg-white/5 flex items-center justify-center shrink-0 group-hover:bg-primary/15 transition-colors">
+        <Icon className="w-4 h-4 text-white/60 group-hover:text-primary transition-colors" />
+      </div>
+      <div>
+        <div className="text-sm font-medium text-white/90 group-hover:text-white">{label}</div>
+        <div className="text-xs text-white/40 mt-0.5 leading-relaxed">{desc}</div>
+      </div>
+    </div>
+  );
+  if (href) {
+    return (
+      <a href={href} onClick={onClick}>
+        {content}
+      </a>
+    );
+  }
+  return <div onClick={onClick}>{content}</div>;
+}
+
+function MobileMenuSheet({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+}) {
+  const [tab, setTab] = useState<"solutions" | "platform">("solutions");
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex">
+      <div className="absolute inset-0 bg-black/60" onClick={() => onOpenChange(false)} />
+      <div className="relative ml-auto w-full max-w-sm h-full bg-[#0f0f12] border-l border-white/10 overflow-y-auto">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+          <span className="text-white font-semibold">Menu</span>
+          <button onClick={() => onOpenChange(false)} className="text-white/50 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-4 space-y-2">
+          <div className="flex gap-2 mb-4">
+            <button
+              onClick={() => setTab("solutions")}
+              className={`flex-1 text-xs font-medium px-3 py-2 rounded-lg ${
+                tab === "solutions" ? "bg-primary/15 text-primary" : "bg-white/5 text-white/50"
+              }`}
+            >
+              Solutions
+            </button>
+            <button
+              onClick={() => setTab("platform")}
+              className={`flex-1 text-xs font-medium px-3 py-2 rounded-lg ${
+                tab === "platform" ? "bg-primary/15 text-primary" : "bg-white/5 text-white/50"
+              }`}
+            >
+              Platform
+            </button>
+          </div>
+          {tab === "solutions" && (
+            <div className="space-y-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 px-3 pt-2">Business Functions</p>
+              {SOLUTIONS_ITEMS.map((item) => (
+                <MenuItem key={item.label} {...item} onClick={() => onOpenChange(false)} />
+              ))}
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 px-3 pt-4">By Industry</p>
+              {INDUSTRY_ITEMS.map((item) => (
+                <MenuItem key={item.label} {...item} onClick={() => onOpenChange(false)} />
+              ))}
+            </div>
+          )}
+          {tab === "platform" && (
+            <div className="space-y-1">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 px-3 pt-2">Core Platform</p>
+              {PLATFORM_CORE.map((item) => (
+                <MenuItem key={item.label} {...item} onClick={() => onOpenChange(false)} />
+              ))}
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 px-3 pt-4">Enterprise</p>
+              {PLATFORM_ENTERPRISE.map((item) => (
+                <MenuItem key={item.label} {...item} onClick={() => onOpenChange(false)} />
+              ))}
+            </div>
+          )}
+          <div className="pt-4 border-t border-white/10 space-y-2">
+            <a href="#pricing" onClick={() => onOpenChange(false)}>
+              <div className="px-3 py-2 text-sm text-white/70 hover:text-white rounded-lg hover:bg-white/5 transition-colors">
+                Pricing
+              </div>
+            </a>
+            <Link href="/super-admin">
+              <div className="px-3 py-2 text-sm text-white/70 hover:text-white rounded-lg hover:bg-white/5 transition-colors">
+                Login
+              </div>
+            </Link>
+            <Button className="w-full mt-2" onClick={() => onOpenChange(false)}>
+              Register
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Navbar({ onRegister }: { onRegister: () => void }) {
+  const [menu, setMenu] = useState<"solutions" | "platform" | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const closeAll = () => setMenu(null);
 
   return (
-    <div className="min-h-screen bg-white dark:bg-[#09090b] text-[#0f172a] dark:text-white">
-      {/* Navbar */}
+    <>
       <header className="fixed top-0 inset-x-0 z-50 border-b border-white/10 bg-[#09090b]/95 backdrop-blur supports-[backdrop-filter]:bg-[#09090b]/80">
         <div className="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between">
+          {/* Logo */}
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-md bg-primary flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-white" />
@@ -579,7 +845,86 @@ export default function HomePage() {
               Zyphos
             </span>
           </div>
-          <nav className="flex items-center gap-2">
+
+          {/* Desktop nav */}
+          <div className="hidden md:flex items-center gap-1">
+            {/* Solutions */}
+            <div className="relative">
+              <button
+                onClick={() => setMenu(menu === "solutions" ? null : "solutions")}
+                className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  menu === "solutions" ? "text-white bg-white/10" : "text-white/70 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Solutions
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${menu === "solutions" ? "rotate-180" : ""}`} />
+              </button>
+              <MegaMenu open={menu === "solutions"} onClose={closeAll}>
+                <div className="p-5 grid grid-cols-2 gap-6">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-3">Business Functions</p>
+                    <div className="space-y-1">
+                      {SOLUTIONS_ITEMS.map((item) => (
+                        <MenuItem key={item.label} {...item} onClick={closeAll} />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-3">By Industry</p>
+                    <div className="space-y-1">
+                      {INDUSTRY_ITEMS.map((item) => (
+                        <MenuItem key={item.label} {...item} onClick={closeAll} />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </MegaMenu>
+            </div>
+
+            {/* Platform */}
+            <div className="relative">
+              <button
+                onClick={() => setMenu(menu === "platform" ? null : "platform")}
+                className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  menu === "platform" ? "text-white bg-white/10" : "text-white/70 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                Platform
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${menu === "platform" ? "rotate-180" : ""}`} />
+              </button>
+              <MegaMenu open={menu === "platform"} onClose={closeAll}>
+                <div className="p-5 grid grid-cols-2 gap-6">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-3">Core Platform</p>
+                    <div className="space-y-1">
+                      {PLATFORM_CORE.map((item) => (
+                        <MenuItem key={item.label} {...item} onClick={closeAll} />
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30 mb-3">Enterprise</p>
+                    <div className="space-y-1">
+                      {PLATFORM_ENTERPRISE.map((item) => (
+                        <MenuItem key={item.label} {...item} onClick={closeAll} />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </MegaMenu>
+            </div>
+
+            {/* Pricing */}
+            <a
+              href="#pricing"
+              className="px-3 py-1.5 rounded-md text-sm font-medium text-white/70 hover:text-white hover:bg-white/5 transition-colors"
+            >
+              Pricing
+            </a>
+          </div>
+
+          {/* Desktop actions */}
+          <div className="hidden md:flex items-center gap-2">
             <Link href="/super-admin">
               <Button
                 variant="ghost"
@@ -592,14 +937,36 @@ export default function HomePage() {
             </Link>
             <Button
               size="sm"
-              onClick={() => setRegisterOpen(true)}
+              onClick={onRegister}
               data-testid="button-register"
             >
               Register
             </Button>
-          </nav>
+          </div>
+
+          {/* Mobile hamburger */}
+          <button
+            className="md:hidden text-white/70 hover:text-white p-1"
+            onClick={() => setMobileOpen(true)}
+          >
+            <div className="w-5 h-0.5 bg-current mb-1" />
+            <div className="w-5 h-0.5 bg-current mb-1" />
+            <div className="w-5 h-0.5 bg-current" />
+          </button>
         </div>
       </header>
+
+      <MobileMenuSheet open={mobileOpen} onOpenChange={setMobileOpen} />
+    </>
+  );
+}
+
+export default function HomePage() {
+  const [registerOpen, setRegisterOpen] = useState(false);
+
+  return (
+    <div className="min-h-screen bg-white dark:bg-[#09090b] text-[#0f172a] dark:text-white">
+      <Navbar onRegister={() => setRegisterOpen(true)} />
 
       {/* Hero */}
       <section className="pt-32 pb-24 px-6 bg-[#09090b] relative overflow-hidden">
