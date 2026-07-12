@@ -3246,7 +3246,7 @@ Return ONLY valid JSON (no markdown):
         messages: [
           {
             role: "system",
-            content: `You are an AI helpdesk agent for Zyphos, an AI-powered HRMS platform. You help resolve support tickets related to HR management, payroll, leave, attendance, recruitment, and platform usage.
+            content: `You are an AI helpdesk agent for Zyphos, an AI-powered business platform. You help resolve support tickets related to business operations, people management, payroll, leave, attendance, recruitment, and platform usage.
 
 Guidelines:
 - Be professional, helpful, and concise
@@ -4939,7 +4939,7 @@ Return ONLY a single valid JSON object (no markdown, no prose):
         ? `\nAVAILABLE AGENTS (use for eventBindings):\n${JSON.stringify(appAgents, null, 2)}`
         : "";
 
-      const systemPrompt = `You are an expert at modifying custom page definitions for the Zyphos HRMS platform.
+      const systemPrompt = `You are an expert at modifying custom page definitions for the Zyphos business platform.
 The user will provide the CURRENT page JSON and an instruction describing what to change.
 Your job is to apply the instruction and return the COMPLETE updated page JSON.
 ${agentList}
@@ -5437,7 +5437,7 @@ RULES:
         messages: [
           {
             role: "system",
-            content: `You are an expert HR Technology architect. Your job is to design AI agents for HR modules.
+            content: `You are an expert Business Technology architect. Your job is to design AI agents for business modules.
 
 When given a description of what agents are needed, generate a comprehensive list of AI agents as a JSON array.
 
@@ -5889,7 +5889,7 @@ If no field/section issues found, return: { "issues": [] }`;
       ).join("\n");
 
       const isVerification = mode === "verify";
-      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for Zyphos, an HR platform.
+      const systemContent = `You are an AI Page Diagnostician and Repair Assistant for Zyphos, a business operating system.
 You understand the full runtime behavior of the page renderer — not just the JSON schema — and can identify root causes in both configuration AND code behavior.
 
 CURRENT PAGE DEFINITION (live, post-fix state):
@@ -7020,7 +7020,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
         version: "1.0",
         lastUpdated: "2026-02-28",
         principles: [
-          "We do not store customer raw data beyond what is necessary for HRMS operations.",
+          "We do not store customer raw data beyond what is necessary for platform operations.",
           "All analytical processing is transient — data is loaded into memory, computed, and discarded.",
           "No data is used for AI training, model improvement, or resale.",
           "Data is deleted immediately after analysis and is never persisted to temporary files.",

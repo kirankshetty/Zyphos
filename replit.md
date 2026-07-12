@@ -1,7 +1,7 @@
 # Zyphos - AI-Powered Business Apps Platform
 
 ## Overview
-Zyphos is an agentic Human Resources Management System (HRMS) platform designed to cover the entire hire-to-retire lifecycle through AI-driven orchestration. It aims to streamline HR operations, enhance decision-making with AI, and provide a comprehensive suite of tools for businesses. The platform offers a highly configurable and scalable solution for managing employees, payroll, recruitment, and other critical HR functions, while also empowering users to create custom applications and workflows using AI.
+Zyphos is an agentic Operating System for businesses, powered by AI-driven orchestration. It aims to streamline business operations, enhance decision-making with AI, and provide a comprehensive suite of tools for any organization. The platform offers a highly configurable and scalable solution for managing people, operations, finances, and other critical business functions — including HR, payroll, recruitment, and beyond — while also empowering users to create custom applications and workflows using AI.
 
 ## User Preferences
 No explicit user preferences were provided in the original document.
@@ -10,10 +10,10 @@ No explicit user preferences were provided in the original document.
 Zyphos is built using a modern web stack. The **frontend** is developed with React, TypeScript, Tailwind CSS, and Shadcn UI for a responsive and intuitive user experience. The **backend** utilizes Express.js for robust API services, featuring session-based authentication for secure access. **PostgreSQL** serves as the primary database, managed with Drizzle ORM for efficient data interaction.
 
 Key architectural patterns and features include:
-- **Modular Design:** The platform is organized into distinct modules for various HR functions (e.g., Employee Management, Recruitment, Payroll, Leave Management), AI Agents, and Orchestrator workflows, ensuring maintainability and scalability.
+- **Modular Design:** The platform is organized into distinct modules for various business functions (e.g., Employee Management, Recruitment, Payroll, Leave Management), AI Agents, and Orchestrator workflows, ensuring maintainability and scalability.
 - **Role-Based Access Control (RBAC):** Granular permissions are managed through roles, with access mappings defining what Orchestrators, AI Agents, Pages, and Sections a user or role can access. This is strictly enforced via API endpoints that filter navigation and content.
 - **AI-Powered Core:**
-    - **AI Agents System:** Configurable AI agents integrated across HR modules.
+    - **AI Agents System:** Configurable AI agents integrated across business modules.
     - **AI Agent Orchestrator:** A sophisticated workflow engine employing Sequential, Supervisor, and Parallel orchestration patterns. It supports AI-powered workflow generation from natural language prompts, task decomposition (Supervisor mode), error handling with retry policies, and Human-in-the-Loop (HITL) review for critical decisions.
     - **Custom Page Builder:** Allows users to generate custom interface and report pages from natural language prompts, screenshots, or Figma descriptions. Pages can include forms, tables, stat cards, and action buttons, with event bindings to AI Agents or Orchestrator workflows.
     - **AI Payroll Engine Generator:** Generates country-specific tax structures, salary components, and statutory requirements using AI prompts.
