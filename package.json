@@ -1,6 +1,8 @@
 {
-  "name": "rest-express",
+  "name": "zyphos",
   "version": "1.0.0",
+  "description": "Agentic Operating System for business — deploy AI agents across any domain",
+  "keywords": ["ai-agents", "agentic-os", "enterprise-ai", "workflow-automation", "llm", "anthropic", "typescript"],
   "type": "module",
   "license": "MIT",
   "scripts": {
