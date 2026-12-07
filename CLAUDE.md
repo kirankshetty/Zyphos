@@ -1,0 +1,72 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Zyphos is a multi-tenant "Agentic OS" web app: HR/payroll-style business modules plus configurable AI agents, an orchestrator for multi-agent workflows, a custom page builder, data lakes/repositories over external DBs, and usage-based credit billing. It was originally built on Replit; the Replit config, plugins and templates have been removed and it now runs standalone.
+
+## Commands
+
+```bash
+npm run dev        # Express + Vite dev middleware on PORT (default 5000), via tsx
+npm run check      # tsc type-check (no emit) — the only static check; there is no linter.
+                   # ~286 pre-existing errors: compare error counts before/after rather than expecting 0
+npm run build      # script/build.ts: vite build → dist/public, esbuild server → dist/index.cjs
+npm start          # run production build
+npm run db:push    # drizzle-kit push of shared/schema.ts (needs DATABASE_URL)
+```
+
+Tests are Playwright e2e only, against a running dev server at `http://127.0.0.1:5000` (start `npm run dev` first):
+
+```bash
+npx playwright test                          # runs ./tests (testDir in playwright.config.ts)
+npx playwright test tests/example.spec.ts    # single file
+npx playwright test -g "homepage loads"      # single test by name
+```
+
+`login.spec.ts` (root) and `pw_tests/` are outside `testDir` and must be run by explicit path/config. There are no unit tests.
+
+Local settings live in `.env` (gitignored), loaded by `npm run dev`, drizzle-kit and Playwright. Locally `PORT=5050`, because macOS AirPlay Receiver holds port 5000. Databases are on Neon: production and dev are separate Neon projects; `.env` points at dev. `script/migrate-db.sh` copied them from Replit (connection strings in gitignored `.env.migrate*`, dumps in `backups/`).
+
+Hosting is Render (`render.yaml`): `zyphos` (production, branch `main`) and `zyphos-dev` (branch `develop`), each with its own Neon database and a persistent disk at `UPLOADS_DIR`. The dev database is a copy of production, so dev servers and local `.env` set `EMAIL_DELIVERY=off`; send email only through `createMailTransport()` in `server/mailer.ts`, never `nodemailer.createTransport` directly. Uploaded/generated files go through `UPLOADS_DIR` (`server/uploads.ts`), not `client/public/uploads`.
+
+Required env: `DATABASE_URL`, `SESSION_SECRET`. See `.env.example`. `REDIS_URL` is optional and switches queue/cache to Redis. AI keys: `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` call the providers directly; when unset, clients fall back to Replit's `AI_INTEGRATIONS_*_API_KEY`/`_BASE_URL` proxy vars. Always create Claude clients with `createAnthropicClient(timeoutMs)` from `server/anthropic-client.ts`, never `new Anthropic(...)` inline. Pass user-selected model IDs through `resolveClaudeModel()` (maps retired IDs) and read replies with `firstTextBlock()` (Claude 5.x models return thinking blocks first). AI agents and orchestrator steps (`callAgent`, `/api/ai-agents/:id/execute`) always call OpenAI, even when an agent's model is a Claude ID.
+
+## Architecture
+
+Single Node process serving both API and client. Path aliases: `@/` → `client/src`, `@shared/` → `shared`, `@assets/` → `attached_assets`.
+
+**Server (`server/`)**
+- `index.ts` — boot order matters: `initJobQueue()` (creates `background_jobs` table + DB indexes via raw SQL) → `runSelfHealingMigration()` → `registerRoutes()` (also runs `seedDatabase()`) → WebSocket relay (`relay.ts`, for the Local Connector) → BullMQ worker + PG job worker → `scheduler.ts` → Vite middleware (dev) or static (prod).
+- `routes.ts` (~14k lines) — virtually all API endpoints, plus the auth/tenant helpers, AI client factories, multer configs, credit deduction. Search it by endpoint path rather than reading it whole.
+- `storage.ts` — `IStorage` interface + `DatabaseStorage` (Drizzle) singleton `storage`; includes `*Paginated()` methods for large tables.
+- `shared/schema.ts` — Drizzle tables + drizzle-zod insert schemas, shared by client and server.
+- `orchestration-runner.ts` — executes orchestrator workflows; steps run in parallel by default (`Promise.allSettled`), `step.sequential=true` chains, same `parallelGroup` runs together. Execution endpoints return `{masterLogId, status:"running"}` immediately and run in the background.
+- `job-queue.ts` / `bull-worker.ts` — PG `SELECT … FOR UPDATE SKIP LOCKED` queue; BullMQ when `REDIS_URL` is set (the PG worker self-skips then).
+- `cache.ts` — TTL Map cache (`cacheGet/Set/Del/FlushPrefix`), Redis tier when configured. Writes must `cacheDel` the relevant keys (e.g. `perms:<userId>`).
+- `rate-limit.ts` — general / AI / orchestration / login limiters. Standalone module to avoid a circular import: never import from `index.ts` in `routes.ts`.
+- `dataLakeEnhancement.ts`, `self-healing*.ts` — features whose tables are created by raw `CREATE TABLE IF NOT EXISTS` at startup, not via Drizzle.
+
+**Auth & tenancy (in `routes.ts`)**
+- Session auth (`req.session.userId`). Two kinds of users: super-admin `users` and company `platform_users`. Helpers check `storage.getUser()` first; a hit means super-admin.
+- `getSessionCompanyId(req)` returns the sub-company id if set, else the company id (null for super-admins). `getParentCompanyId(req)` always returns the parent company. Data lakes/repositories are parent-scoped — use `getParentCompanyId` for them.
+- `platform_users` has no `role` column; `normalizePlatformUser()` hardcodes `role: "admin"`. Real permissions come from `roles` + `user_roles` (`getPlatformUserPermissions`, cached 5 min).
+- `requirePermission(module)` lets platform users with zero permissions through (opt-in RBAC). Only users with some permissions but no `module:*` permission are blocked.
+- Companies log in through short-code URLs (e.g. `/<shortcode>/`, handled by `company-login.tsx`).
+
+**Client (`client/src/`)**
+- React 18 + wouter routing (all routes in `App.tsx`), TanStack Query, shadcn/ui (`components/ui/`), Tailwind. Sidebar/nav is filtered by the server-side RBAC endpoints.
+- `lib/queryClient.ts`: the default query function fetches `queryKey.join("/")`, so query keys are URL segments. Use `apiRequest(method, url, data)` for mutations. A 401 clears the cache and reloads the page.
+
+## Conventions that bite
+
+- **Pagination is mandatory**: every list endpoint returns `{ data, total, page, limit, pages }` (use `parsePagination` / `paginateArray` in `routes.ts`). Every client `useQuery` hitting a list endpoint needs `select: (res: any) => Array.isArray(res) ? res : (res?.data ?? [])`, or `.map` will crash.
+- **Drizzle writes on raw-SQL tables silently no-op**: for tables created by raw SQL rather than `db:push` (e.g. `data_semantic_layers`), do INSERT/UPDATE/DELETE with `pool.connect()` + `client.query()` and parameterized SQL. Drizzle reads work.
+- After a DELETE, use `queryClient.removeQueries` instead of `invalidateQueries` where `staleTime: Infinity` would serve stale lists.
+- Wrap whole async route handlers that call AI in try/catch. Guard AI output fields before inserting them (null strings fail drizzle-zod `z.string()`).
+- Wrap async `setInterval` ticks in `.catch()`. An unhandled rejection crashes the Node 20 process.
+- File uploads must check both extension and MIME type (see the multer instances in `routes.ts`). Spreadsheet exports use `exceljs`; `xlsx` is only for reading.
+- The request logger redacts sensitive paths (`SENSITIVE_PATHS` in `index.ts`). Add new PII endpoints there.
+
+`.agents/memory/` holds detailed design notes from earlier agent sessions (MSSQL SOCKS5 proxy, data-lake sync errors, semantic layer generation, security hardening, scalability). Read the relevant one before changing those areas. Some entries in its `MEMORY.md` index point to files that don't exist.

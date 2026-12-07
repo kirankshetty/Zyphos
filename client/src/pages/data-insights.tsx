@@ -89,10 +89,10 @@ interface InsightReportSchedule {
 
 // ── LLM Model options ─────────────────────────────────────────────────────────
 const INSIGHT_MODELS = [
-  { id: "claude-opus-4-7",               label: "Claude Opus 4.7",       provider: "anthropic", note: "Most capable · Recommended" },
-  { id: "claude-opus-4-5",               label: "Claude Opus 4.5",       provider: "anthropic", note: "High capability" },
-  { id: "claude-3-7-sonnet-20250219",    label: "Claude 3.7 Sonnet",     provider: "anthropic", note: "Balanced · Fast" },
-  { id: "claude-3-5-sonnet-20241022",    label: "Claude 3.5 Sonnet",     provider: "anthropic", note: "Fast" },
+  { id: "claude-opus-4-7",               label: "Claude Opus 4.7",       provider: "anthropic", note: "Recommended" },
+  { id: "claude-opus-5-5",               label: "Claude Opus 5.5",       provider: "anthropic", note: "Most capable · Slower" },
+  { id: "claude-sonnet-5-5",             label: "Claude Sonnet 5.5",     provider: "anthropic", note: "Balanced · Fast" },
+  { id: "claude-haiku-5-5",              label: "Claude Haiku 5.5",      provider: "anthropic", note: "Fastest · Lowest cost" },
   { id: "gpt-4o",                        label: "GPT-4o",                provider: "openai",    note: "OpenAI flagship" },
   { id: "gpt-4-turbo",                   label: "GPT-4 Turbo",           provider: "openai",    note: "OpenAI powerful" },
   { id: "o1",                            label: "o1",                    provider: "openai",    note: "OpenAI reasoning" },

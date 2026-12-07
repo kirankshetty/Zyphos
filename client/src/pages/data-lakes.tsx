@@ -1132,7 +1132,7 @@ function LakeCard({ lake, repos, semanticLayers, onRefresh }: { lake: DataLake; 
                   <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   {blockedIp ? (
                     <span>
-                      <strong>Azure SQL firewall blocked sync.</strong> Replit's outbound IP <code className="bg-destructive/20 px-1 rounded font-mono">{blockedIp}</code> is not whitelisted.
+                      <strong>Azure SQL firewall blocked sync.</strong> This server's outbound IP <code className="bg-destructive/20 px-1 rounded font-mono">{blockedIp}</code> is not whitelisted.
                     </span>
                   ) : (
                     <span>{lake.errorMessage}</span>

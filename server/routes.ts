@@ -40,8 +40,10 @@ import {
   generateSilverRules,
 } from "./dataLakeEnhancement";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
 import { executeOrchestration } from "./orchestration-runner";
+import { createAnthropicClient, resolveClaudeModel, firstTextBlock } from "./anthropic-client";
+import { UPLOADS_DIR } from "./uploads";
+import { createMailTransport } from "./mailer";
 
 const AI_CALL_TIMEOUT_MS = 45_000;
 
@@ -54,20 +56,12 @@ function getOpenAIClient() {
 }
 
 function getAnthropicClient() {
-  return new Anthropic({
-    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-    timeout: AI_CALL_TIMEOUT_MS,
-  });
+  return createAnthropicClient(AI_CALL_TIMEOUT_MS);
 }
 
 // Longer-timeout client for heavy generation tasks (DDL, large schema gen).
 function getAnthropicClientLong() {
-  return new Anthropic({
-    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-    timeout: 180_000, // 3 minutes — DDL for 20 tables can take > 1 min
-  });
+  return createAnthropicClient(180_000);
 }
 
 declare module "express-session" {
@@ -84,7 +78,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
 
 const upload = multer({
   storage: multer.diskStorage({
-    destination: path.join(process.cwd(), "client/public/uploads"),
+    destination: UPLOADS_DIR,
     filename: (_req, file, cb) => {
       const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
       cb(null, uniqueSuffix + path.extname(file.originalname));
@@ -741,7 +735,7 @@ export async function registerRoutes(
   await runDataLakeEnhancementMigration();
   const PgSession = connectPgSimple(session);
 
-  // Trust Replit's reverse proxy so that secure cookies work correctly in production.
+  // Trust the HTTPS reverse proxy (load balancer, nginx, Replit, etc.) so secure cookies work in production.
   // Without this, Express sees the connection as HTTP (not HTTPS) and refuses to
   // send the Set-Cookie header when secure:true, breaking sessions in production.
   app.set("trust proxy", 1);
@@ -833,8 +827,7 @@ export async function registerRoutes(
               if (!configs.length) return;
               const cfg = configs[0];
               const appUrl = `${req.protocol}://${req.get("host")}`;
-              const nodemailer = await import("nodemailer");
-              const transporter = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.encryption === "ssl", auth: { user: cfg.username, pass: cfg.password } });
+              const transporter = createMailTransport({ host: cfg.host, port: cfg.port, secure: cfg.encryption === "ssl", auth: { user: cfg.username, pass: cfg.password } });
               // Find all super-admin users
               const adminUsers = await db.select().from(users).where(eq(users.role, "super-admin"));
               const toEmails = adminUsers.map((u) => u.email).join(", ");
@@ -1790,8 +1783,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
             const appUrl = `${req.protocol}://${req.get("host")}`;
             const setupLink = `${appUrl}/setup-password?token=${(reg as any).setupToken || ""}`;
             const companyLoginUrl = reg.shortCode ? `${appUrl}/${reg.shortCode}` : null;
-            const nodemailer = await import("nodemailer");
-            const transporter = nodemailer.createTransport({
+            const transporter = createMailTransport({
               host: cfg.host,
               port: cfg.port,
               secure: cfg.encryption === "ssl",
@@ -3115,7 +3107,12 @@ Return ONLY valid JSON (no markdown):
   });
 
   // --- Helpdesk ---
-  const openai = getOpenAIClient();
+  // Created on first use, so the server can start without OPENAI_API_KEY
+  // (AI routes then fail with a clear error instead of the whole app crashing).
+  let openaiInstance: OpenAI | undefined;
+  const openai = new Proxy({} as OpenAI, {
+    get: (_target, prop) => Reflect.get((openaiInstance ??= getOpenAIClient()), prop),
+  });
 
   app.get("/api/helpdesk/tickets", requireAdmin, async (req, res) => {
     const { page, limit } = parsePagination(req);
@@ -6991,8 +6988,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
     const { testEmail } = req.body;
     if (!testEmail) return res.status(400).json({ message: "Test email address is required" });
     try {
-      const nodemailer = await import("nodemailer");
-      const transporter = nodemailer.createTransport({
+      const transporter = createMailTransport({
         host: config.host,
         port: config.port,
         secure: config.encryption === "ssl",
@@ -8341,7 +8337,7 @@ Rules:
               : empData;
 
             // Read the actual uploaded template file to get exact headers and sheet structure
-            const templateFilePath = path.join(process.cwd(), "client/public", templateRecord.fileUrl);
+            const templateFilePath = path.join(UPLOADS_DIR, path.basename(templateRecord.fileUrl));
             const templateBuffer = fs.readFileSync(templateFilePath);
             const templateWb = XLSX.read(templateBuffer, { type: "buffer" });
             const templateSheetName = templateWb.SheetNames[0];
@@ -8422,7 +8418,7 @@ Rules:
 
             const safeName = templateRecord.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
             const fileName = `report-${safeName}-${Date.now()}.xlsx`;
-            const outputPath = path.join(process.cwd(), "client/public/uploads", fileName);
+            const outputPath = path.join(UPLOADS_DIR, fileName);
             const outBuffer = await wb.xlsx.writeBuffer();
             fs.writeFileSync(outputPath, Buffer.from(outBuffer as ArrayBuffer));
 
@@ -8587,7 +8583,7 @@ Rules:
 
   const templateUpload = multer({
     storage: multer.diskStorage({
-      destination: path.join(process.cwd(), "client/public/uploads"),
+      destination: UPLOADS_DIR,
       filename: (_req, file, cb) => {
         const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
         cb(null, "tpl-" + uniqueSuffix + path.extname(file.originalname));
@@ -11159,11 +11155,7 @@ Return JSON exactly:
       const entity = entities.find(e => e.id === req.params.entityId);
       if (!entity) return res.status(404).json({ message: "Entity not found" });
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        timeout: 55_000,
-      });
+      const anthropic = createAnthropicClient(55_000);
 
       const entityJson = JSON.stringify({
         entityType: entity.entityType,
@@ -11177,7 +11169,7 @@ Return JSON exactly:
       }, null, 2);
 
       const aiRes = await anthropic.messages.create({
-        model: "claude-opus-4-5",
+        model: "claude-opus-4-7",
         max_tokens: 2048,
         messages: [{
           role: "user",
@@ -11231,11 +11223,7 @@ Return only the JSON object, no markdown fences.`,
       const targets = allEntities.filter(e => e.entityType === entityType);
       if (!targets.length) return res.status(400).json({ message: "No entities of that type found" });
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        timeout: 110_000,
-      });
+      const anthropic = createAnthropicClient(110_000);
 
       const entityLabel = entityType === "fact_table" ? "fact table" : "dimension table";
       const entitiesJson = JSON.stringify(targets.map(e => ({
@@ -11251,7 +11239,7 @@ Return only the JSON object, no markdown fences.`,
       })), null, 2);
 
       const aiRes = await anthropic.messages.create({
-        model: "claude-opus-4-5",
+        model: "claude-opus-4-7",
         max_tokens: 8192,
         messages: [{
           role: "user",
@@ -11373,11 +11361,7 @@ Return only the JSON object, no markdown fences.`,
         return lastNl > 0 ? text.slice(0, lastNl) : text.slice(0, budget);
       };
 
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        timeout: 170_000,
-      });
+      const anthropic = createAnthropicClient(170_000);
 
       // Sort: FK-heavy tables first
       const sorted = [...allSchemas].sort((a, b) => {
@@ -11748,11 +11732,7 @@ Return ONLY raw JSON (no markdown):
       console.log(`[semantic-layer] Sending ${schemaForEntities.length} chars to call1, ${schemaForRels.length} chars to call2`);
 
       // Use a dedicated long-timeout client for semantic layer (parallel large AI calls)
-      const anthropic = new Anthropic({
-        apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-        baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-        timeout: 170_000,
-      });
+      const anthropic = createAnthropicClient(170_000);
       const dbCtx = `Database: ${repo.name} (${repo.dbType}) | Domain: ${(repo as any).semanticContext || "HR and payroll management"} | Total tables: ${allSchemas.length}`;
 
       // ── CALL 1 (parallel with Call 2): Business Entities + Star Schema ───────
@@ -11983,8 +11963,7 @@ Return ONLY raw JSON, no markdown:
       const configs = await storage.getEmailConfigs();
       if (!configs.length) { console.log("[insight-scheduler] no email config found, skipping send"); return; }
       const cfg = configs[0];
-      const nodemailer = await import("nodemailer");
-      const transporter = (nodemailer as any).createTransport({
+      const transporter = createMailTransport({
         host: cfg.host,
         port: cfg.port || 587,
         secure: cfg.secure ?? false,
@@ -12095,12 +12074,12 @@ Return ONLY raw JSON, no markdown:
     if (model.startsWith("claude")) {
       const anthropicClient = getAnthropicClient();
       const resp = await anthropicClient.messages.create({
-        model,
+        model: resolveClaudeModel(model),
         max_tokens: maxTokens,
         system,
         messages: [{ role: "user", content: userMessage }],
       });
-      return resp.content[0]?.type === "text" ? resp.content[0].text.trim() : "";
+      return firstTextBlock(resp).trim();
     } else {
       // OpenAI-compatible (gpt-4o, gpt-4-turbo, o1, o3-mini, etc.)
       const openaiClient = getOpenAIClient();
@@ -12718,7 +12697,7 @@ Rules:
                   throw new Error(
                     `Azure SQL Firewall blocked this server's IP. ` +
                     `TIP: Create a Data Lake pipeline for this repository to avoid firewall issues — Data Insights will then query the lake destination instead of this server directly. ` +
-                    `Go to Azure Portal → SQL Server → Networking → Firewall rules → Add the Replit server IP, or enable "Allow Azure services". ` +
+                    `Go to Azure Portal → SQL Server → Networking → Firewall rules → Add this server's outbound IP, or enable "Allow Azure services". ` +
                     `Original error: ${msg}`
                   );
                 }

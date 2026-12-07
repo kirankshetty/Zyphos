@@ -1,0 +1,73 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo. Creates both servers.
+# Secrets marked `sync: false` are entered in the Render dashboard, never committed.
+#
+#   zyphos      PRODUCTION   deploys from branch `main`      → Neon production project
+#   zyphos-dev  DEVELOPMENT  deploys from branch `develop`   → Neon zyphos-dev project
+#
+# Workflow: push to `develop` → test on the dev server → merge into `main` → production.
+services:
+  - type: web
+    name: zyphos
+    runtime: node
+    region: singapore            # same region as the Neon databases
+    plan: starter                # always-on; persistent disks need a paid plan
+    branch: main
+    autoDeploy: true
+    # devDependencies (vite, esbuild, tsx) are needed to build
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    disk:
+      name: uploads
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: UPLOADS_DIR
+        value: /var/data/uploads
+      - key: SESSION_SECRET
+        generateValue: true
+      # Neon PRODUCTION project, pooled connection (host contains -pooler), sslmode=verify-full
+      - key: DATABASE_URL
+        sync: false
+      - key: ANTHROPIC_API_KEY       # the zyphos-prod key
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      # Optional: set to enable Redis-backed job queue and cache
+      # - key: REDIS_URL
+      #   sync: false
+
+  - type: web
+    name: zyphos-dev
+    runtime: node
+    region: singapore
+    plan: starter                # same as production so dev behaves the same; `free` works too but sleeps when idle and has no disk
+    branch: develop
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    disk:
+      name: uploads-dev
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: UPLOADS_DIR
+        value: /var/data/uploads
+      - key: SESSION_SECRET          # different from production: dev logins never work on prod
+        generateValue: true
+      # The dev database is a copy of production (real recipients, production email settings):
+      # never send email from dev. Emails are logged instead.
+      - key: EMAIL_DELIVERY
+        value: "off"
+      # Neon zyphos-dev project, pooled connection (host contains -pooler), sslmode=verify-full
+      - key: DATABASE_URL
+        sync: false
+      - key: ANTHROPIC_API_KEY       # the zyphos-dev key
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false

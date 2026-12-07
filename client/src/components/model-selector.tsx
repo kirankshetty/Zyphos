@@ -42,11 +42,10 @@ export const MODEL_GROUPS: ModelGroup[] = [
     icon: "anthropic",
     color: "text-orange-600 dark:text-orange-400",
     models: [
-      { value: "claude-sonnet-4-5",    label: "Claude Sonnet 4.5",   desc: "Latest Sonnet",       tier: "smart" },
-      { value: "claude-opus-4-5",      label: "Claude Opus 4.5",     desc: "Most powerful",       tier: "smart" },
-      { value: "claude-3-5-sonnet-20241022", label: "Claude 3.5 Sonnet", desc: "Balanced",         tier: "smart" },
-      { value: "claude-3-5-haiku-20241022",  label: "Claude 3.5 Haiku",  desc: "Fast & affordable", tier: "fast" },
-      { value: "claude-3-opus-20240229",     label: "Claude 3 Opus",      desc: "High intelligence", tier: "smart" },
+      { value: "claude-opus-5-5",   label: "Claude Opus 5.5",   desc: "Most capable",      tier: "smart" },
+      { value: "claude-opus-4-7",   label: "Claude Opus 4.7",   desc: "Powerful",          tier: "smart" },
+      { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", desc: "Balanced",          tier: "smart" },
+      { value: "claude-haiku-5-5",  label: "Claude Haiku 5.5",  desc: "Fast & affordable", tier: "fast" },
     ],
   },
   {

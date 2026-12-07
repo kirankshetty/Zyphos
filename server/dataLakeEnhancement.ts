@@ -1,6 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { pool } from "./db";
-import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "./anthropic-client";
 
 type MiddlewareFn = (req: Request, res: Response, next: NextFunction) => Promise<void>;
 
@@ -779,10 +779,7 @@ export async function generateGoldDefinitions(
   companyId: string,
   goldTypes: string[],
 ): Promise<void> {
-  const ai = new Anthropic({
-    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-  });
+  const ai = createAnthropicClient();
 
   // Load silver rules + lake table mapping to get accurate column list
   const [srRes, lakeMapRow] = await Promise.all([
@@ -848,7 +845,7 @@ Return ONLY a JSON array, no markdown, no explanation.`;
 
   try {
     const msg = await ai.messages.create({
-      model: "claude-opus-4-5",
+      model: "claude-opus-4-7",
       max_tokens: 3000,
       messages: [{ role: "user", content: prompt }],
     });
