@@ -8,6 +8,7 @@ import { startBullWorker } from "./bull-worker";
 import { attachRelayServer } from "./relay";
 import { generalApiLimiter } from "./rate-limit";
 import { runSelfHealingMigration } from "./self-healing-migration";
+import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
 const app = express();
 const httpServer = createServer(app);
@@ -25,6 +26,11 @@ export function log(message: string, source = "express") {
 
 app.use(express.json({ limit: "20mb" }));
 app.use(express.urlencoded({ extended: false }));
+
+// Uploaded and generated files (logos, templates, reports). Served from UPLOADS_DIR,
+// not the build output, so files saved after a deploy are reachable immediately.
+ensureUploadsDir();
+app.use("/uploads", express.static(UPLOADS_DIR, { fallthrough: false }));
 
 // General API rate limit: 300 req / min per IP (req 4, 10)
 app.use(generalApiLimiter);
@@ -105,7 +111,8 @@ app.use((req, res, next) => {
     {
       port,
       host: "0.0.0.0",
-      reusePort: true,
+      // SO_REUSEPORT is Linux-only; Node throws ENOTSUP on macOS.
+      reusePort: process.platform === "linux",
     },
     () => {
       log(`serving on port ${port}`);

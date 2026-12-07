@@ -16,3 +16,6 @@ vite.config.ts.*
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+
+# Database dumps (contain real data)
+backups/

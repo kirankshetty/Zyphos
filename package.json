@@ -2,11 +2,19 @@
   "name": "zyphos",
   "version": "1.0.0",
   "description": "Agentic Operating System for business — deploy AI agents across any domain",
-  "keywords": ["ai-agents", "agentic-os", "enterprise-ai", "workflow-automation", "llm", "anthropic", "typescript"],
+  "keywords": [
+    "ai-agents",
+    "agentic-os",
+    "enterprise-ai",
+    "workflow-automation",
+    "llm",
+    "anthropic",
+    "typescript"
+  ],
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "NODE_ENV=development tsx server/index.ts",
+    "dev": "NODE_ENV=development tsx --env-file-if-exists=.env server/index.ts",
     "build": "tsx script/build.ts",
     "start": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
@@ -95,9 +103,6 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",
-    "@replit/vite-plugin-cartographer": "^0.4.4",
-    "@replit/vite-plugin-dev-banner": "^0.1.1",
-    "@replit/vite-plugin-runtime-error-modal": "^0.0.3",
     "@tailwindcss/typography": "^0.5.15",
     "@tailwindcss/vite": "^4.1.18",
     "@types/bcryptjs": "^2.4.6",
