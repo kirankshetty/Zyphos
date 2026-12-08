@@ -432,6 +432,7 @@ export default function CountryPayrollPage() {
 
   const { data: configs, isLoading } = useQuery<CountryPayrollConfig[]>({
     queryKey: [isPlatformUser ? "/api/country-payroll/published" : "/api/country-payroll"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
   const { data: mySubscriptions = [] } = useQuery<PayrollSubscription[]>({

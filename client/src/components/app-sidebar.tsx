@@ -133,6 +133,7 @@ const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/biometric-capture",
+  "/templates", // document templates are per company; super-admins have none
   "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
   "/command-centre", "/control-panel", "/payroll-command-centre", "/pay-now", "/auto-pay", "/billing/invoices", "/billing/recent-transactions",
   "/billing/usage-details", "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes",

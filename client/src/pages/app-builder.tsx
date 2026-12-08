@@ -137,7 +137,10 @@ export default function AppBuilderPage() {
   const [shareUsers, setShareUsers] = useState("");
 
   const { data: builtApps = [], refetch: refetchApps } = useQuery<CustomApp[]>({ queryKey: ["/api/custom-apps"] });
-  const { data: allPages = [] } = useQuery<CustomPage[]>({ queryKey: ["/api/custom-pages"] });
+  const { data: allPages = [] } = useQuery<CustomPage[]>({
+    queryKey: ["/api/custom-pages"],
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
+  });
 
   // Auto-scroll build log
   useEffect(() => {
