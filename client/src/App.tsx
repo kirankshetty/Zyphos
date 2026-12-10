@@ -62,6 +62,8 @@ import HomePage from "@/pages/home";
 import SetupPasswordPage from "@/pages/setup-password";
 import AppBuilderPage from "@/pages/app-builder";
 import AppDetailPage from "@/pages/app-detail";
+import AppStudioPage from "@/pages/app-studio";
+import AppPreviewPage from "@/pages/app-preview";
 import PortalThemePage from "@/pages/portal-theme";
 import DataRepositoriesPage from "@/pages/data-repositories";
 import DataInsightsPage from "@/pages/data-insights";
@@ -78,7 +80,7 @@ const RESERVED_PATHS = [
   "/billing/invoices", "/billing/recent-transactions", "/billing/usage-details",
   "/billing/cost-details", "/billing/infra-credits", "/billing/credit-notes", "/command-centre", "/access-control", "/api",
   "/biometric-capture", "/payroll-command-centre", "/control-panel", "/pricing-calculator",
-  "/app-builder", "/apps", "/portal-theme",
+  "/app-builder", "/apps", "/app-preview", "/portal-theme",
   "/data-repositories", "/data-insights", "/data-lakes",
   "/self-healing",
 ];
@@ -265,6 +267,9 @@ function AuthenticatedLayout() {
               <Route path="/templates" component={TemplatesPage} />
               <Route path="/access-control" component={AccessControlPage} />
               <Route path="/biometric-capture" component={BiometricCapturePage} />
+              <Route path="/app-builder/studio/:id">
+                {(params: { id: string }) => <AppStudioPage id={params.id} />}
+              </Route>
               <Route path="/app-builder" component={AppBuilderPage} />
               <Route path="/apps/:id">
                 {(params: { id: string }) => <AppDetailPage id={params.id} />}
@@ -315,6 +320,14 @@ function AppRoutes() {
       return <Redirect to="/" />;
     }
     return <LoginPage />;
+  }
+
+  // App Studio live preview: a page of the app on its own, without the sidebar.
+  const previewMatch = location.match(/^\/app-preview\/([^/?]+)/);
+  if (previewMatch) {
+    if (isLoading) return null;
+    if (!user) return <Redirect to="/super-admin" />;
+    return <AppPreviewPage id={previewMatch[1]} />;
   }
 
   if (location.startsWith("/setup-password")) {

@@ -42,6 +42,8 @@ import {
 import OpenAI from "openai";
 import { executeOrchestration } from "./orchestration-runner";
 import { createAnthropicClient, resolveClaudeModel, firstTextBlock } from "./anthropic-client";
+import { appBuilderComplete, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-builder-ai";
+import { registerAppStudioRoutes } from "./app-studio";
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
 
@@ -4100,6 +4102,12 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
   // ── Custom Apps ───────────────────────────────────────────────────────────────
 
+  // App Studio: chat-driven builder with live preview, checkpoints, playbook and guardrails
+  registerAppStudioRoutes(app, {
+    requireAdmin, getSessionCompanyId, deductCredits,
+    normalizePageContent, normalizePageEventBindings, buildPageSystemPrompt,
+  });
+
   app.get("/api/custom-apps", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
     const apps = await storage.getCustomApps(companyId);
@@ -4220,7 +4228,6 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
 
     try {
       const companyId = await getSessionCompanyId(req);
-      const openai = getOpenAIClient();
 
       const existingApp = await storage.getCustomApp(appId);
       if (!existingApp) return res.status(404).json({ message: "App not found" });
@@ -4287,17 +4294,15 @@ Rules:
 - Pages must be distinct from existing pages above
 - agentNames in workflows must exactly match names defined in the agents array above or existing agent names`;
 
-      const planResp = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const planResp = await appBuilderComplete({
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: `Enhance the app: ${prompt}` },
         ] as any,
         max_tokens: 3000,
-        temperature: 0.4,
       });
 
-      const raw = planResp.choices[0]?.message?.content || "{}";
+      const raw = planResp || "{}";
       let enhancePlan: any;
       try {
         const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
@@ -4320,7 +4325,6 @@ Rules:
 
     try {
       const companyId = await getSessionCompanyId(req);
-      const openai = getOpenAIClient();
 
       const existingApp = await storage.getCustomApp(appId);
       if (!existingApp) return res.status(404).json({ message: "App not found" });
@@ -4399,16 +4403,14 @@ Rules:
 
       for (const pg of plan.pages ?? []) {
         try {
-          const pageResp = await openai.chat.completions.create({
-            model: "gpt-4o",
+          const pageResp = await appBuilderComplete({
             messages: [
               { role: "system", content: pageSystemPrompt },
               { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
             ] as any,
             max_tokens: 6000,
-            temperature: 0.3,
           });
-          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          const pageRaw = pageResp || "{}";
           let pageDef: any = {};
           try {
             const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}");
@@ -4473,8 +4475,8 @@ Rules:
       res.json({ app: updatedApp, buildLog, newAgentIds, newWorkflowIds, newPageIds });
     } catch (err: any) {
       const msg: string = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
-        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      if (isAiQuotaError({ message: msg })) {
+        return res.status(402).json({ message: AI_QUOTA_MESSAGE });
       }
       res.status(500).json({ message: "Enhancement build failed: " + msg });
     }
@@ -4487,7 +4489,6 @@ Rules:
     if (!prompt) return res.status(400).json({ message: "Prompt is required" });
 
     try {
-      const openai = getOpenAIClient();
       const systemPrompt = `You are an expert business-app architect working inside the Zyphos platform.
 Given a plain-English description of an app the user wants to build, produce a complete app blueprint.
 
@@ -4532,17 +4533,15 @@ Rules:
 - agentNames in workflows must exactly match agent names defined above
 - Page descriptions must be detailed enough that a UI designer can build the page from them alone`;
 
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const response = await appBuilderComplete({
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: `Build an app for: ${prompt}` },
         ] as any,
         max_tokens: 4000,
-        temperature: 0.4,
       });
 
-      const raw = response.choices[0]?.message?.content || "{}";
+      const raw = response || "{}";
       let plan: any;
       try {
         const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
@@ -4554,8 +4553,8 @@ Rules:
       res.json(plan);
     } catch (err: any) {
       const msg: string = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
-        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      if (isAiQuotaError({ message: msg })) {
+        return res.status(402).json({ message: AI_QUOTA_MESSAGE });
       }
       res.status(500).json({ message: "App planning failed: " + msg });
     }
@@ -4567,9 +4566,7 @@ Rules:
     const { currentPlan, refinement } = req.body;
     if (!currentPlan || !refinement) return res.status(400).json({ message: "currentPlan and refinement are required" });
     try {
-      const openai = getOpenAIClient();
-      const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const response = await appBuilderComplete({
         messages: [
           {
             role: "system",
@@ -4591,9 +4588,8 @@ Return ONLY a single valid JSON object (no markdown, no prose):
           },
         ] as any,
         max_tokens: 4000,
-        temperature: 0.3,
       });
-      const raw = response.choices[0]?.message?.content || "{}";
+      const raw = response || "{}";
       let updatedPlan: any;
       try {
         const first = raw.indexOf("{"); const last = raw.lastIndexOf("}");
@@ -4605,8 +4601,8 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       res.json(updatedPlan);
     } catch (err: any) {
       const msg: string = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
-        return res.status(402).json({ message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      if (isAiQuotaError({ message: msg })) {
+        return res.status(402).json({ message: AI_QUOTA_MESSAGE });
       }
       res.status(500).json({ message: "Plan refinement failed: " + msg });
     }
@@ -4631,7 +4627,6 @@ Return ONLY a single valid JSON object (no markdown, no prose):
     try {
       const companyId = await getSessionCompanyId(req);
       const userId = (req as any).user?.id || (req as any).session?.userId;
-      const openai = getOpenAIClient();
 
       const createdAgentIds: string[] = [];
       const createdWorkflowIds: string[] = [];
@@ -4697,15 +4692,14 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       for (const pg of plan.pages ?? []) {
         send({ type: "step", step: `Page: ${pg.name}`, status: "running" });
         try {
-          const pageResp = await openai.chat.completions.create({
-            model: "gpt-4o",
+          const pageResp = await appBuilderComplete({
             messages: [
               { role: "system", content: pageSystemPrompt },
               { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
             ] as any,
-            max_tokens: 6000, temperature: 0.3,
+            max_tokens: 6000,
           });
-          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          const pageRaw = pageResp || "{}";
           let pageDef: any = {};
           try { const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}"); pageDef = JSON.parse(pageRaw.slice(f, l + 1)); } catch { pageDef = {}; }
           if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
@@ -4760,8 +4754,8 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       res.end();
     } catch (err: any) {
       const msg: string = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
-        send({ type: "error", message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      if (isAiQuotaError({ message: msg })) {
+        send({ type: "error", message: AI_QUOTA_MESSAGE });
       } else {
         send({ type: "error", message: "App build failed: " + msg });
       }
@@ -4787,7 +4781,6 @@ Return ONLY a single valid JSON object (no markdown, no prose):
 
     try {
       const companyId = await getSessionCompanyId(req);
-      const openai = getOpenAIClient();
       const existingApp = await storage.getCustomApp(appId);
       if (!existingApp) { send({ type: "error", message: "App not found" }); return res.end(); }
 
@@ -4850,15 +4843,14 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       for (const pg of plan.pages ?? []) {
         send({ type: "step", step: `Page: ${pg.name}`, status: "running" });
         try {
-          const pageResp = await openai.chat.completions.create({
-            model: "gpt-4o",
+          const pageResp = await appBuilderComplete({
             messages: [
               { role: "system", content: pageSystemPrompt },
               { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
             ] as any,
-            max_tokens: 6000, temperature: 0.3,
+            max_tokens: 6000,
           });
-          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          const pageRaw = pageResp || "{}";
           let pageDef: any = {};
           try { const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}"); pageDef = JSON.parse(pageRaw.slice(f, l + 1)); } catch { pageDef = {}; }
           if (!pageDef.name && pageDef.page) pageDef = pageDef.page;
@@ -4900,8 +4892,8 @@ Return ONLY a single valid JSON object (no markdown, no prose):
       res.end();
     } catch (err: any) {
       const msg: string = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate limit")) {
-        send({ type: "error", message: "OpenAI API quota exceeded — AI credits have run out. Please check your OpenAI account billing at platform.openai.com." });
+      if (isAiQuotaError({ message: msg })) {
+        send({ type: "error", message: AI_QUOTA_MESSAGE });
       } else {
         send({ type: "error", message: "Enhancement build failed: " + msg });
       }
@@ -4916,7 +4908,6 @@ Return ONLY a single valid JSON object (no markdown, no prose):
 
     try {
       const companyId = await getSessionCompanyId(req);
-      const openai = getOpenAIClient();
 
       const page = await storage.getCustomPage(req.params.id);
       if (!page) return res.status(404).json({ message: "Page not found" });
@@ -4994,8 +4985,7 @@ RULES:
         eventBindings: page.eventBindings,
       };
 
-      const completion = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const completion = await appBuilderComplete({
         messages: [
           { role: "system", content: systemPrompt },
           {
@@ -5004,10 +4994,9 @@ RULES:
           },
         ] as any,
         max_tokens: 8000,
-        temperature: 0.2,
       });
 
-      const raw = completion.choices[0]?.message?.content || "{}";
+      const raw = completion || "{}";
       let pageDef: any = {};
       try {
         // Strip markdown fences if present
@@ -5033,8 +5022,8 @@ RULES:
       res.json({ page: updated, success: true });
     } catch (err: any) {
       const msg = err?.message || "";
-      if (msg.includes("429") || msg.toLowerCase().includes("quota")) {
-        res.status(402).json({ message: "OpenAI quota exceeded. Please check your billing." });
+      if (isAiQuotaError({ message: msg })) {
+        res.status(402).json({ message: AI_QUOTA_MESSAGE });
       } else {
         res.status(500).json({ message: "Page modification failed: " + msg });
       }
@@ -5047,22 +5036,19 @@ RULES:
     if (!instruction) return res.status(400).json({ message: "instruction is required" });
 
     try {
-      const openai = getOpenAIClient();
       const allAgents = await storage.getAiAgents();
       const agent = allAgents.find((a: any) => a.id === req.params.id);
       if (!agent) return res.status(404).json({ message: "Agent not found" });
 
-      const completion = await openai.chat.completions.create({
-        model: "gpt-4o",
+      const completion = await appBuilderComplete({
         messages: [
           { role: "system", content: "You are updating an AI agent's configuration. Return a JSON object with updated fields: { name, description, systemPrompt }. Preserve any fields not mentioned in the instruction. Return only valid JSON, no markdown." },
           { role: "user", content: `CURRENT AGENT:\nName: ${agent.name}\nDescription: ${agent.description}\nSystem Prompt: ${agent.systemPrompt}\n\nINSTRUCTION: ${instruction}` },
         ] as any,
         max_tokens: 2000,
-        temperature: 0.3,
       });
 
-      const raw = completion.choices[0]?.message?.content || "{}";
+      const raw = completion || "{}";
       let agentDef: any = {};
       try {
         const f = raw.indexOf("{"); const l = raw.lastIndexOf("}");
@@ -5092,7 +5078,6 @@ RULES:
     try {
       const companyId = await getSessionCompanyId(req);
       const userId = (req as any).user?.id || (req as any).session?.userId;
-      const openai = getOpenAIClient();
 
       const createdAgentIds: string[] = [];
       const createdWorkflowIds: string[] = [];
@@ -5183,16 +5168,14 @@ RULES:
 
       for (const pg of plan.pages ?? []) {
         try {
-          const pageResp = await openai.chat.completions.create({
-            model: "gpt-4o",
+          const pageResp = await appBuilderComplete({
             messages: [
               { role: "system", content: pageSystemPrompt },
               { role: "user", content: `Generate a complete page definition for: "${pg.name}"\n\nDescription: ${pg.description}` },
             ] as any,
             max_tokens: 6000,
-            temperature: 0.3,
           });
-          const pageRaw = pageResp.choices[0]?.message?.content || "{}";
+          const pageRaw = pageResp || "{}";
           let pageDef: any = {};
           try {
             const f = pageRaw.indexOf("{"); const l = pageRaw.lastIndexOf("}");

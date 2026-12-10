@@ -559,7 +559,9 @@ interface AgentModal {
   binding: any;
 }
 
-export default function PageRenderer({ slug }: { slug: string }) {
+// previewPage: render this page definition instead of looking up a published page
+// (used by the App Studio live preview for draft checkpoints).
+export default function PageRenderer({ slug, previewPage }: { slug: string; previewPage?: CustomPage }) {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [formValues, setFormValues] = useState<Record<string, string>>({});
@@ -621,11 +623,13 @@ export default function PageRenderer({ slug }: { slug: string }) {
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
-  const { data: pages = [], isLoading } = useQuery<CustomPage[]>({
+  const { data: pages = [], isLoading: pagesLoading } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages/published"],
+    enabled: !previewPage,
   });
+  const isLoading = previewPage ? false : pagesLoading;
 
-  const page = pages.find(p => p.slug === slug);
+  const page = previewPage ?? pages.find(p => p.slug === slug);
 
   // Load persisted section data for this page
   const { data: pageSectionDataRows = [], refetch: refetchSectionData } = useQuery<any[]>({

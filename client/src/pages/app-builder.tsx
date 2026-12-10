@@ -22,6 +22,7 @@ import type { CustomApp, CustomPage } from "@shared/schema";
 import { Link, useLocation } from "wouter";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { ModelSelector, getModelLabel } from "@/components/model-selector";
+import { useAuth } from "@/lib/auth";
 
 const ICON_MAP: Record<string, any> = {
   AppWindow, Users, BarChart3, Briefcase, Package, CalendarDays,
@@ -137,6 +138,28 @@ export default function AppBuilderPage() {
   const [shareUsers, setShareUsers] = useState("");
 
   const { data: builtApps = [], refetch: refetchApps } = useQuery<CustomApp[]>({ queryKey: ["/api/custom-apps"] });
+
+  // App Studio: chat-driven builder
+  const { user } = useAuth();
+  const isSuperAdmin = !!user && !(user as any)._isPlatformUser;
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioForm, setStudioForm] = useState({ name: "", description: "", companyId: "" });
+  const { data: companies = [] } = useQuery<any[]>({
+    queryKey: ["/api/companies"],
+    enabled: isSuperAdmin && studioOpen,
+    select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
+  });
+  const createStudioApp = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/app-studio/apps", {
+      name: studioForm.name, description: studioForm.description, companyId: studioForm.companyId || undefined,
+    })).json(),
+    onSuccess: (created: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/custom-apps"] });
+      setStudioOpen(false);
+      navigate(`/app-builder/studio/${created.id}`);
+    },
+    onError: (e: any) => toast({ title: "Could not create the app", description: e.message, variant: "destructive" }),
+  });
   const { data: allPages = [] } = useQuery<CustomPage[]>({
     queryKey: ["/api/custom-pages"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
@@ -311,6 +334,12 @@ export default function AppBuilderPage() {
               <p className="text-muted-foreground text-sm">
                 Describe your app in plain language — Zyphos creates the AI Agents, Workflows, and Pages automatically.
               </p>
+              <div className="pt-3">
+                <Button variant="outline" size="sm" className="rounded-xl border-primary/40 text-primary" data-testid="button-new-studio-app"
+                  onClick={() => { setStudioForm({ name: "", description: "", companyId: "" }); setStudioOpen(true); }}>
+                  <MessageSquarePlus className="h-4 w-4 mr-1.5" />Build with chat in App Studio
+                </Button>
+              </div>
             </div>
 
             <div className="rounded-2xl border-2 border-primary/30 focus-within:border-primary bg-card shadow-sm transition-colors">
@@ -394,7 +423,11 @@ export default function AppBuilderPage() {
                         </div>
                       )}
 
-                      <Button size="sm" className="w-full h-7 text-xs mb-1.5" data-testid={`button-open-app-${app.id}`}
+                      <Button size="sm" className="w-full h-7 text-xs mb-1.5" data-testid={`button-studio-app-${app.id}`}
+                        onClick={() => navigate(`/app-builder/studio/${app.id}`)}>
+                        <MessageSquarePlus className="h-3 w-3 mr-1.5" />Open in App Studio
+                      </Button>
+                      <Button size="sm" variant="outline" className="w-full h-7 text-xs mb-1.5" data-testid={`button-open-app-${app.id}`}
                         onClick={() => navigate(`/apps/${app.id}`)}>
                         <ExternalLink className="h-3 w-3 mr-1.5" />Open App
                       </Button>
@@ -1059,6 +1092,46 @@ export default function AppBuilderPage() {
             <Button data-testid="button-confirm-share" disabled={shareMutation.isPending}
               onClick={() => { if (!shareDialogApp) return; shareMutation.mutate({ id: shareDialogApp.id, users: shareUsers.split(",").map(s => s.trim()).filter(Boolean) }); }}>
               {shareMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Update Access"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── NEW APP IN APP STUDIO ─────────────────────────────────────── */}
+      <Dialog open={studioOpen} onOpenChange={setStudioOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><MessageSquarePlus className="h-4 w-4 text-primary" />New app in App Studio</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            {isSuperAdmin && (
+              <div className="space-y-1.5">
+                <Label>Company</Label>
+                <Select value={studioForm.companyId || "platform"} onValueChange={v => setStudioForm(f => ({ ...f, companyId: v === "platform" ? "" : v }))}>
+                  <SelectTrigger data-testid="select-studio-company"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="platform">Platform (no company)</SelectItem>
+                    {companies.map((c: any) => <SelectItem key={c.id} value={c.id}>{c.orgName}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">The app, its playbook and its data belong to this company.</p>
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="studio-name">App name</Label>
+              <Input id="studio-name" data-testid="input-studio-app-name" placeholder="e.g. Leave & Self-Service"
+                value={studioForm.name} onChange={e => setStudioForm(f => ({ ...f, name: e.target.value }))} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="studio-desc">What should it do? (optional)</Label>
+              <Textarea id="studio-desc" rows={3} placeholder="You can also describe it in the chat."
+                value={studioForm.description} onChange={e => setStudioForm(f => ({ ...f, description: e.target.value }))} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setStudioOpen(false)}>Cancel</Button>
+            <Button data-testid="button-create-studio-app" disabled={!studioForm.name.trim() || createStudioApp.isPending} onClick={() => createStudioApp.mutate()}>
+              {createStudioApp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Open App Studio"}
             </Button>
           </DialogFooter>
         </DialogContent>

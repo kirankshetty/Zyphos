@@ -8,6 +8,7 @@ import { startBullWorker } from "./bull-worker";
 import { attachRelayServer } from "./relay";
 import { generalApiLimiter } from "./rate-limit";
 import { runSelfHealingMigration } from "./self-healing-migration";
+import { runAppStudioMigration } from "./app-studio";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
 const app = express();
@@ -68,6 +69,7 @@ app.use((req, res, next) => {
   // Initialize PostgreSQL job queue table + critical DB indexes (req 2, 7)
   await initJobQueue();
   await runSelfHealingMigration();
+  await runAppStudioMigration();
 
   await registerRoutes(httpServer, app);
 

@@ -25,7 +25,7 @@ npx playwright test tests/example.spec.ts    # single file
 npx playwright test -g "homepage loads"      # single test by name
 ```
 
-`login.spec.ts` (root) and `pw_tests/` are outside `testDir` and must be run by explicit path/config. There are no unit tests.
+`tests/superadmin-menu.spec.ts` opens every super-admin menu item (login from `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` in `.env`). `tests/app-studio.spec.ts` makes real Claude calls and only runs with `RUN_AI_TESTS=1`. `login.spec.ts` (root) and `pw_tests/` are outside `testDir` and must be run by explicit path/config. There are no unit tests.
 
 Local settings live in `.env` (gitignored), loaded by `npm run dev`, drizzle-kit and Playwright. Locally `PORT=5050`, because macOS AirPlay Receiver holds port 5000. Databases are on Neon: production and dev are separate Neon projects; `.env` points at dev. `script/migrate-db.sh` copied them from Replit (connection strings in gitignored `.env.migrate*`, dumps in `backups/`).
 
@@ -47,6 +47,8 @@ Single Node process serving both API and client. Path aliases: `@/` → `client/
 - `cache.ts` — TTL Map cache (`cacheGet/Set/Del/FlushPrefix`), Redis tier when configured. Writes must `cacheDel` the relevant keys (e.g. `perms:<userId>`).
 - `rate-limit.ts` — general / AI / orchestration / login limiters. Standalone module to avoid a circular import: never import from `index.ts` in `routes.ts`.
 - `dataLakeEnhancement.ts`, `self-healing*.ts` — features whose tables are created by raw `CREATE TABLE IF NOT EXISTS` at startup, not via Drizzle.
+- `app-studio.ts` — App Studio, the chat-driven App Builder (`/app-builder/studio/:id`, preview at `/app-preview/:id`). Claude edits a draft through tools (pages, agents, workflows, integrations, app playbook docs). Every change is a checkpoint: a full app snapshot in `app_checkpoints`, and restoring copies an old snapshot into a new checkpoint. Employees see the published checkpoint until publish writes the snapshot into `custom_pages` / `custom_apps`. Guardrails (`app_builder_state.guardrails`) are enforced in the tools, not only the prompt. Playbooks (`playbook_docs`) are per company (`company_id` NULL = platform); Claude may only write app-level docs. Its tables are raw SQL (`runAppStudioMigration` at startup), so write with pool queries.
+- `app-builder-ai.ts` — the older App Builder endpoints (plan, refine, page generation) call Claude through `appBuilderComplete()`; model from `APP_BUILDER_MODEL` (default `claude-opus-5-5`).
 
 **Auth & tenancy (in `routes.ts`)**
 - Session auth (`req.session.userId`). Two kinds of users: super-admin `users` and company `platform_users`. Helpers check `storage.getUser()` first; a hit means super-admin.
