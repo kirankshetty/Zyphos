@@ -53,7 +53,11 @@ export default function AppStudioPage({ id }: { id: string }) {
   const { data, isLoading, error } = useQuery<StudioData>({ queryKey: [key] });
 
   const [input, setInput] = useState("");
-  const [streaming, setStreaming] = useState<{ user: string; text: string; steps: Step[] } | null>(null);
+  const [streaming, setStreaming] = useState<{ user: string; text: string; steps: Step[]; progress?: string } | null>(null);
+  // While Claude works, the preview shows its work in progress ("wip") after each saved page.
+  const [showWip, setShowWip] = useState(false);
+  const [previewErrors, setPreviewErrors] = useState<Array<{ page: string; pageName: string; message: string }>>([]);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("checkpoints");
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
   const [pageKey, setPageKey] = useState<string | null>(null);
@@ -72,19 +76,53 @@ export default function AppStudioPage({ id }: { id: string }) {
 
   useEffect(() => { chatEnd.current?.scrollIntoView({ block: "end" }); }, [data?.messages.length, streaming?.text, streaming?.steps.length]);
   useEffect(() => {
+    if (streaming) return; // Claude may be adding pages the saved draft doesn't have yet
     if (data && (!pageKey || !data.draft.pages.some((p) => p.key === pageKey))) setPageKey(data.draft.pages[0]?.key ?? null);
-  }, [data, pageKey]);
+  }, [data, pageKey, streaming]);
+
+  // Messages from the preview frame: the page it navigated to, and script errors.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.data?.source !== "zyphos-preview") return;
+      if (e.data.type === "page") setActiveKey(e.data.page);
+      if (e.data.type === "error") {
+        setPreviewErrors((list) => list.some((x) => x.message === e.data.message) ? list : [...list, { page: e.data.page, pageName: e.data.pageName, message: e.data.message }].slice(-5));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: [key] });
     queryClient.invalidateQueries({ queryKey: [`${key}/playbook`] });
     setPreviewNonce((n) => n + 1);
+    setPreviewErrors([]);
   };
 
-  async function sendMessage() {
-    const message = input.trim();
+  const reloadPreviewSoon = () => {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(() => { setPreviewErrors([]); setPreviewNonce((n) => n + 1); }, 500);
+  };
+
+  // A new app from the App Builder page brings its description: send it as the first message, once.
+  const startSent = useRef(false);
+  useEffect(() => {
+    if (!data || startSent.current || streaming) return;
+    const storeKey = `zyphos-studio-start:${id}`;
+    const start = sessionStorage.getItem(storeKey);
+    if (!start) return;
+    startSent.current = true;
+    sessionStorage.removeItem(storeKey);
+    if (data.messages.length === 0) sendMessage(start);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  async function sendMessage(text?: string) {
+    const message = (text ?? input).trim();
     if (!message || streaming) return;
-    setInput("");
+    if (text === undefined) setInput("");
     setViewCheckpoint(null);
     setStreaming({ user: message, text: "", steps: [] });
     try {
@@ -111,6 +149,7 @@ export default function AppStudioPage({ id }: { id: string }) {
           if (!line) continue;
           const ev = JSON.parse(line.slice(6));
           if (ev.type === "text") setStreaming((s) => s && { ...s, text: s.text + ev.text });
+          else if (ev.type === "progress") setStreaming((s) => s && { ...s, progress: ev.label });
           else if (ev.type === "step") {
             setStreaming((s) => {
               if (!s) return s;
@@ -118,8 +157,13 @@ export default function AppStudioPage({ id }: { id: string }) {
               const i = steps.findIndex((x) => x.label === ev.label && x.status === "running");
               if (i >= 0) steps[i] = { label: ev.label, status: ev.status };
               else steps.push({ label: ev.label, status: ev.status });
-              return { ...s, steps };
+              return { ...s, steps, progress: undefined };
             });
+            if (ev.status === "done" && ev.refresh) {
+              setShowWip(true);
+              if (ev.page) { setPageKey(ev.page); setActiveKey(ev.page); }
+              reloadPreviewSoon();
+            }
           } else if (ev.type === "error") toast({ title: "App Builder", description: ev.message, variant: "destructive" });
         }
       }
@@ -127,6 +171,7 @@ export default function AppStudioPage({ id }: { id: string }) {
       toast({ title: "Message not sent", description: err.message, variant: "destructive" });
     } finally {
       setStreaming(null);
+      setShowWip(false);
       refresh();
     }
   }
@@ -151,7 +196,8 @@ export default function AppStudioPage({ id }: { id: string }) {
   if (error || !data) return <div className="p-8 text-sm text-destructive">Could not open the app: {(error as Error)?.message}</div>;
 
   const shownCheckpoint = viewCheckpoint ?? data.current;
-  const previewSrc = `/app-preview/${id}?checkpoint=${shownCheckpoint}${pageKey ? `&page=${encodeURIComponent(pageKey)}` : ""}`;
+  const previewSrc = `/app-preview/${id}?checkpoint=${showWip && streaming ? "wip" : shownCheckpoint}${pageKey ? `&page=${encodeURIComponent(pageKey)}` : ""}`;
+  const highlighted = activeKey ?? pageKey;
   const isLive = data.published === data.current;
   const busy = !!streaming || data.busy;
 
@@ -215,7 +261,10 @@ export default function AppStudioPage({ id }: { id: string }) {
                       ))}
                     </ul>
                   )}
-                  {streaming.text ? <p className="whitespace-pre-wrap">{streaming.text}</p> : <p className="text-muted-foreground flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Claude is working…</p>}
+                  {streaming.progress && (
+                    <p className="text-xs text-primary flex items-center gap-1.5" data-testid="text-studio-progress"><Loader2 className="h-3 w-3 animate-spin" />{streaming.progress}</p>
+                  )}
+                  {streaming.text ? <p className="whitespace-pre-wrap">{streaming.text}</p> : !streaming.progress && <p className="text-muted-foreground flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" />Claude is working…</p>}
                 </div>
               </>
             )}
@@ -230,7 +279,7 @@ export default function AppStudioPage({ id }: { id: string }) {
                 placeholder={busy ? "Claude is working…" : "Ask Claude to change the app…"} disabled={busy}
                 className="resize-none text-sm" data-testid="input-studio-message"
               />
-              <Button size="icon" onClick={sendMessage} disabled={busy || !input.trim()} aria-label="Send" data-testid="button-studio-send"><Send className="h-4 w-4" /></Button>
+              <Button size="icon" onClick={() => sendMessage()} disabled={busy || !input.trim()} aria-label="Send" data-testid="button-studio-send"><Send className="h-4 w-4" /></Button>
             </div>
           </div>
         </section>
@@ -240,7 +289,7 @@ export default function AppStudioPage({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex flex-wrap gap-1">
               {data.draft.pages.map((p) => (
-                <Button key={p.key} size="sm" variant={p.key === pageKey ? "outline" : "ghost"} className={p.key === pageKey ? "text-primary" : ""} onClick={() => setPageKey(p.key)} data-testid={`button-preview-page-${p.key}`}>
+                <Button key={p.key} size="sm" variant={p.key === highlighted ? "outline" : "ghost"} className={p.key === highlighted ? "text-primary" : ""} onClick={() => { setPageKey(p.key); setActiveKey(p.key); setPreviewNonce((n) => n + 1); }} data-testid={`button-preview-page-${p.key}`}>
                   {p.name}
                 </Button>
               ))}
@@ -258,6 +307,18 @@ export default function AppStudioPage({ id }: { id: string }) {
               <Button size="sm" variant={device === "phone" ? "default" : "ghost"} className="h-7" onClick={() => setDevice("phone")} data-testid="button-device-phone"><Smartphone className="h-3.5 w-3.5 mr-1" />Phone</Button>
             </div>
           </div>
+          {previewErrors.length > 0 && !busy && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs flex items-start gap-3" role="alert" data-testid="banner-preview-error">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-destructive">The {previewErrors[0].pageName} page reported {previewErrors.length === 1 ? "an error" : `${previewErrors.length} errors`}</p>
+                <p className="text-muted-foreground truncate">{previewErrors[0].message}</p>
+              </div>
+              <Button size="sm" variant="outline" className="h-7 shrink-0" data-testid="button-fix-error"
+                onClick={() => sendMessage(`The "${previewErrors[0].pageName}" page (key ${previewErrors[0].page}) shows these script errors in the preview. Please find the cause and fix them:\n${previewErrors.map((e) => `- ${e.message}`).join("\n")}`)}>
+                Ask Claude to fix
+              </Button>
+            </div>
+          )}
           <div className="flex-1 min-h-0 rounded-lg bg-muted p-3 flex justify-center overflow-auto">
             <iframe
               key={`${previewSrc}-${previewNonce}`} src={previewSrc} title="App preview"
@@ -266,7 +327,7 @@ export default function AppStudioPage({ id }: { id: string }) {
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            Preview of checkpoint {shownCheckpoint}. Buttons in the preview run the real agents and integrations. Employees see the published version{data.published ? ` (checkpoint ${data.published})` : ""} until you publish.
+            {showWip && streaming ? "Preview of Claude's work in progress." : `Preview of checkpoint ${shownCheckpoint}.`} The preview has its own copy of the app's data; agents run for real. Employees see the published version{data.published ? ` (checkpoint ${data.published})` : ""} until you publish.
           </p>
         </section>
 

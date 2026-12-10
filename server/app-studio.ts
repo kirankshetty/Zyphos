@@ -13,19 +13,32 @@
 // All tables here are created by raw SQL at startup, so writes use pool queries
 // (Drizzle writes on raw-SQL tables silently no-op; see CLAUDE.md).
 import type { Express, Request, Response, NextFunction } from "express";
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { pool } from "./db";
 import { storage } from "./storage";
 import { createAnthropicClient } from "./anthropic-client";
-import { APP_BUILDER_MODEL, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-builder-ai";
+import { APP_BUILDER_MODEL, isAiQuotaError, aiErrorMessage } from "./app-builder-ai";
+import {
+  SHARED_FILES, type SharedFile, composeDocument, runAppRuntimeMigration, registerAppRuntimeRoutes,
+  seedRecords, collectionSummary, copyReferenceRecordsToLive,
+} from "./app-runtime";
+
+// Higher effort gives noticeably better designed pages; each turn costs more.
+const APP_STUDIO_EFFORT = (process.env.APP_STUDIO_EFFORT || "high") as "low" | "medium" | "high" | "xhigh" | "max";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+// kind "html": a page Claude writes as HTML (see app-runtime.ts), wrapped by the app's
+// shared files. kind "blocks" (or missing, for older checkpoints): the older JSON
+// section format drawn by page-renderer.tsx.
 export type DraftPage = {
   key: string;
   name: string;
   description?: string;
   menuIcon?: string;
+  kind?: "html" | "blocks";
+  html?: string;
+  navHidden?: boolean;
   content: any;
   eventBindings: any[];
 };
@@ -38,6 +51,7 @@ export type Draft = {
   agentIds: string[];
   workflowIds: string[];
   integrationIds: string[];
+  shared?: Partial<Record<SharedFile, string>>;
 };
 
 export type Guardrails = {
@@ -68,6 +82,7 @@ type Deps = {
 // ─── Tables ──────────────────────────────────────────────────────────────────
 
 export async function runAppStudioMigration(): Promise<void> {
+  await runAppRuntimeMigration();
   const client = await pool.connect();
   try {
     await client.query(`
@@ -319,8 +334,11 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
   const livePageIds: string[] = [];
 
   for (const pg of draft.pages) {
-    const content = deps.normalizePageContent(pg.content || { layout: "single-column", sections: [] });
-    const eventBindings = deps.normalizePageEventBindings(content, pg.eventBindings || [], blocks.agents);
+    const isHtml = pg.kind === "html";
+    const content = isHtml
+      ? { kind: "html", appId: app.id, pageKey: pg.key, document: composeDocument(draft, pg.key) }
+      : deps.normalizePageContent(pg.content || { layout: "single-column", sections: [] });
+    const eventBindings = isHtml ? [] : deps.normalizePageEventBindings(content, pg.eventBindings || [], blocks.agents);
     const existing = pageMap[pg.key] ? await storage.getCustomPage(pageMap[pg.key]) : undefined;
     if (existing && (existing.companyId ?? null) === (app.companyId ?? null)) {
       await storage.updateCustomPage(existing.id, {
@@ -343,6 +361,7 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
   for (const oldId of app.pageIds ?? []) {
     if (!livePageIds.includes(oldId)) await storage.updateCustomPage(oldId, { publishStatus: "draft" } as any);
   }
+  await copyReferenceRecordsToLive(app.id, app.companyId ?? null);
   await storage.updateCustomApp(app.id, {
     name: draft.name, description: draft.description, icon: draft.icon,
     pageIds: livePageIds, agentIds: draft.agentIds, workflowIds: draft.workflowIds,
@@ -359,7 +378,7 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
 const TOOLS: Anthropic.Tool[] = [
   {
     name: "get_app",
-    description: "Get the app's current draft: details, every page (with its full content JSON and event bindings) and the agents, workflows and integrations it uses. Call this before changing an existing page.",
+    description: "Get the app's current draft: details, its pages (keys, names, sizes; full JSON only for older block-format pages), the sizes of the shared files, the agents, workflows and integrations it uses, and the data collections in the preview with an example record each. Use read_code to see a page's or shared file's code.",
     input_schema: { type: "object", properties: {} },
   },
   {
@@ -373,8 +392,71 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, icon: { type: "string" } } },
   },
   {
+    name: "write_shared",
+    description: "Create or replace one of the app's shared files, which wrap every page: head.html (goes in <head>: CDN scripts, fonts, Tailwind config), styles.css, shell.html (the app's layout around every page; must contain {{page}} where the page goes), app.js (shared helpers and components; runs in <head>, before the page). Send the complete file; for small changes use edit_code.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: { file: { type: "string", enum: SHARED_FILES }, content: { type: "string" } },
+      required: ["file", "content"],
+    },
+  } as Anthropic.Tool,
+  {
+    name: "write_page",
+    description: "Add an HTML page, or replace a page completely (pass its key). `html` goes where {{page}} is in shell.html: the page's markup plus any <script> it needs. Send the complete page; to change part of an existing page use edit_code.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        key: { type: "string", description: "Key of the page to replace; omit to add a page (its key is made from the name)" },
+        name: { type: "string", description: "Menu label" },
+        description: { type: "string" },
+        menuIcon: { type: "string", description: "lucide icon name, e.g. LayoutDashboard" },
+        navHidden: { type: "boolean", description: "true for pages opened from another page (detail views), not listed in the menu" },
+        html: { type: "string" },
+      },
+      required: ["name", "html"],
+    },
+  } as Anthropic.Tool,
+  {
+    name: "edit_code",
+    description: "Change part of a page or shared file by replacing text. Each old_text must occur exactly once in the file as it stands when that edit is applied, so include enough surrounding text. Edits apply in order; if one fails, none are applied.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: 'page:<key> or shared:<file>, e.g. "page:leave" or "shared:styles.css"' },
+        edits: {
+          type: "array",
+          items: { type: "object", properties: { old_text: { type: "string" }, new_text: { type: "string" } }, required: ["old_text", "new_text"] },
+        },
+      },
+      required: ["target", "edits"],
+    },
+  } as Anthropic.Tool,
+  {
+    name: "read_code",
+    description: "Read the current code of a page or shared file (target as in edit_code).",
+    input_schema: { type: "object", properties: { target: { type: "string" } }, required: ["target"] },
+  },
+  {
+    name: "seed_records",
+    description: "Add records to a data collection in the preview so pages show realistic content. Use reference=true for lists the live app also needs (leave types, holidays, departments, policies): they are copied to the live app at publish if its collection is still empty. Sample activity (requests, payslips, attendance) uses reference=false and stays in the preview. replace=true first clears the collection's preview records.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        collection: { type: "string", description: "camelCase plural, e.g. leaveRequests" },
+        records: { type: "array", items: { type: "object" } },
+        reference: { type: "boolean" },
+        replace: { type: "boolean" },
+      },
+      required: ["collection", "records"],
+    },
+  } as Anthropic.Tool,
+  {
     name: "upsert_page",
-    description: "Add a page, or replace an existing page (pass its key). `page` must follow PAGE FORMAT from the instructions: name, description, menuIcon, content, eventBindings. Always send the complete page, not a fragment.",
+    description: "Older block format only: add or replace a page made of JSON sections following PAGE FORMAT. Use write_page for new pages.",
     input_schema: {
       type: "object",
       properties: { key: { type: "string", description: "Key of the page to replace; omit to add a new page" }, page: { type: "object" } },
@@ -435,6 +517,11 @@ const STEP_LABELS: Record<string, (i: any) => string> = {
   list_building_blocks: (i) => `Looked up existing ${i.kind}`,
   set_app_details: () => "Updated app details",
   upsert_page: (i) => `${i.key ? "Updated" : "Added"} page ${i.page?.name ?? i.key ?? ""}`.trim(),
+  write_shared: (i) => `Wrote ${i.file}`,
+  write_page: (i) => `${i.key ? "Rewrote" : "Built"} page ${i.name ?? i.key ?? ""}`.trim(),
+  edit_code: (i) => `Edited ${String(i.target ?? "").replace(/^page:/, "page ").replace(/^shared:/, "")}`,
+  read_code: (i) => `Read ${String(i.target ?? "").replace(/^page:/, "page ").replace(/^shared:/, "")}`,
+  seed_records: (i) => `Added ${Array.isArray(i.records) ? i.records.length : ""} ${i.collection ?? ""} records`.replace(/\s+/g, " "),
   remove_page: (i) => `Removed page ${i.key}`,
   create_agent: (i) => `Created agent ${i.name}`,
   update_agent: () => "Updated an agent",
@@ -452,6 +539,8 @@ type TurnCtx = {
   deps: Deps;
   blocksCache?: Awaited<ReturnType<typeof buildingBlocks>>;
   changed: boolean;
+  dataChanged?: boolean;
+  lastPageKey?: string;
 };
 
 async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result: any; isError?: boolean }> {
@@ -461,7 +550,84 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
 
   switch (name) {
     case "get_app":
-      return { result: { ...draft, uses: await describeDraft(draft) } };
+      return {
+        result: {
+          name: draft.name, description: draft.description, icon: draft.icon,
+          pages: draft.pages.map((p) => p.kind === "html"
+            ? { key: p.key, name: p.name, description: p.description, menuIcon: p.menuIcon, kind: "html", navHidden: !!p.navHidden, chars: (p.html ?? "").length }
+            : { key: p.key, name: p.name, description: p.description, menuIcon: p.menuIcon, kind: "blocks", content: p.content, eventBindings: p.eventBindings }),
+          shared: Object.fromEntries(SHARED_FILES.map((f) => [f, draft.shared?.[f] ? `${draft.shared[f]!.length} chars` : "(not written)"])),
+          uses: await describeDraft(draft),
+          previewData: await collectionSummary(app.id, "draft"),
+        },
+      };
+
+    case "write_shared": {
+      const file = input.file as SharedFile;
+      if (!SHARED_FILES.includes(file) || typeof input.content !== "string") return { result: `file must be one of ${SHARED_FILES.join(", ")}, with content as a string`, isError: true };
+      if (file === "shell.html" && !input.content.includes("{{page}}")) return { result: "shell.html must contain {{page}} where each page's HTML goes", isError: true };
+      draft.shared = { ...(draft.shared ?? {}), [file]: input.content };
+      ctx.changed = true;
+      return { result: `saved ${file} (${input.content.length} chars)` };
+    }
+
+    case "write_page": {
+      if (!input.name || typeof input.html !== "string" || !input.html.trim()) return { result: "name and html are required", isError: true };
+      const next: DraftPage = {
+        key: input.key || slugify(String(input.name)), name: String(input.name), description: String(input.description ?? ""),
+        menuIcon: String(input.menuIcon || "FileText"), kind: "html", html: input.html, navHidden: input.navHidden === true,
+        content: null, eventBindings: [],
+      };
+      const idx = draft.pages.findIndex((p) => p.key === next.key);
+      if (input.key && idx < 0) return { result: `No page with key "${input.key}"`, isError: true };
+      if (idx >= 0) draft.pages[idx] = next;
+      else {
+        while (draft.pages.some((p) => p.key === next.key)) next.key = `${next.key}-2`;
+        draft.pages.push(next);
+      }
+      ctx.changed = true;
+      ctx.lastPageKey = next.key;
+      return { result: { key: next.key, chars: input.html.length } };
+    }
+
+    case "read_code":
+    case "edit_code": {
+      const target = String(input.target ?? "");
+      let get: () => string | undefined;
+      let set: (v: string) => void;
+      if (target.startsWith("page:")) {
+        const pg = draft.pages.find((p) => p.key === target.slice(5));
+        if (!pg) return { result: `No page "${target.slice(5)}". Pages: ${draft.pages.map((p) => p.key).join(", ")}`, isError: true };
+        if (pg.kind !== "html") return { result: `Page "${pg.key}" uses the older block format: see get_app, or rewrite it with write_page`, isError: true };
+        get = () => pg.html;
+        set = (v) => { pg.html = v; ctx.lastPageKey = pg.key; };
+      } else if (target.startsWith("shared:") && SHARED_FILES.includes(target.slice(7) as SharedFile)) {
+        const file = target.slice(7) as SharedFile;
+        get = () => draft.shared?.[file];
+        set = (v) => { draft.shared = { ...(draft.shared ?? {}), [file]: v }; };
+      } else {
+        return { result: `target must be page:<key> or shared:<${SHARED_FILES.join("|")}>`, isError: true };
+      }
+      if (name === "read_code") return { result: get() ?? "(empty)" };
+      if (!Array.isArray(input.edits) || input.edits.length === 0) return { result: "edits must be a non-empty array", isError: true };
+      let text = get() ?? "";
+      for (const [n, e] of input.edits.entries()) {
+        if (typeof e?.old_text !== "string" || typeof e?.new_text !== "string" || !e.old_text) return { result: `Edit ${n + 1}: old_text and new_text must be strings, old_text not empty. Nothing was changed.`, isError: true };
+        const count = text.split(e.old_text).length - 1;
+        if (count !== 1) return { result: `Edit ${n + 1}: old_text occurs ${count} times (it must occur exactly once). Nothing was changed. Use read_code to see the current text.`, isError: true };
+        text = text.replace(e.old_text, () => e.new_text);
+      }
+      if (target === "shared:shell.html" && !text.includes("{{page}}")) return { result: "shell.html must keep {{page}}. Nothing was changed.", isError: true };
+      set(text);
+      ctx.changed = true;
+      return { result: `applied ${input.edits.length} edit(s)` };
+    }
+
+    case "seed_records": {
+      const n = await seedRecords(app.id, app.companyId ?? null, input.collection, input.records, input.reference === true, input.replace === true, ctx.userId);
+      ctx.dataChanged = true;
+      return { result: `added ${n} records to ${input.collection} in the preview` };
+    }
 
     case "list_building_blocks": {
       const b = await blocks();
@@ -484,7 +650,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       const eventBindings = deps.normalizePageEventBindings(content, Array.isArray(page.eventBindings) ? page.eventBindings : [], agents);
       const next: DraftPage = {
         key: input.key || slugify(page.name), name: String(page.name), description: page.description ?? "",
-        menuIcon: page.menuIcon ?? "FileText", content, eventBindings,
+        menuIcon: page.menuIcon ?? "FileText", kind: "blocks", content, eventBindings,
       };
       const idx = draft.pages.findIndex((p) => p.key === next.key);
       if (input.key && idx < 0) return { result: `No page with key "${input.key}"`, isError: true };
@@ -581,7 +747,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
   }
 }
 
-function systemPrompt(app: any, draft: Draft, guardrails: Guardrails, docs: any[], deps: Deps, appAgents: any[]): string {
+function systemPrompt(app: any, draft: Draft, guardrails: Guardrails, docs: any[], deps: Deps, appAgents: any[], company?: { orgName?: string | null; country?: string | null }): string {
   const mask = (t: string) => (guardrails.maskPersonalData ? maskPersonalData(t) : t);
   const playbook = docs.length
     ? docs.map((d) => `### ${d.appId ? "[App]" : "[Company]"} ${d.title} (${d.kind})\n${mask(String(d.body)).slice(0, 8000)}`).join("\n\n").slice(0, 60000)
@@ -592,25 +758,56 @@ function systemPrompt(app: any, draft: Draft, guardrails: Guardrails, docs: any[
     guardrails.reposReadOnly && "- Data repositories are read-only: never design features that write to or delete from external databases.",
   ].filter(Boolean).join("\n");
 
-  return `You are the App Builder inside Zyphos, an Agentic OS for businesses. You build and change one business app by calling tools, while the user watches a live preview that refreshes after your turn.
+  const blockPages = draft.pages.filter((p) => p.kind !== "html");
+  const sharedState = SHARED_FILES.map((f) => `${f}: ${draft.shared?.[f] ? `${draft.shared[f]!.length} chars` : "not written"}`).join(", ");
+  const blockFormat = blockPages.length
+    ? `\nOLDER BLOCK-FORMAT PAGES\nThese pages use the older JSON block format: ${blockPages.map((p) => p.key).join(", ")}. They look plain and don't share the app's design. When the user asks to improve them, rewrite them as HTML pages with write_page using the same key. If you only need a small change to one, use upsert_page with this format:\n${deps.buildPageSystemPrompt(appAgents)}\n`
+    : "";
 
-App: "${draft.name}" (id ${app.id}, slug ${app.slug}). ${draft.description}
-Pages in the draft: ${draft.pages.map((p) => `${p.key} ("${p.name}")`).join(", ") || "none yet"}.
+  return `You are the App Builder inside Zyphos, an Agentic OS for businesses. You design and build one business app by calling tools, while the user watches a live preview that reloads each time you save a page.
 
-How to work:
-- Make the change the user asks for with the fewest tool calls. Call get_app before editing an existing page, then send the complete updated page to upsert_page.
-- Reuse what the company already has: check list_building_blocks before creating agents, workflows or integrations, and attach existing ones that fit.
+Build the way you would if the user asked you directly for a polished web app: a considered visual design and features that really work. The bar is a product a company would be proud to put in front of its employees, not an admin form.
+
+Today is ${new Date().toISOString().slice(0, 10)}. Sample data should be recent relative to today (the current year and the months before it), and anything computed "this year" must line up with it.
+Company: ${company?.orgName ? `${company.orgName}${company.country ? `, ${company.country}` : ""}` : "none (a platform-level app)"}.
+App: "${draft.name}" (id ${app.id}). ${draft.description}
+Pages: ${draft.pages.map((p) => `${p.key} ("${p.name}"${p.kind === "html" ? "" : ", block format"})`).join(", ") || "none yet"}.
+Shared files: ${sharedState}.
+
+HOW AN APP IS PUT TOGETHER
+- Every page is HTML you write. The shared files wrap each page into one document:
+  <head>: window.ZYPHOS_APP, the zyphos runtime, then head.html, styles.css, app.js
+  <body>: shell.html, with {{page}} replaced by the page's HTML.
+- shell.html is the app's chrome: brand, navigation built from zyphos.pages (highlight zyphos.page), the signed-in user from zyphos.me(). Navigation must call zyphos.navigate(key): plain links and form submits that load a URL do not work.
+- The preview has a 390px phone mode: on narrow screens the navigation collapses (bottom bar or menu button), grids stack and wide tables turn into cards.
+- Pages run in a sandboxed frame. localStorage, sessionStorage, cookies and IndexedDB throw; the parent page and the Zyphos API are out of reach. Use window.zyphos for data and actions.
+- Load libraries from CDNs in head.html (cdn.tailwindcss.com, cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com, fonts.googleapis.com). Good defaults: Tailwind with a tailwind.config script setting the brand palette and fonts; Alpine.js 3 for interactivity (load it with defer, after any Alpine components are defined); Chart.js for charts; Lucide icons (call lucide.createIcons() after rendering new markup). There is no build step: no JSX, no npm imports.
+- Each page's scripts run as the page loads. Code that needs the DOM goes in a DOMContentLoaded handler or an Alpine component (Alpine.data registered on "alpine:init").
+
+THE zyphos RUNTIME (ready before your scripts run; every call returns a Promise)
+- zyphos.me() → { user: {id, name, email, designation, isAdmin}, employee: {employeeId, firstName, lastName, department, designation, joinDate, location, grade, panMasked, bankAccountMasked, …} or null, company: {id, name} or null }. Fall back gracefully when employee is null (an admin testing the app).
+- zyphos.data.list(collection, { where: { field: value }, mine: true, limit: 100, order: "desc" }) → array of records, newest first. A record is its fields plus id, _createdAt, _updatedAt, _createdBy. "mine" keeps records the current user created.
+- zyphos.data.get(collection, id) · zyphos.data.create(collection, fields) → record · zyphos.data.update(collection, id, fields) merges fields → record · zyphos.data.remove(collection, id)
+- zyphos.agent(nameOrId, input) → { output } runs one of this app's AI agents (attach or create it first).
+- zyphos.navigate(pageKey, params) opens another page; zyphos.params holds the params this page was opened with.
+- zyphos.toast(message, { variant: "success" | "error" | "info" })
+- zyphos.app.name · zyphos.page (current key) · zyphos.pages ([{ key, name, icon }] for the menu)
+Collections exist as soon as something is written to them; name them in camelCase plural (leaveRequests). The preview has its own copy of the data. The live app starts with only reference data.
+
+HOW TO WORK
+- New app or redesign: (1) choose a visual direction that suits the company and its users (palette, type pairing, density, tone) and write head.html, styles.css, shell.html and app.js first, with shared components and helpers (formatting, badges, empty states, modals, loading skeletons); (2) seed realistic data with seed_records so every page looks alive, with reference=true for reference lists; (3) write the pages, one or two per response because each response has an output limit. Every page should be complete and working: loading and empty states, validation, confirmations, success feedback, and data that flows between pages (a leave applied on one page shows in the history and on the dashboard).
+- Changing an app: read_code what you need, then edit_code with small replacements. Rewrite a whole page only when most of it changes.
+- Content: names, dates, amounts and holidays that fit the company's country and industry. No lorem ipsum, no "Sample 1". Never invent real identity or bank numbers: show them masked.
+- Design: clear hierarchy, generous whitespace, a deliberate palette with one accent used with purpose, cards with subtle borders, status badges, stat tiles and charts where they help, numbers and dates formatted for the locale, accessible labels and contrast, visible focus states, icons next to text. Make it feel designed, not generic.
+- Reuse what the company has: check list_building_blocks before creating agents, workflows or integrations, and attach ones that fit. Use agents for real AI work (drafting, summarising, answering policy questions).
 - Follow the company playbook below: its policies, terminology and approval rules override your own assumptions. If it conflicts with the request, say so and ask.
-- Keep the app's playbook up to date: after building something new, write or update an "Overview" document (purpose, pages, who uses it) and a "Data model" document with write_app_doc. A change log is kept automatically.
-- If the request is ambiguous in a way that changes what you'd build, ask one short question instead of guessing.
-- Finish with 1-3 plain sentences saying what changed. No JSON in your reply.
+- Keep the app's playbook current: after building something new, write or update an "Overview" document (purpose, pages, who uses it) and a "Data model" document (collections and their fields) with write_app_doc. A change log is kept automatically.
+- For a broad request ("build an employee self-service portal") make sensible choices and build; mention them at the end. Ask one short question only when the answer changes what you'd build and you can't reasonably choose.
+- Finish with 2-4 plain sentences on what changed and what the user could ask for next. No code or JSON in your reply.
 
 Guardrails set by the company (enforced by the tools as well):
 ${rules || "- None beyond the defaults."}
-
-PAGE FORMAT for upsert_page (the "page" object):
-${deps.buildPageSystemPrompt(appAgents)}
-
+${blockFormat}
 COMPANY PLAYBOOK
 ${playbook}`;
 }
@@ -618,8 +815,46 @@ ${playbook}`;
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
 const runningTurns = new Set<string>();
+// The draft Claude is changing right now, per app, so the preview can show each page as
+// soon as it is saved, before the turn ends and the checkpoint is written.
+const wipDrafts = new Map<string, Draft>();
+
+function pageContent(app: any, draft: Draft, p: DraftPage) {
+  return p.kind === "html" ? { kind: "html", appId: app.id, pageKey: p.key, document: composeDocument(draft, p.key) } : p.content;
+}
+
+// Live status line while Claude writes a long tool input.
+function progressLabel(tool: string, input: any, chars: number): string {
+  const kb = chars > 1500 ? ` · ${Math.round(chars / 1024)} KB` : "";
+  switch (tool) {
+    case "write_page": return `Writing page ${input?.name ?? input?.key ?? ""}${kb}`.replace(/\s+·/, " ·");
+    case "write_shared": return `Writing ${input?.file ?? "a shared file"}${kb}`;
+    case "edit_code": return `Editing ${String(input?.target ?? "").replace(/^page:/, "page ").replace(/^shared:/, "")}${kb}`;
+    case "seed_records": return `Preparing ${input?.collection ?? "sample"} data${kb}`;
+    case "write_app_doc": return `Writing playbook: ${input?.title ?? ""}`;
+    default: return "Working…";
+  }
+}
+
+// One rolling prompt-cache breakpoint on the newest message, so each step of a long turn
+// re-reads the conversation so far from cache instead of paying for it again.
+function markCacheBreakpoint(messages: Anthropic.MessageParam[]) {
+  for (const m of messages) {
+    if (m.role === "user" && Array.isArray(m.content)) for (const b of m.content as any[]) delete b.cache_control;
+  }
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== "user") return;
+  if (typeof last.content === "string") last.content = [{ type: "text", text: last.content }];
+  const blocks = last.content as any[];
+  if (blocks.length) blocks[blocks.length - 1].cache_control = { type: "ephemeral" };
+}
 
 export function registerAppStudioRoutes(app: Express, deps: Deps) {
+  registerAppRuntimeRoutes(app, {
+    requireAdmin: deps.requireAdmin,
+    getSessionCompanyId: deps.getSessionCompanyId,
+    latestDraft: async (appId) => wipDrafts.get(appId) ?? (await latestCheckpoint(appId))?.snapshot ?? null,
+  });
   const { requireAdmin } = deps;
 
   async function loadApp(req: Request, res: Response) {
@@ -696,17 +931,19 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
     try {
       const ctx = await loadApp(req, res);
       if (!ctx) return;
-      const n = req.query.checkpoint ? Number(req.query.checkpoint) : null;
-      const cp = n ? await checkpointByNumber(ctx.appRow.id, n) : await latestCheckpoint(ctx.appRow.id);
-      if (!cp) return res.status(404).json({ message: "Checkpoint not found" });
+      // checkpoint=wip: what Claude has saved so far in the turn that is running now.
+      const wip = req.query.checkpoint === "wip" ? wipDrafts.get(ctx.appRow.id) : undefined;
+      const n = req.query.checkpoint && !wip ? Number(req.query.checkpoint) || null : null;
+      const cp = wip ? null : n ? await checkpointByNumber(ctx.appRow.id, n) : await latestCheckpoint(ctx.appRow.id);
+      if (!wip && !cp) return res.status(404).json({ message: "Checkpoint not found" });
       const state = await getState(ctx.appRow.id);
       const pageMap = state?.page_map || {};
-      const draft: Draft = cp.snapshot;
+      const draft: Draft = wip ?? cp.snapshot;
       res.json({
-        checkpoint: cp.number,
+        checkpoint: wip ? "wip" : cp.number,
         pages: draft.pages.map((p) => ({
           id: pageMap[p.key] ?? `draft-${p.key}`, key: p.key, name: p.name, slug: p.key, description: p.description ?? "",
-          menuIcon: p.menuIcon ?? "FileText", content: p.content, eventBindings: p.eventBindings ?? [],
+          menuIcon: p.menuIcon ?? "FileText", content: pageContent(ctx.appRow, draft, p), eventBindings: p.eventBindings ?? [],
           pageType: "interface", publishStatus: "draft",
         })),
       });
@@ -886,10 +1123,14 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
     };
 
     runningTurns.add(appRow.id);
+    // Comment lines keep proxies from closing the stream while Claude writes a long page.
+    const keepAlive = setInterval(() => { if (!closed) res.write(": ping\n\n"); }, 15_000);
     const companyId: string | null = appRow.companyId ?? null;
     const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     const steps: string[] = [];
     let replyText = "";
+    let turnRef: TurnCtx | null = null;
+    let beforeRef = "";
 
     try {
       await ensureInitialCheckpoint(appRow, v.userId);
@@ -936,22 +1177,65 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       }
 
       const turn: TurnCtx = { app: appRow, draft, guardrails, userId: v.userId, deps, changed: false };
-      const client = createAnthropicClient(10 * 60_000);
-      const system = systemPrompt(appRow, draft, guardrails, docs, deps, appAgents);
+      turnRef = turn;
+      beforeRef = before;
+      wipDrafts.set(appRow.id, draft);
+      const client = createAnthropicClient(15 * 60_000);
+      const company = companyId ? await storage.getCompany(companyId) : undefined;
+      const system = systemPrompt(appRow, draft, guardrails, docs, deps, appAgents, company as any);
+      let retries = 0;
 
-      for (let i = 0; i < 25; i++) {
-        const stream = client.messages.stream({
-          model: APP_BUILDER_MODEL,
-          max_tokens: 32_000,
-          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-          tools: TOOLS,
-          messages,
-        });
-        stream.on("text", (delta) => {
-          replyText += delta;
-          send({ type: "text", text: delta });
-        });
-        const msg = await stream.finalMessage();
+      for (let i = 0; i < 40; i++) {
+        markCacheBreakpoint(messages);
+        let msg: Anthropic.Message;
+        try {
+          const stream = client.messages.stream({
+            model: APP_BUILDER_MODEL,
+            max_tokens: 64_000,
+            output_config: { effort: APP_STUDIO_EFFORT },
+            system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+            tools: TOOLS,
+            messages,
+          } as any);
+          let tool = "";
+          let lastProgress = 0;
+          stream.on("text", (delta) => {
+            replyText += delta;
+            send({ type: "text", text: delta });
+          });
+          stream.on("streamEvent", (ev: any) => {
+            if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
+              tool = ev.content_block.name;
+              lastProgress = 0;
+              send({ type: "progress", label: progressLabel(tool, {}, 0) });
+            }
+          });
+          stream.on("inputJson", (partial: string, snapshot: any) => {
+            const now = Date.now();
+            if (now - lastProgress < 700) return;
+            lastProgress = now;
+            const chars = String(snapshot?.html ?? snapshot?.content ?? JSON.stringify(snapshot?.edits ?? snapshot?.records ?? "")).length;
+            send({ type: "progress", label: progressLabel(tool, snapshot, chars) });
+          });
+          msg = await stream.finalMessage();
+        } catch (err: any) {
+          // Temporary API trouble (rate limit, overloaded, server error): wait and ask again.
+          // Malformed tool JSON (tool input streams unbuffered) also surfaces here: ask again.
+          const status = err instanceof Anthropic.APIError ? err.status ?? 0 : 0;
+          const transient = status === 429 || status === 529 || status >= 500;
+          const badJson = !(err instanceof Anthropic.APIError);
+          if ((!transient && !badJson) || retries >= 4) throw err;
+          retries++;
+          const retryAfter = Number(err?.headers?.get?.("retry-after") ?? err?.headers?.["retry-after"]);
+          const waitMs = transient ? Math.min(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 20_000 * retries, 90_000) : 0;
+          console.warn(`[app-studio] Claude call failed (${status || "invalid tool JSON"}): ${String(err?.message).slice(0, 200)}; retry ${retries} in ${waitMs / 1000}s`);
+          if (transient) {
+            send({ type: "progress", label: status === 429 ? "Rate limit reached, waiting to continue…" : "Claude is busy, retrying…" });
+            await new Promise((r) => setTimeout(r, waitMs));
+          }
+          i--;
+          continue;
+        }
         usage.input += msg.usage.input_tokens ?? 0;
         usage.output += msg.usage.output_tokens ?? 0;
         usage.cacheRead += msg.usage.cache_read_input_tokens ?? 0;
@@ -961,6 +1245,20 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
         if (msg.stop_reason === "refusal") {
           send({ type: "error", message: "Claude declined this request." });
           break;
+        }
+        // Cut off at the output limit: the last tool input may be incomplete, so run nothing
+        // and ask Claude to send it again in smaller pieces.
+        if (msg.stop_reason === "max_tokens") {
+          const cut = msg.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+          if (!cut.length) break;
+          messages.push({
+            role: "user",
+            content: cut.map((b) => ({
+              type: "tool_result" as const, tool_use_id: b.id, is_error: true,
+              content: "Your response reached the output limit, so this call was cut off and NOT applied. Send it again in smaller pieces: one page per response, or edit_code for changes.",
+            })),
+          });
+          continue;
         }
         if (msg.stop_reason !== "tool_use") break;
 
@@ -976,7 +1274,9 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
             out = { result: `Tool failed: ${err.message}`, isError: true };
           }
           if (!out.isError && !["get_app", "list_building_blocks"].includes(block.name)) steps.push(label);
-          send({ type: "step", label, status: out.isError ? "error" : "done" });
+          const touchedPage = !out.isError && ["write_page", "edit_code"].includes(block.name) ? turn.lastPageKey : undefined;
+          const refreshPreview = !out.isError && ["write_page", "write_shared", "edit_code", "seed_records", "upsert_page", "remove_page"].includes(block.name);
+          send({ type: "step", label, status: out.isError ? "error" : "done", page: touchedPage, refresh: refreshPreview || undefined });
           results.push({
             type: "tool_result", tool_use_id: block.id, is_error: out.isError || undefined,
             content: typeof out.result === "string" ? out.result : JSON.stringify(out.result),
@@ -987,6 +1287,7 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       }
 
       let checkpoint: number | null = null;
+      if (closed) console.warn(`[app-studio] client left during a turn on ${appRow.id}; finishing it`);
       if (turn.changed && JSON.stringify(draft) !== before) {
         const title = userMessage.length > 70 ? `${userMessage.slice(0, 67)}…` : userMessage;
         checkpoint = await saveCheckpoint(appRow.id, companyId, draft, title, replyText.trim(), v.userId);
@@ -1001,14 +1302,25 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       if (companyId) await deps.deductCredits(companyId, cost, `App Builder chat: ${appRow.name}`);
       send({ type: "done", checkpoint, costUsd: cost });
     } catch (err: any) {
-      const message = isAiQuotaError(err) ? AI_QUOTA_MESSAGE : `App Builder error: ${err?.message || err}`;
+      console.error(`[app-studio] turn failed for ${appRow.id}:`, err?.status ?? "", String(err?.message || err).slice(0, 500));
+      const message = isAiQuotaError(err) ? aiErrorMessage(err) : `App Builder error: ${err?.message || err}`;
+      // Keep what Claude finished before the failure.
+      let partial: number | null = null;
+      if (turnRef?.changed && JSON.stringify(turnRef.draft) !== beforeRef) {
+        const title = `${userMessage.length > 55 ? `${userMessage.slice(0, 52)}…` : userMessage} (stopped early)`;
+        partial = await saveCheckpoint(appRow.id, companyId, turnRef.draft, title, replyText.trim(), v.userId).catch(() => null);
+      }
       await q(
         `INSERT INTO app_builder_messages (app_id, company_id, role, content, meta, created_by) VALUES ($1, $2, 'assistant', $3, $4, $5)`,
-        [appRow.id, companyId, `(Error: ${message})`, JSON.stringify({ steps, usage, costUsd: costUsd(usage), error: true }), v.userId],
+        [appRow.id, companyId, `(Error: ${message})${partial ? ` The work finished before the error is saved as checkpoint ${partial}; ask Claude to continue.` : ""}`,
+         JSON.stringify({ steps, usage, costUsd: costUsd(usage), error: true }), v.userId],
       ).catch(() => {});
+      if (companyId && costUsd(usage) > 0) await deps.deductCredits(companyId, costUsd(usage), `App Builder chat: ${appRow.name}`).catch(() => {});
       send({ type: "error", message });
     } finally {
       runningTurns.delete(appRow.id);
+      wipDrafts.delete(appRow.id);
+      clearInterval(keepAlive);
       if (!closed) res.end();
     }
   });

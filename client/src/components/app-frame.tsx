@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useToast } from "@/hooks/use-toast";
+
+// Runs a page that Claude wrote in App Studio (see server/app-runtime.ts).
+//
+// The page is a full HTML document shown with srcDoc in an iframe sandboxed WITHOUT
+// allow-same-origin: it gets an opaque origin, so it cannot read the Zyphos session,
+// cookies, storage or DOM, or call the API itself. window.zyphos (injected below) posts
+// requests to this component, which calls /api/app-runtime with the user's own session.
+
+type Props = {
+  appId: string;
+  env: "draft" | "live";
+  document: string;
+  params?: Record<string, string>;
+  onNavigate: (pageKey: string, params: Record<string, string>) => void;
+  onError?: (message: string) => void;
+  className?: string;
+  title?: string;
+};
+
+function bridgeScript(params: Record<string, string>): string {
+  const p = JSON.stringify(params).replace(/</g, "\\u003c");
+  return `<script>(function () {
+  var seq = 0, pending = {};
+  function call(method, args) {
+    return new Promise(function (resolve, reject) {
+      var id = ++seq;
+      pending[id] = { resolve: resolve, reject: reject };
+      parent.postMessage({ __zyphos: 1, id: id, method: method, args: args || [] }, "*");
+    });
+  }
+  window.addEventListener("message", function (e) {
+    if (e.source !== parent) return;
+    var d = e.data;
+    if (!d || d.__zyphos !== 1 || !d.reply || !pending[d.id]) return;
+    var p = pending[d.id]; delete pending[d.id];
+    if (d.error) p.reject(new Error(d.error)); else p.resolve(d.result);
+  });
+  // Storage is not available in the sandbox: keep page code that uses it from crashing.
+  function memoryStorage() {
+    var m = {};
+    return { getItem: function (k) { return k in m ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); },
+      removeItem: function (k) { delete m[k]; }, clear: function () { m = {}; }, key: function (i) { return Object.keys(m)[i] || null; },
+      get length() { return Object.keys(m).length; } };
+  }
+  ["localStorage", "sessionStorage"].forEach(function (name) {
+    try { window[name].getItem("x"); } catch (_) {
+      try { Object.defineProperty(window, name, { value: memoryStorage(), configurable: true }); } catch (_) {}
+    }
+  });
+  var A = window.ZYPHOS_APP || { pages: [] };
+  window.zyphos = {
+    app: { name: A.name, description: A.description },
+    page: A.page,
+    pages: A.pages || [],
+    params: ${p},
+    me: function () { return call("me"); },
+    data: {
+      list: function (c, o) { return call("data.list", [c, o || {}]); },
+      get: function (c, id) { return call("data.get", [c, id]); },
+      create: function (c, f) { return call("data.create", [c, f]); },
+      update: function (c, id, f) { return call("data.update", [c, id, f]); },
+      remove: function (c, id) { return call("data.remove", [c, id]); }
+    },
+    agent: function (a, input) { return call("agent", [a, input]); },
+    navigate: function (k, params) { return call("navigate", [k, params || {}]); },
+    toast: function (m, o) { return call("toast", [String(m), o || {}]); }
+  };
+  function report(msg) {
+    msg = String(msg || "");
+    if (!msg || msg === "Script error.") return; // cross-origin library noise, no details
+    parent.postMessage({ __zyphos: 1, id: 0, method: "error", args: [msg.slice(0, 600)] }, "*");
+  }
+  window.addEventListener("error", function (e) { report((e.message || "Error") + (e.lineno ? " (line " + e.lineno + ")" : "")); });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e.reason; report("Unhandled promise rejection: " + (r && r.message ? r.message : r));
+  });
+})();</script>`;
+}
+
+async function http(method: string, url: string, body?: unknown) {
+  const res = await fetch(url, {
+    method, credentials: "include",
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.message || `Request failed (${res.status})`);
+  return data;
+}
+
+export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title }: Props) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const { toast } = useToast();
+  const paramsKey = JSON.stringify(params);
+  const srcDoc = useMemo(
+    () => doc.replace("<!--ZYPHOS_RUNTIME-->", () => bridgeScript(params)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [doc, paramsKey],
+  );
+  const handlers = useRef({ onNavigate, onError });
+  handlers.current = { onNavigate, onError };
+
+  useEffect(() => {
+    const base = `/api/app-runtime/${encodeURIComponent(appId)}/${env}`;
+    const col = (c: unknown) => `${base}/records/${encodeURIComponent(String(c))}`;
+
+    async function run(method: string, args: any[]): Promise<unknown> {
+      switch (method) {
+        case "me": return http("GET", `${base}/me`);
+        case "data.list": {
+          const [c, o = {}] = args;
+          const qs = new URLSearchParams();
+          if (o.limit) qs.set("limit", String(o.limit));
+          if (o.order) qs.set("order", String(o.order));
+          if (o.mine) qs.set("mine", "1");
+          if (o.where && typeof o.where === "object") qs.set("where", JSON.stringify(o.where));
+          return http("GET", `${col(c)}?${qs}`);
+        }
+        case "data.get": return http("GET", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`);
+        case "data.create": return http("POST", col(args[0]), args[1] ?? {});
+        case "data.update": return http("PATCH", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`, args[2] ?? {});
+        case "data.remove": return http("DELETE", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`);
+        case "agent": return http("POST", `${base}/agents/${encodeURIComponent(String(args[0]))}/run`, { input: args[1] });
+        case "navigate": {
+          const p: Record<string, string> = {};
+          for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);
+          handlers.current.onNavigate(String(args[0]), p);
+          return null;
+        }
+        case "toast": {
+          const variant = args[1]?.variant;
+          toast({ title: String(args[0]).slice(0, 300), variant: variant === "error" ? "destructive" : undefined });
+          return null;
+        }
+        case "error":
+          handlers.current.onError?.(String(args[0]));
+          return null;
+        default:
+          throw new Error(`Unknown zyphos call ${method}`);
+      }
+    }
+
+    async function onMessage(e: MessageEvent) {
+      const frame = ref.current;
+      if (!frame || e.source !== frame.contentWindow) return;
+      const d = e.data;
+      if (!d || d.__zyphos !== 1 || d.reply || typeof d.method !== "string") return;
+      let result: unknown, error: string | undefined;
+      try {
+        result = await run(d.method, Array.isArray(d.args) ? d.args : []);
+      } catch (err: any) {
+        error = err?.message || String(err);
+      }
+      if (d.id) frame.contentWindow?.postMessage({ __zyphos: 1, reply: true, id: d.id, result, error }, "*");
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [appId, env, toast]);
+
+  return (
+    <iframe
+      ref={ref}
+      srcDoc={srcDoc}
+      title={title ?? "App page"}
+      sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+      className={className ?? "w-full h-full border-0 bg-white"}
+      data-testid="app-frame"
+    />
+  );
+}

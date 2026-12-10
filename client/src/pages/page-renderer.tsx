@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { AppFrame } from "@/components/app-frame";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { CustomPage } from "@shared/schema";
@@ -561,7 +562,42 @@ interface AgentModal {
 
 // previewPage: render this page definition instead of looking up a published page
 // (used by the App Studio live preview for draft checkpoints).
+// Pages Claude wrote as HTML in App Studio (content.kind "html") run in an AppFrame;
+// everything else is the older block format below.
 export default function PageRenderer({ slug, previewPage }: { slug: string; previewPage?: CustomPage }) {
+  const [, setLocation] = useLocation();
+  const search = useSearch();
+  const { data: pages = [] } = useQuery<CustomPage[]>({
+    queryKey: ["/api/custom-pages/published"],
+    enabled: !previewPage,
+  });
+  const page = previewPage ?? pages.find(p => p.slug === slug);
+  const html = page?.content as any;
+  if (!previewPage && html?.kind === "html" && typeof html.document === "string") {
+    const params = Object.fromEntries(new URLSearchParams(search));
+    return (
+      <div className="h-full w-full" data-testid="app-page">
+        <AppFrame
+          key={page!.id}
+          appId={html.appId}
+          env="live"
+          document={html.document}
+          params={params}
+          title={page!.name}
+          onNavigate={(key, p) => {
+            const target = pages.find(x => (x.content as any)?.appId === html.appId && (x.content as any)?.pageKey === key);
+            if (!target) return;
+            const qs = new URLSearchParams(p).toString();
+            setLocation(`/pages/${target.slug}${qs ? `?${qs}` : ""}`);
+          }}
+        />
+      </div>
+    );
+  }
+  return <BlocksPageRenderer slug={slug} previewPage={previewPage} />;
+}
+
+function BlocksPageRenderer({ slug, previewPage }: { slug: string; previewPage?: CustomPage }) {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [formValues, setFormValues] = useState<Record<string, string>>({});

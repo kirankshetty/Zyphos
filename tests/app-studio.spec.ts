@@ -22,11 +22,13 @@ test("App Studio: chat builds a page, preview, restore, publish", async ({ page 
 
   const login = await page.request.post("/api/auth/login", { data: { email, password } });
   expect(login.status()).toBe(200);
+  // Right after a server restart the session can take a moment to be readable; a 401 then
+  // makes Zyphos reload the page and lose typed text.
+  await expect.poll(async () => (await page.request.get("/api/auth/me")).status(), { timeout: 15_000 }).toBe(200);
 
   // 1. Create an app from the App Builder page
   const name = `Studio test ${Date.now()}`;
   await page.goto("/app-builder");
-  await page.getByTestId("button-new-studio-app").click();
   await page.getByTestId("input-studio-app-name").fill(name);
   await page.getByTestId("button-create-studio-app").click();
   await expect(page).toHaveURL(/\/app-builder\/studio\//);
@@ -38,10 +40,11 @@ test("App Studio: chat builds a page, preview, restore, publish", async ({ page 
   // 2. A company playbook rule Claude must follow
   await page.getByTestId("tab-studio-playbook").click();
   await page.getByTestId("button-add-doc").click();
-  await page.getByTestId("input-doc-title").fill("Visitor policy (test)");
+  const docTitle = `Visitor policy (test ${Date.now()})`;
+  await page.getByTestId("input-doc-title").fill(docTitle);
   await page.getByTestId("input-doc-body").fill("Visitor badge numbers always start with V- followed by 4 digits. Every visitor must accept the NDA: add a required 'NDA accepted' checkbox to any visitor check-in form.");
   await page.getByTestId("button-save-doc").click();
-  await expect(page.getByText("Visitor policy (test)")).toBeVisible();
+  await expect(page.getByText(docTitle)).toBeVisible();
 
   // 3. Ask Claude to build
   await page.getByTestId("input-studio-message").fill(
@@ -58,8 +61,12 @@ test("App Studio: chat builds a page, preview, restore, publish", async ({ page 
   // 4. The live preview shows the new page
   const frame = page.frameLocator('[data-testid="iframe-app-preview"]');
   await expect(frame.getByTestId("app-preview")).toBeVisible({ timeout: 30_000 });
-  const previewText = await frame.getByTestId("app-preview").innerText();
+  // Pages Claude writes run in a sandboxed frame inside the preview.
+  const appBody = frame.frameLocator('[data-testid="app-frame"]').locator("body");
+  await expect(appBody).toContainText(/visitor/i, { timeout: 30_000 });
+  const previewText = await appBody.innerText();
   console.log("RESULT preview mentions NDA:", /NDA/i.test(previewText), "| badge:", /badge/i.test(previewText));
+  await expect(page.getByTestId("banner-preview-error")).toHaveCount(0);
   await page.getByTestId("button-device-phone").click();
   console.log("RESULT phone width:", (await page.getByTestId("iframe-app-preview").boundingBox())?.width);
 
@@ -91,4 +98,7 @@ test("App Studio: chat builds a page, preview, restore, publish", async ({ page 
   // 8. Playbook now has Claude's docs and the automatic change log
   const docs = (await (await page.request.get(`/api/app-studio/apps/${appId}/playbook`)).json()).data;
   console.log("RESULT playbook docs:", docs.map((d: any) => `${d.appId ? "app" : "company"}:${d.title}`).join(" | "));
+
+  // The visitor rule is a platform-wide playbook document: remove it so it doesn't reach other apps.
+  for (const d of docs.filter((d: any) => d.title === docTitle)) await page.request.delete(`/api/app-studio/playbook/${d.id}`);
 });

@@ -38,5 +38,18 @@ export function isAiQuotaError(err: any): boolean {
     || msg.includes("rate limit") || msg.includes("credit balance") || msg.includes("overloaded");
 }
 
+// A message for the user that says which problem it is.
+export function aiErrorMessage(err: any): string {
+  const msg = String(err?.message || "").toLowerCase();
+  if (msg.includes("credit balance") || msg.includes("billing")) {
+    return "The App Builder's AI (Claude) is unavailable: the Anthropic account is out of credit. Add credit under Plans & Billing in the Anthropic Console, then try again.";
+  }
+  if (err?.status === 529 || msg.includes("overloaded")) return "Claude is overloaded right now. Wait a minute and send your message again; the work so far is saved.";
+  if (err?.status === 429 || msg.includes("rate limit")) {
+    return "The Anthropic account hit its rate limit (too many tokens per minute). Wait a minute and send your message again, or raise the limit in the Anthropic Console.";
+  }
+  return AI_QUOTA_MESSAGE;
+}
+
 export const AI_QUOTA_MESSAGE =
   "The App Builder's AI (Claude) is unavailable: the Anthropic account is out of credit or rate-limited. Check Plans & Billing in the Anthropic Console, then try again.";
