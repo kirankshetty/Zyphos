@@ -37,6 +37,13 @@ export async function runSelfHealingMigration(): Promise<void> {
         result_rows_affected INTEGER,
         created_at TIMESTAMP DEFAULT NOW()
       );
+
+      -- Columns added to shared/schema.ts after the table was first created.
+      ALTER TABLE self_healing_issues
+        ADD COLUMN IF NOT EXISTS check_id TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS affected_target TEXT NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS fix_payload JSONB,
+        ADD COLUMN IF NOT EXISTS requires_confirmation BOOLEAN NOT NULL DEFAULT false;
     `);
     console.log("[self-healing] Migration complete: tables ensured.");
   } catch (err: any) {

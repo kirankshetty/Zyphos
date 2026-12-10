@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useAuth } from "@/lib/auth";
 import type { Role, Company } from "@shared/schema";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -66,6 +67,8 @@ type UserHashcode = {
 };
 
 export default function PlatformUsersPage() {
+  const { user } = useAuth();
+  const isPlatformUser = !!(user as any)?._isPlatformUser;
   const [activeTab, setActiveTab] = useState<"users" | "registrations">("users");
   const [createOpen, setCreateOpen] = useState(false);
   const [editUser, setEditUser] = useState<SafePlatformUser | null>(null);
@@ -94,10 +97,13 @@ export default function PlatformUsersPage() {
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
-  const { data: subCompanies = [] } = useQuery<Company[]>({
+  const { data: ownSubCompanies = [] } = useQuery<Company[]>({
     queryKey: ["/api/sub-companies"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
+    enabled: isPlatformUser, // super-admins have no company of their own
   });
+  // Super-admins get every company from /api/companies, sub-companies included.
+  const subCompanies = isPlatformUser ? ownSubCompanies : companies.filter(c => c.parentCompanyId);
 
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -495,7 +501,7 @@ export default function PlatformUsersPage() {
                     data-testid="select-edit-user-sub-company"
                   >
                     <option value="">-- None --</option>
-                    {subCompanies.map(c => (
+                    {subCompanies.filter(c => isPlatformUser || !editCompanyId || c.parentCompanyId === editCompanyId).map(c => (
                       <option key={c.id} value={c.id}>{c.orgName}</option>
                     ))}
                   </select>
