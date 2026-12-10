@@ -97,11 +97,13 @@ export default function PlatformUsersPage() {
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
 
-  const { data: subCompanies = [] } = useQuery<Company[]>({
+  const { data: ownSubCompanies = [] } = useQuery<Company[]>({
     queryKey: ["/api/sub-companies"],
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
-    enabled: isPlatformUser, // super-admins have no company, so no sub-companies
+    enabled: isPlatformUser, // super-admins have no company of their own
   });
+  // Super-admins get every company from /api/companies, sub-companies included.
+  const subCompanies = isPlatformUser ? ownSubCompanies : companies.filter(c => c.parentCompanyId);
 
   const createMutation = useMutation({
     mutationFn: async (data: any) => {
@@ -499,7 +501,7 @@ export default function PlatformUsersPage() {
                     data-testid="select-edit-user-sub-company"
                   >
                     <option value="">-- None --</option>
-                    {subCompanies.map(c => (
+                    {subCompanies.filter(c => isPlatformUser || !editCompanyId || c.parentCompanyId === editCompanyId).map(c => (
                       <option key={c.id} value={c.id}>{c.orgName}</option>
                     ))}
                   </select>
