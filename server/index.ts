@@ -9,6 +9,7 @@ import { attachRelayServer } from "./relay";
 import { generalApiLimiter } from "./rate-limit";
 import { runSelfHealingMigration } from "./self-healing-migration";
 import { runAppStudioMigration } from "./app-studio";
+import { runAppAccessMigration } from "./app-access";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
 const app = express();
@@ -70,6 +71,7 @@ app.use((req, res, next) => {
   await initJobQueue();
   await runSelfHealingMigration();
   await runAppStudioMigration();
+  await runAppAccessMigration();
 
   await registerRoutes(httpServer, app);
 

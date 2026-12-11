@@ -44,6 +44,7 @@ import { executeOrchestration } from "./orchestration-runner";
 import { createAnthropicClient, resolveClaudeModel, firstTextBlock } from "./anthropic-client";
 import { appBuilderComplete, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-builder-ai";
 import { registerAppStudioRoutes } from "./app-studio";
+import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin } from "./app-access";
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
 
@@ -3383,6 +3384,25 @@ Ticket Details:
     if (!platformUser || !platformUser.companyId) return res.json([]);
 
     const companyOwnedPages = await storage.getPublishedCustomPages(platformUser.companyId);
+    // Pages of platform Custom Apps installed in the user's company and given to them.
+    const appCompanyId = await getSessionCompanyId(req);
+    const installedAppPages: any[] = [];
+    if (appCompanyId) {
+      const installed = await pool.query(`SELECT app_id FROM app_installs WHERE company_id = $1`, [appCompanyId]).then(r => r.rows).catch(() => []);
+      const admin = installed.length > 0 && await isCompanyAdmin(platformUser.id);
+      const grants = installed.length > 0 && !admin ? await grantsFor(platformUser.id, appCompanyId) : null;
+      for (const { app_id } of installed) {
+        const appRow = await storage.getCustomApp(app_id);
+        if (!appRow || appRow.companyId) continue;
+        const g = grants?.get(app_id);
+        if (grants && !g) continue;
+        for (const id of (appRow.pageIds ?? [])) {
+          if (g && g.pageIds !== "all" && !g.pageIds.has(id)) continue;
+          const pg = await storage.getCustomPage(id);
+          if (pg && pg.publishStatus === "published") installedAppPages.push(pg);
+        }
+      }
+    }
     const userRoleRows = await db.select().from(userRoles).where(eq(userRoles.userId, platformUser.id));
     const userRoleIds = userRoleRows.map((r: any) => r.roleId);
     const pageMappings = await storage.getResourceAccessMappingsByType(platformUser.companyId, "page");
@@ -3398,7 +3418,7 @@ Ticket Details:
     });
 
     const seen = new Set<string>();
-    const result = [...companyOwnedPages, ...subscribedGlobalPages].filter((p: any) => {
+    const result = [...companyOwnedPages, ...subscribedGlobalPages, ...installedAppPages].filter((p: any) => {
       if (seen.has(p.id)) return false;
       seen.add(p.id);
       return true;
@@ -3611,7 +3631,7 @@ Ticket Details:
     }
   });
 
-  app.patch("/api/custom-pages/:id", requireAdmin, async (req, res) => {
+  app.patch("/api/custom-pages/:id", requireAdmin, blockStudioPageEdit, async (req, res) => {
     const parsed = insertCustomPageSchema.partial().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid data" });
     const page = await storage.updateCustomPage(req.params.id, parsed.data);
@@ -3619,7 +3639,7 @@ Ticket Details:
     res.json(page);
   });
 
-  app.delete("/api/custom-pages/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/custom-pages/:id", requireAdmin, blockStudioPageEdit, async (req, res) => {
     await storage.deleteCustomPage(req.params.id);
     res.json({ message: "Deleted" });
   });
@@ -3637,7 +3657,7 @@ Ticket Details:
   });
 
   // Auto-bind: generate missing eventBindings for a page based on its app's agents
-  app.post("/api/custom-pages/:id/auto-bind", requireAdmin, async (req, res) => {
+  app.post("/api/custom-pages/:id/auto-bind", requireAdmin, blockStudioPageEdit, async (req, res) => {
     try {
       const page = await storage.getCustomPage(req.params.id);
       if (!page) return res.status(404).json({ message: "Page not found" });
@@ -4107,6 +4127,8 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
     requireAdmin, getSessionCompanyId, deductCredits,
     normalizePageContent, normalizePageEventBindings, buildPageSystemPrompt,
   });
+  // Who can use which Custom App (Access Control → Custom Apps), standalone white-labelled apps
+  registerAppAccessRoutes(app, { requireAdmin, getSessionCompanyId, getPlatformUserPermissions });
 
   app.get("/api/custom-apps", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
@@ -4902,7 +4924,7 @@ Return ONLY a single valid JSON object (no markdown, no prose):
   });
 
   // ── App Builder — Modify existing page with AI ─────────────────────────────
-  app.post("/api/custom-pages/:id/modify-with-ai", requireAdmin, async (req, res) => {
+  app.post("/api/custom-pages/:id/modify-with-ai", requireAdmin, blockStudioPageEdit, async (req, res) => {
     const { instruction, appId } = req.body;
     if (!instruction) return res.status(400).json({ message: "instruction is required" });
 

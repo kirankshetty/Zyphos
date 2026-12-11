@@ -14,6 +14,7 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { pool } from "./db";
 import { storage } from "./storage";
 import { callAgent } from "./orchestration-runner";
+import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -154,18 +155,6 @@ export async function collectionSummary(appId: string, env: "draft" | "live") {
   return rows.map((r) => ({ collection: r.collection, count: r.count, reference: r.reference, example: r.example }));
 }
 
-// At publish: reference data (lists of leave types, holidays, departments …) goes live
-// for collections that have no live data yet. Sample data stays in the preview.
-export async function copyReferenceRecordsToLive(appId: string, companyId: string | null) {
-  await q(
-    `INSERT INTO app_records (app_id, company_id, env, collection, data, reference, created_by)
-     SELECT app_id, $2, 'live', collection, data, true, created_by FROM app_records d
-      WHERE d.app_id = $1 AND d.env = 'draft' AND d.reference
-        AND NOT EXISTS (SELECT 1 FROM app_records l WHERE l.app_id = $1 AND l.env = 'live' AND l.collection = d.collection)`,
-    [appId, companyId],
-  );
-}
-
 // ─── Routes the bridge calls ─────────────────────────────────────────────────
 
 export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
@@ -176,17 +165,28 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const superAdmin = await storage.getUser(userId);
     const companyId = superAdmin ? null : await deps.getSessionCompanyId(req);
     const appRow = await storage.getCustomApp(String(req.params.appId));
-    const allowed = appRow && (superAdmin || (!!companyId && companyId === (appRow.companyId ?? null)));
-    if (!appRow || !allowed) {
-      res.status(404).json({ message: "App not found" });
-      return null;
-    }
     const env = String(req.params.env || "live");
     if (env !== "draft" && env !== "live") {
       res.status(400).json({ message: "env must be draft or live" });
       return null;
     }
-    return { userId, superAdmin, companyId, appRow, env: env as "draft" | "live" };
+    const owner = appRow ? (appRow.companyId ?? null) : null;
+    // Draft (the App Studio preview): the app's builders only. Live: the owning company, or a
+    // company the platform app is installed in, whose own data it then uses; employees who
+    // aren't company admins also need the app assigned to them or their role.
+    let allowed = false;
+    let dataCompanyId: string | null = owner;
+    if (appRow && superAdmin) allowed = true;
+    else if (appRow && companyId && env === "draft") allowed = companyId === owner;
+    else if (appRow && companyId && (await appAvailableTo(appRow as any, companyId))) {
+      allowed = await userMayUseApp(userId, companyId, appRow.id);
+      dataCompanyId = companyId;
+    }
+    if (!appRow || !allowed) {
+      res.status(404).json({ message: "App not found" });
+      return null;
+    }
+    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live" };
   }
 
   const handle = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => {
@@ -201,14 +201,14 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.get("/api/app-runtime/:appId/:env/me", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
-    const companyId = ctx.appRow.companyId ?? null;
+    const companyId = ctx.dataCompanyId;
     const company = companyId ? await storage.getCompany(companyId) : undefined;
     let user: any;
     if (ctx.superAdmin) {
       user = { id: ctx.userId, name: [ctx.superAdmin.firstName, ctx.superAdmin.lastName].filter(Boolean).join(" ") || "Admin", email: ctx.superAdmin.email, isAdmin: true };
     } else {
       const pu = await storage.getPlatformUser(ctx.userId);
-      user = { id: ctx.userId, name: pu?.name ?? "", email: pu?.emailId ?? "", designation: pu?.designation ?? "", isAdmin: true };
+      user = { id: ctx.userId, name: pu?.name ?? "", email: pu?.emailId ?? "", designation: pu?.designation ?? "", isAdmin: await isCompanyAdmin(ctx.userId) };
     }
     let employee: any = null;
     if (user.email && companyId) {
@@ -238,7 +238,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const c = validCollection(String(req.params.collection));
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), MAX_LIST);
     const order = req.query.order === "asc" ? "ASC" : "DESC";
-    const params: any[] = [ctx.appRow.id, ctx.env, c];
+    const params: any[] = [ctx.appRow.id, ctx.env, c, ctx.dataCompanyId];
     let where = "";
     if (req.query.where) {
       const filter = JSON.parse(String(req.query.where));
@@ -253,7 +253,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     params.push(limit);
     const rows = await q(
-      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3${where}
+      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND company_id IS NOT DISTINCT FROM $4${where}
         ORDER BY created_at ${order} LIMIT $${params.length}`,
       params,
     );
@@ -264,8 +264,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await context(req, res);
     if (!ctx) return;
     const [row] = await q(
-      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id)],
+      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5`,
+      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), ctx.dataCompanyId],
     );
     if (!row) return res.status(404).json({ message: "Record not found" });
     res.json(flatten(row));
@@ -276,7 +276,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!ctx) return;
     const [row] = await q(
       `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [ctx.appRow.id, ctx.appRow.companyId ?? null, ctx.env, validCollection(String(req.params.collection)), JSON.stringify(cleanData(req.body)), ctx.userId],
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, validCollection(String(req.params.collection)), JSON.stringify(cleanData(req.body)), ctx.userId],
     );
     res.json(flatten(row));
   }));
@@ -287,8 +287,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!ctx) return;
     const [row] = await q(
       `UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
-        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 RETURNING *`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), JSON.stringify(cleanData(req.body))],
+        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6 RETURNING *`,
+      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), JSON.stringify(cleanData(req.body)), ctx.dataCompanyId],
     );
     if (!row) return res.status(404).json({ message: "Record not found" });
     res.json(flatten(row));
@@ -298,8 +298,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await context(req, res);
     if (!ctx) return;
     const rows = await q(
-      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 RETURNING id`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id)],
+      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5 RETURNING id`,
+      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), ctx.dataCompanyId],
     );
     res.json({ deleted: rows.length });
   }));

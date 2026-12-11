@@ -15,8 +15,9 @@ import {
 } from "@/components/ui/dialog";
 import {
   GitBranch, Bot, FileText, LayoutGrid, Users, ShieldCheck, Plus, Trash2, Search, Save, Lock, Info,
-  Database, Sparkles,
+  Database, Sparkles, AppWindow,
 } from "lucide-react";
+import { CustomAppsAccess } from "@/components/custom-apps-access";
 import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -692,6 +693,10 @@ export default function AccessControlPage() {
             <Database className="w-4 h-4" />
             Data Analytics
           </TabsTrigger>
+          <TabsTrigger value="custom-apps" data-testid="tab-custom-apps" className="flex items-center gap-1.5">
+            <AppWindow className="w-4 h-4" />
+            Custom Apps
+          </TabsTrigger>
         </TabsList>
 
         {/* ── Module Permissions tab ─────────────────────────────────────── */}
@@ -1007,6 +1012,11 @@ export default function AccessControlPage() {
               );
             })}
           </div>
+        </TabsContent>
+
+        {/* ── Custom Apps tab ───────────────────────────────────────────── */}
+        <TabsContent value="custom-apps" className="mt-6">
+          <CustomAppsAccess isSuperAdmin={!!isSuperAdmin} />
         </TabsContent>
       </Tabs>
 

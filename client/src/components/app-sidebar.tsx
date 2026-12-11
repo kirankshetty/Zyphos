@@ -38,6 +38,7 @@ import {
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
   Hammer, AppWindow, Package, ShoppingCart, Truck, HeartPulse, BookOpen, Layers, Palette,
   Database, LineChart, Stethoscope,
+  ExternalLink,
 } from "lucide-react";
 import type { CustomApp, Company } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
@@ -231,8 +232,17 @@ export function AppSidebar() {
 
   const { data: customAppsData = [] } = useQuery<CustomApp[]>({
     queryKey: ["/api/custom-apps"],
-    enabled: !isPlatformUser || isAdmin,
+    enabled: !isPlatformUser,
   });
+  // Company users: the Custom Apps given to them (Access Control → Custom Apps), all apps for company admins.
+  const { data: myApps } = useQuery<{
+    apps: { id: string; name: string; embedded: boolean; pages: { id: string; name: string; slug: string }[]; standaloneUrl: string | null }[];
+    appPageIds: string[];
+  }>({
+    queryKey: ["/api/my-apps"],
+    enabled: isPlatformUser,
+  });
+  const appPageIdSet = new Set(myApps?.appPageIds ?? []);
 
   // Build set of native-page URLs the current user is allowed to access.
   // Works for any page that has a nativeUrl in content (regardless of sourceType).
@@ -651,7 +661,8 @@ export function AppSidebar() {
         {isPlatformUser && (() => {
           // Exclude pages with a nativeUrl — they're rendered via commandCentreNav (Control Room section)
           // This covers both legacy sourceType="native" and pages converted to prompt with nativeUrl.
-          const customOnlyPages = publishedPages.filter(p => !((p.content as any)?.nativeUrl));
+          // Custom App pages are listed under their app (below), not here.
+          const customOnlyPages = publishedPages.filter(p => !((p.content as any)?.nativeUrl) && !appPageIdSet.has(p.id));
           const activeSections = pageSectionsData.filter(s => s.status === "active");
           const sectionedPages = customOnlyPages.filter(p => p.sectionId && activeSections.some(s => s.id === p.sectionId));
           const unsectionedPages = customOnlyPages.filter(p => !p.sectionId || !activeSections.some(s => s.id === p.sectionId));
@@ -711,11 +722,14 @@ export function AppSidebar() {
             </>
           );
         })()}
-        {/* ── Custom Apps section — visible to admins; platform users see apps shared with them ── */}
+        {/* ── Custom Apps: super-admins see every app; company users see the apps given to them ── */}
         {(() => {
-          const visibleApps = isPlatformUser && !isAdmin
-            ? customAppsData.filter(a => (a.accessibleTo ?? []).includes((user as any)?.id || (user as any)?.email || ""))
-            : customAppsData;
+          const visibleApps = isPlatformUser
+            ? (myApps?.apps ?? [])
+            : customAppsData.map(a => ({
+                id: a.id, name: a.name, embedded: true, standaloneUrl: null as string | null,
+                pages: publishedPages.filter(p => (a.pageIds ?? []).includes(p.id)),
+              }));
 
           if (visibleApps.length === 0) return null;
 
@@ -728,19 +742,19 @@ export function AppSidebar() {
               <SidebarGroupContent>
                 <SidebarMenu>
                   {visibleApps.map(app => {
-                    const appPages = publishedPages.filter(p => (app.pageIds ?? []).includes(p.id));
+                    const appPages = app.pages;
                     const isAppActive = appPages.some(p => location === `/pages/${p.slug}`);
                     return (
                       <SidebarMenuItem key={app.id}>
                         <SidebarMenuButton
                           isActive={isAppActive}
-                          data-testid={`nav-custom-app-${app.slug}`}
+                          data-testid={`nav-custom-app-${app.id}`}
                           className="cursor-default"
                         >
                           <AppWindow className="w-4 h-4" />
                           <span className="font-medium">{app.name}</span>
                         </SidebarMenuButton>
-                        {appPages.length > 0 && (
+                        {(appPages.length > 0 || app.standaloneUrl) && (
                           <SidebarMenuSub>
                             {appPages.map(pg => {
                               const pageUrl = `/pages/${pg.slug}`;
@@ -756,6 +770,16 @@ export function AppSidebar() {
                                 </SidebarMenuSubItem>
                               );
                             })}
+                            {app.standaloneUrl && (
+                              <SidebarMenuSubItem>
+                                <SidebarMenuSubButton asChild data-testid={`nav-app-standalone-${app.id}`}>
+                                  <a href={app.standaloneUrl} target="_blank" rel="noreferrer">
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    <span>Open as standalone app</span>
+                                  </a>
+                                </SidebarMenuSubButton>
+                              </SidebarMenuSubItem>
+                            )}
                           </SidebarMenuSub>
                         )}
                       </SidebarMenuItem>

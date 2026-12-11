@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Switch, Route, Redirect, useLocation, Link } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
@@ -55,6 +55,7 @@ import PayrollCommandCentrePage from "@/pages/payroll-command-centre";
 import ControlPanelPage from "@/pages/control-panel";
 import TemplatesPage from "@/pages/templates";
 import CompanyLoginPage from "@/pages/company-login";
+import StandaloneAppPage from "@/pages/standalone-app";
 import AccessControlPage from "@/pages/access-control";
 import BiometricCapturePage from "@/pages/biometric-capture";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -167,6 +168,11 @@ function ThemeLoader() {
 function AuthenticatedLayout() {
   const { user, isLoading } = useAuth();
   const [location] = useLocation();
+  // Users given a Custom App as "app only" are kept to that standalone app.
+  const { data: myApps } = useQuery<{ appOnlyUrl: string | null }>({
+    queryKey: ["/api/my-apps"],
+    enabled: !!user && !!(user as any)?._isPlatformUser,
+  });
 
   if (isLoading) {
     return (
@@ -181,6 +187,12 @@ function AuthenticatedLayout() {
 
   if (!user) {
     return <Redirect to="/super-admin" />;
+  }
+
+  if (myApps?.appOnlyUrl) {
+    if (myApps.appOnlyUrl.startsWith("/")) return <Redirect to={myApps.appOnlyUrl} />;
+    window.location.replace(myApps.appOnlyUrl);
+    return null;
   }
 
   const isPlatformUser = !!(user as any)?._isPlatformUser;
@@ -291,9 +303,48 @@ function AuthenticatedLayout() {
   );
 }
 
+// A Custom App's own domain (Access Control → Custom Apps → Standalone app → Custom domain).
+// Zyphos's own hosts are never app domains; other hosts are looked up once per browser session.
+function isZyphosHost(host: string) {
+  return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host) || host.endsWith(".onrender.com");
+}
+function useCustomDomainApp(): "checking" | boolean {
+  const host = window.location.hostname;
+  const cacheKey = `zyphos-host-app:${host}`;
+  const known = isZyphosHost(host) ? "no" : sessionStorage.getItem(cacheKey);
+  const [state, setState] = useState<"checking" | boolean>(known === "no" ? false : known === "yes" ? true : "checking");
+  useEffect(() => {
+    if (state !== "checking") return;
+    fetch(`/api/app-standalone/resolve?host=${encodeURIComponent(host)}`, { credentials: "include" })
+      .then((r) => { sessionStorage.setItem(cacheKey, r.ok ? "yes" : "no"); setState(r.ok); })
+      .catch(() => setState(false));
+  }, [state, host, cacheKey]);
+  return state;
+}
+
 function AppRoutes() {
   const { user, isLoading } = useAuth();
   const [location] = useLocation();
+  const customDomain = useCustomDomainApp();
+
+  if (customDomain === "checking") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="w-8 h-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+      </div>
+    );
+  }
+  if (customDomain === true) {
+    const pageSlug = location.split("?")[0].split("/").filter(Boolean)[0];
+    return <StandaloneAppPage host={window.location.hostname} pageSlug={pageSlug} />;
+  }
+
+  // A standalone (white-labelled) Custom App: /<company short code>/<app address>[/<page>]
+  const standalone = location.match(/^\/([A-Za-z0-9_-]+)\/([a-z0-9][a-z0-9-]{1,39})(?:\/([^/?#]+))?\/?$/);
+  if (standalone && !["api", "super-admin", "setup-password"].includes(standalone[1])
+      && !RESERVED_PATHS.some(p => p === `/${standalone[1]}` || p.startsWith(`/${standalone[1]}/`))) {
+    return <StandaloneAppPage shortCode={standalone[1]} appSlug={standalone[2]} pageSlug={standalone[3]} />;
+  }
 
   if (location === "/") {
     if (isLoading) {

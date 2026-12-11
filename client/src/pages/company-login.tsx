@@ -36,6 +36,8 @@ function extractErrorMessage(err: Error, fallback: string): string {
   for (const key of Object.keys(ERROR_MESSAGE_MAP)) {
     if (raw.includes(key)) return ERROR_MESSAGE_MAP[key];
   }
+  // Show the server's own reason (e.g. a temporary lock after failed attempts) rather than hiding it.
+  if (raw && raw !== "Login failed" && !/^Failed to fetch|NetworkError/i.test(raw)) return raw;
   return fallback;
 }
 

@@ -17,10 +17,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { pool } from "./db";
 import { storage } from "./storage";
 import { createAnthropicClient } from "./anthropic-client";
+import { copyReferenceRecordsForApp } from "./app-access";
 import { APP_BUILDER_MODEL, isAiQuotaError, aiErrorMessage } from "./app-builder-ai";
 import {
   SHARED_FILES, type SharedFile, composeDocument, runAppRuntimeMigration, registerAppRuntimeRoutes,
-  seedRecords, collectionSummary, copyReferenceRecordsToLive,
+  seedRecords, collectionSummary,
 } from "./app-runtime";
 
 // Higher effort gives noticeably better designed pages; each turn costs more.
@@ -361,7 +362,7 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
   for (const oldId of app.pageIds ?? []) {
     if (!livePageIds.includes(oldId)) await storage.updateCustomPage(oldId, { publishStatus: "draft" } as any);
   }
-  await copyReferenceRecordsToLive(app.id, app.companyId ?? null);
+  await copyReferenceRecordsForApp(app.id, app.companyId ?? null);
   await storage.updateCustomApp(app.id, {
     name: draft.name, description: draft.description, icon: draft.icon,
     pageIds: livePageIds, agentIds: draft.agentIds, workflowIds: draft.workflowIds,
@@ -791,6 +792,7 @@ THE zyphos RUNTIME (ready before your scripts run; every call returns a Promise)
 - zyphos.agent(nameOrId, input) → { output } runs one of this app's AI agents (attach or create it first).
 - zyphos.navigate(pageKey, params) opens another page; zyphos.params holds the params this page was opened with.
 - zyphos.toast(message, { variant: "success" | "error" | "info" })
+- zyphos.standalone is true when the app runs on its own (a white-labelled standalone app, no Zyphos menu around it). Then show a "Sign out" item in the user menu of the shell that calls zyphos.signOut(). zyphos.pages lists only the pages this user may open: build navigation from it.
 - zyphos.app.name · zyphos.page (current key) · zyphos.pages ([{ key, name, icon }] for the menu)
 Collections exist as soon as something is written to them; name them in camelCase plural (leaveRequests). The preview has its own copy of the data. The live app starts with only reference data.
 

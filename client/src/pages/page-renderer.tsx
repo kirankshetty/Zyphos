@@ -597,7 +597,7 @@ export default function PageRenderer({ slug, previewPage }: { slug: string; prev
   return <BlocksPageRenderer slug={slug} previewPage={previewPage} />;
 }
 
-function BlocksPageRenderer({ slug, previewPage }: { slug: string; previewPage?: CustomPage }) {
+export function BlocksPageRenderer({ slug, previewPage }: { slug: string; previewPage?: CustomPage }) {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const [formValues, setFormValues] = useState<Record<string, string>>({});

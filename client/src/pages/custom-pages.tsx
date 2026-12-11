@@ -127,7 +127,10 @@ import {
   Building2,
   Phone,
   Mail,
+  Lock as LockIcon,
+  AppWindow,
 } from "lucide-react";
+import { Link } from "wouter";
 
 const LUCIDE_ICON_MAP: Record<string, React.ElementType> = {
   Users, UserPlus, UserMinus, Briefcase, Calendar, DollarSign, TrendingUp,
@@ -571,8 +574,22 @@ export default function CustomPagesPage() {
   // Templates is a native system page managed separately — exclude it from Pages admin
   const pages = allPages.filter((p: any) => p.slug !== "native-templates");
 
+  // Which Custom App each page belongs to. App Studio pages are edited only in App Studio.
+  const { data: pageApps = {} } = useQuery<Record<string, { appId: string; appName: string; studio: boolean }>>({
+    queryKey: ["/api/app-access/page-apps"],
+  });
+  const [appFilter, setAppFilter] = useState("all");
+  const [studioLocked, setStudioLocked] = useState<{ page: CustomPage; appId: string; appName: string; action: "edit" | "delete" } | null>(null);
+  const appOptions = useMemo(() => {
+    const m = new Map<string, string>();
+    Object.values(pageApps).forEach(a => m.set(a.appId, a.appName));
+    return Array.from(m.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  }, [pageApps]);
+
   const filteredPages = useMemo(() => {
     let result = [...pages];
+    if (appFilter === "none") result = result.filter(p => !pageApps[p.id]);
+    else if (appFilter !== "all") result = result.filter(p => pageApps[p.id]?.appId === appFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(p =>
@@ -589,7 +606,7 @@ export default function CustomPagesPage() {
       return 0;
     });
     return result;
-  }, [pages, searchQuery, sortBy]);
+  }, [pages, searchQuery, sortBy, appFilter, pageApps]);
 
   const { data: agents = [] } = useQuery<AiAgent[]>({
     queryKey: ["/api/ai-agents?limit=200"],
@@ -915,6 +932,13 @@ export default function CustomPagesPage() {
     }
   }
 
+  function tryEdit(page: CustomPage, action: "edit" | "delete" = "edit") {
+    const owner = pageApps[page.id];
+    if (owner?.studio) return setStudioLocked({ page, appId: owner.appId, appName: owner.appName, action });
+    if (action === "delete") setPendingDeletePageId(page.id);
+    else openEditor(page);
+  }
+
   function openEditor(page: CustomPage) {
     setSelectedPage(page);
     setAssistMessages([]);
@@ -1203,6 +1227,19 @@ export default function CustomPagesPage() {
             data-testid="input-search-pages"
           />
         </div>
+        {appOptions.length > 0 && (
+          <select
+            value={appFilter}
+            onChange={e => setAppFilter(e.target.value)}
+            className="h-9 px-2 text-sm border rounded-md bg-background"
+            data-testid="select-filter-app"
+            aria-label="Filter by Custom App"
+          >
+            <option value="all">All pages</option>
+            <option value="none">Not in a Custom App</option>
+            {appOptions.map(([id, name]) => <option key={id} value={id}>Custom App: {name}</option>)}
+          </select>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" data-testid="select-sort-pages" title="Sort">
@@ -1254,6 +1291,11 @@ export default function CustomPagesPage() {
                   {page.pageType === "report" ? <BarChart3 className="h-4 w-4 text-primary" /> : <Layout className="h-4 w-4 text-primary" />}
                 </div>
                 <div className="flex-1 min-w-0">
+                  {pageApps[page.id] && (
+                    <p className="text-[11px] font-medium text-primary flex items-center gap-1 truncate" data-testid={`text-page-app-${page.id}`}>
+                      <AppWindow className="h-3 w-3 shrink-0" />{pageApps[page.id].appName}
+                    </p>
+                  )}
                   <p className="font-medium text-sm truncate" data-testid={`text-page-name-${page.id}`}>{page.name}</p>
                   <p className="text-xs text-muted-foreground truncate">{page.description || `/${page.slug}`}</p>
                 </div>
@@ -1271,11 +1313,11 @@ export default function CustomPagesPage() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}><Pencil className="h-4 w-4 mr-2" /> Edit</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => tryEdit(page)} data-testid={`menu-edit-${page.id}`}><Pencil className="h-4 w-4 mr-2" /> Edit</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => publishMutation.mutate({ id: page.id, action: page.publishStatus === "published" ? "unpublish" : "publish" })} data-testid={`menu-publish-${page.id}`}>
                       {page.publishStatus === "published" ? <><GlobeLock className="h-4 w-4 mr-2" /> Unpublish</> : <><Globe className="h-4 w-4 mr-2" /> Publish</>}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setPendingDeletePageId(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}><Trash2 className="h-4 w-4 mr-2" /> Delete</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => tryEdit(page, "delete")} className="text-destructive" data-testid={`menu-delete-${page.id}`}><Trash2 className="h-4 w-4 mr-2" /> Delete</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1296,6 +1338,11 @@ export default function CustomPagesPage() {
                       {page.pageType === "report" ? <BarChart3 className="h-4 w-4 text-primary" /> : <Layout className="h-4 w-4 text-primary" />}
                     </div>
                     <div className="min-w-0">
+                      {pageApps[page.id] && (
+                        <p className="text-[11px] font-medium text-primary flex items-center gap-1 truncate" data-testid={`text-page-app-${page.id}`}>
+                          <AppWindow className="h-3 w-3 shrink-0" />{pageApps[page.id].appName}
+                        </p>
+                      )}
                       <h3 className="font-medium text-sm truncate" data-testid={`text-page-name-${page.id}`}>{page.name}</h3>
                       <p className="text-xs text-muted-foreground truncate">{page.description || "No description"}</p>
                     </div>
@@ -1307,7 +1354,7 @@ export default function CustomPagesPage() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => openEditor(page)} data-testid={`menu-edit-${page.id}`}>
+                      <DropdownMenuItem onClick={() => tryEdit(page)} data-testid={`menu-edit-${page.id}`}>
                         <Pencil className="h-4 w-4 mr-2" /> Edit
                       </DropdownMenuItem>
                       <DropdownMenuItem
@@ -1319,7 +1366,7 @@ export default function CustomPagesPage() {
                           : <><Globe className="h-4 w-4 mr-2" /> Publish</>
                         }
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => setPendingDeletePageId(page.id)} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
+                      <DropdownMenuItem onClick={() => tryEdit(page, "delete")} className="text-destructive" data-testid={`menu-delete-${page.id}`}>
                         <Trash2 className="h-4 w-4 mr-2" /> Delete
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -1327,6 +1374,11 @@ export default function CustomPagesPage() {
                 </div>
 
                 <div className="flex items-center gap-2 mt-3 flex-wrap">
+                  {pageApps[page.id] && (
+                    <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">
+                      Custom App{pageApps[page.id].studio ? " · App Studio" : ""}
+                    </Badge>
+                  )}
                   <Badge variant="outline" className="text-[10px]">{page.pageType === "report" ? "Report" : "Interface"}</Badge>
                   <Badge variant="outline" className="text-[10px]">{page.menuSection}</Badge>
                   {page.publishStatus === "published"
@@ -1341,8 +1393,10 @@ export default function CustomPagesPage() {
                 </div>
 
                 <div className="mt-3">
-                  <Button variant="outline" size="sm" className="w-full" onClick={() => openEditor(page)} data-testid={`button-open-editor-${page.id}`}>
-                    <Eye className="h-3.5 w-3.5 mr-1" /> Open Editor
+                  <Button variant="outline" size="sm" className="w-full" onClick={() => tryEdit(page)} data-testid={`button-open-editor-${page.id}`}>
+                    {pageApps[page.id]?.studio
+                      ? <><LockIcon className="h-3.5 w-3.5 mr-1" /> Edit in App Studio</>
+                      : <><Eye className="h-3.5 w-3.5 mr-1" /> Open Editor</>}
                   </Button>
                 </div>
               </CardContent>
@@ -2531,6 +2585,32 @@ export default function CustomPagesPage() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* App Studio pages: edited only in App Studio */}
+      <Dialog open={!!studioLocked} onOpenChange={(o) => { if (!o) setStudioLocked(null); }}>
+        <DialogContent className="sm:max-w-md" data-testid="dialog-studio-locked">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><LockIcon className="h-4 w-4 text-primary" />Edit this page in App Studio</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 text-sm text-muted-foreground">
+            <p>
+              <b className="text-foreground">{studioLocked?.page.name}</b> is part of the Custom App <b className="text-foreground">{studioLocked?.appName}</b>, built in App Studio.
+              {studioLocked?.action === "delete"
+                ? " Pages built in App Studio can't be deleted here: remove the page in App Studio (ask Claude in the chat), then publish."
+                : " Pages built in App Studio can only be changed there, so that the app stays consistent and the next publish doesn't overwrite your changes."}
+            </p>
+            <p>You can still publish or unpublish the page here.</p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setStudioLocked(null)}>Close</Button>
+            {studioLocked && (
+              <Link href={`/app-builder/studio/${studioLocked.appId}`}>
+                <Button data-testid="button-open-in-studio"><AppWindow className="h-4 w-4 mr-1.5" />Open in App Studio</Button>
+              </Link>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
 

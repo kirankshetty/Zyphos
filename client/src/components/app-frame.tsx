@@ -17,10 +17,15 @@ type Props = {
   onError?: (message: string) => void;
   className?: string;
   title?: string;
+  /** Page keys this user may open (standalone apps with a chosen set of pages); all when omitted. */
+  allowedPages?: string[];
+  /** Standalone apps: zyphos.signOut() signs the user out. */
+  onSignOut?: () => void;
 };
 
-function bridgeScript(params: Record<string, string>): string {
+function bridgeScript(params: Record<string, string>, allowedPages?: string[], standalone?: boolean): string {
   const p = JSON.stringify(params).replace(/</g, "\\u003c");
+  const allowed = JSON.stringify(allowedPages ?? null).replace(/</g, "\\u003c");
   return `<script>(function () {
   var seq = 0, pending = {};
   function call(method, args) {
@@ -50,6 +55,8 @@ function bridgeScript(params: Record<string, string>): string {
     }
   });
   var A = window.ZYPHOS_APP || { pages: [] };
+  var allowed = ${allowed};
+  if (allowed && A.pages) A.pages = A.pages.filter(function (pg) { return allowed.indexOf(pg.key) >= 0; });
   window.zyphos = {
     app: { name: A.name, description: A.description },
     page: A.page,
@@ -65,7 +72,9 @@ function bridgeScript(params: Record<string, string>): string {
     },
     agent: function (a, input) { return call("agent", [a, input]); },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
-    toast: function (m, o) { return call("toast", [String(m), o || {}]); }
+    toast: function (m, o) { return call("toast", [String(m), o || {}]); },
+    standalone: ${standalone ? "true" : "false"},
+    signOut: function () { return call("signOut"); }
   };
   function report(msg) {
     msg = String(msg || "");
@@ -90,17 +99,17 @@ async function http(method: string, url: string, body?: unknown) {
   return data;
 }
 
-export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title }: Props) {
+export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title, allowedPages, onSignOut }: Props) {
   const ref = useRef<HTMLIFrameElement>(null);
   const { toast } = useToast();
   const paramsKey = JSON.stringify(params);
   const srcDoc = useMemo(
-    () => doc.replace("<!--ZYPHOS_RUNTIME-->", () => bridgeScript(params)),
+    () => doc.replace("<!--ZYPHOS_RUNTIME-->", () => bridgeScript(params, allowedPages, !!onSignOut)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc, paramsKey],
+    [doc, paramsKey, (allowedPages ?? []).join(",")],
   );
-  const handlers = useRef({ onNavigate, onError });
-  handlers.current = { onNavigate, onError };
+  const handlers = useRef({ onNavigate, onError, onSignOut, allowedPages });
+  handlers.current = { onNavigate, onError, onSignOut, allowedPages };
 
   useEffect(() => {
     const base = `/api/app-runtime/${encodeURIComponent(appId)}/${env}`;
@@ -126,9 +135,15 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "navigate": {
           const p: Record<string, string> = {};
           for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);
+          const allowed = handlers.current.allowedPages;
+          if (allowed && !allowed.includes(String(args[0]))) throw new Error("You don't have access to that page.");
           handlers.current.onNavigate(String(args[0]), p);
           return null;
         }
+        case "signOut":
+          if (!handlers.current.onSignOut) throw new Error("Sign out is not available here");
+          handlers.current.onSignOut();
+          return null;
         case "toast": {
           const variant = args[1]?.variant;
           toast({ title: String(args[0]).slice(0, 300), variant: variant === "error" ? "destructive" : undefined });
