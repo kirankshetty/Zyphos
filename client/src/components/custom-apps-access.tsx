@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -13,6 +13,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AppWindow, ExternalLink, Loader2, Plus, Shield, Trash2, User, X, ChevronDown, Download, MessageSquarePlus } from "lucide-react";
 import { Link } from "wouter";
+import { Textarea } from "@/components/ui/textarea";
+import { StandaloneSignIn } from "@/components/standalone-sign-in";
+import { Sparkles, Upload, Shuffle, ImageIcon, Link2, Ban } from "lucide-react";
 
 // Access Control → Custom Apps: who gets each app, which pages, and how (inside Zyphos, or as a
 // standalone white-labelled app). Super-admins choose a company and can give it platform apps;
@@ -20,7 +23,11 @@ import { Link } from "wouter";
 
 type Page = { id: string; name: string; slug: string };
 type Assignment = { targetType: "role" | "user"; targetId: string; pageIds: string[] | null; mode: "embedded" | "standalone"; appOnly: boolean };
-type Standalone = { enabled: boolean; pathSlug: string; title: string | null; logoUrl: string | null; primaryColor: string | null; poweredBy: boolean; domain: string | null; url: string | null };
+type HeroSource = "ai" | "upload" | "link" | "pattern" | "none";
+type Standalone = {
+  enabled: boolean; pathSlug: string; title: string | null; logoUrl: string | null; primaryColor: string | null; poweredBy: boolean; domain: string | null; url: string | null;
+  layout: "split" | "centered"; heroSource: HeroSource; heroImageUrl: string | null; heroSeed: number; imagePrompt: string | null; headline: string | null; subheadline: string | null;
+};
 type AppInfo = {
   id: string; name: string; description?: string; platform: boolean; studio: boolean;
   pages: Page[]; assignments: Assignment[]; standalone: Standalone | null; suggestedSlug: string;
@@ -66,11 +73,176 @@ function PagesPicker({ pages, value, onChange, testId }: { pages: Page[]; value:
   );
 }
 
+/** Shows a 1280×800 page scaled down to the width of its box. */
+function ScaledPreview({ children }: { children: React.ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.4);
+  useEffect(() => {
+    const box = inner.current?.parentElement;
+    if (!box) return;
+    const fit = () => setScale(box.clientWidth / 1280);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={inner} className="absolute left-0 top-0 origin-top-left pointer-events-none select-none" style={{ width: 1280, height: 800, transform: `scale(${scale})` }} aria-hidden="true">
+      {children}
+    </div>
+  );
+}
+
+// The sign-in page of a standalone app: layout, the picture beside the form, its words, and a live preview.
+function SignInDesigner({ app, st, setSt, data, companyParam }: {
+  app: AppInfo; st: Standalone; setSt: (s: Standalone) => void; data: CompanyData; companyParam: Record<string, string>;
+}) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState<"ai" | "upload" | null>(null);
+  const color = st.primaryColor || "#2563eb";
+  const defaultPrompt = `Abstract, modern illustration for a workplace app called "${st.title || app.name}"${app.description ? ` (${app.description.slice(0, 140)})` : ""}. Calm, optimistic, soft light, colours around ${color}, no text, no letters, no logos`;
+  const prompt = st.imagePrompt ?? defaultPrompt;
+  const set = (patch: Partial<Standalone>) => setSt({ ...st, ...patch });
+
+  async function generate() {
+    setBusy("ai");
+    try {
+      const res = await apiRequest("POST", `/api/app-access/apps/${app.id}/standalone/generate-image`, { ...companyParam, prompt });
+      const body = await res.json();
+      set({ heroSource: "ai", heroImageUrl: body.url, imagePrompt: prompt });
+      toast({ title: "Picture ready", description: "Save the standalone settings to use it." });
+    } catch (e: any) {
+      toast({ title: "No picture this time", description: String(e.message || "").replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1"), variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function upload(file: File) {
+    setBusy("upload");
+    try {
+      const form = new FormData();
+      form.append("image", file);
+      const qs = companyParam.companyId ? `?companyId=${encodeURIComponent(companyParam.companyId)}` : "";
+      const res = await fetch(`/api/app-access/apps/${app.id}/standalone/upload-image${qs}`, { method: "POST", body: form, credentials: "include" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || "Upload failed");
+      set({ heroSource: "upload", heroImageUrl: body.url });
+    } catch (e: any) {
+      toast({ title: "Not uploaded", description: e.message, variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const sources: { id: HeroSource; label: string; icon: any }[] = [
+    { id: "ai", label: "AI picture", icon: Sparkles },
+    { id: "upload", label: "Upload", icon: Upload },
+    { id: "link", label: "Image link", icon: Link2 },
+    { id: "pattern", label: "Brand pattern", icon: Shuffle },
+    { id: "none", label: "Plain colour", icon: Ban },
+  ];
+
+  return (
+    <div className="rounded-lg border p-3 space-y-3" data-testid={`signin-designer-${app.id}`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium flex items-center gap-1.5"><ImageIcon className="h-4 w-4 text-muted-foreground" />Sign-in page</p>
+        <Select value={st.layout} onValueChange={(v: any) => set({ layout: v })}>
+          <SelectTrigger className="h-8 w-[170px]" data-testid={`select-signin-layout-${app.id}`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="split">Split screen</SelectItem>
+            <SelectItem value="centered">Centred card</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {st.layout === "split" && (
+        <>
+          <div className="space-y-1.5">
+            <Label className="text-xs">Picture beside the form</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {sources.map((x) => (
+                <Button key={x.id} type="button" size="sm" variant={st.heroSource === x.id ? "default" : "outline"} className="h-7 text-xs"
+                  onClick={() => set({ heroSource: x.id, heroImageUrl: x.id === st.heroSource ? st.heroImageUrl : null })}
+                  data-testid={`button-hero-${x.id}-${app.id}`}>
+                  <x.icon className="h-3 w-3 mr-1" />{x.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {st.heroSource === "ai" && (
+            <div className="space-y-1.5">
+              <Textarea rows={3} className="text-xs" value={prompt} onChange={(e) => set({ imagePrompt: e.target.value })} data-testid={`input-hero-prompt-${app.id}`} />
+              <div className="flex items-center gap-2">
+                <Button type="button" size="sm" className="h-8" disabled={busy !== null || prompt.trim().length < 3} onClick={generate} data-testid={`button-generate-hero-${app.id}`}>
+                  {busy === "ai" ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />Creating… (up to a minute)</> : <><Sparkles className="h-3.5 w-3.5 mr-1.5" />{st.heroImageUrl ? "Create another" : "Create picture"}</>}
+                </Button>
+                {st.imagePrompt !== null && st.imagePrompt !== defaultPrompt && (
+                  <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={() => set({ imagePrompt: null })}>Reset description</Button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Free AI pictures from Pollinations.ai, a public image service: the description above is sent to it, so leave out anything confidential. About one picture every 45 seconds.
+              </p>
+            </div>
+          )}
+          {st.heroSource === "upload" && (
+            <div className="flex items-center gap-2">
+              <label className={`inline-flex items-center h-8 px-3 rounded-md border text-xs cursor-pointer hover:bg-muted ${busy ? "opacity-50 pointer-events-none" : ""}`}>
+                {busy === "upload" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Upload className="h-3.5 w-3.5 mr-1.5" />}Choose picture
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" data-testid={`input-hero-upload-${app.id}`}
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
+              </label>
+              <span className="text-[11px] text-muted-foreground">JPG, PNG or WebP, up to 5 MB. Tall pictures fit best.</span>
+            </div>
+          )}
+          {st.heroSource === "link" && (
+            <Input className="h-8" placeholder="https://www.yourcompany.com/images/office.jpg" value={st.heroImageUrl ?? ""}
+              onChange={(e) => set({ heroImageUrl: e.target.value.trim() || null })} data-testid={`input-hero-link-${app.id}`} />
+          )}
+          {st.heroSource === "pattern" && (
+            <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => set({ heroSeed: Math.floor(Math.random() * 999_999) + 1 })} data-testid={`button-shuffle-pattern-${app.id}`}>
+              <Shuffle className="h-3.5 w-3.5 mr-1.5" />Shuffle pattern
+            </Button>
+          )}
+        </>
+      )}
+
+      <div className="grid sm:grid-cols-2 gap-3">
+        {st.layout === "split" && (
+          <div className="space-y-1">
+            <Label className="text-xs">Headline on the picture</Label>
+            <Input className="h-8" placeholder={st.title || app.name} value={st.headline ?? ""} onChange={(e) => set({ headline: e.target.value })} data-testid={`input-headline-${app.id}`} />
+          </div>
+        )}
+        <div className={`space-y-1 ${st.layout === "split" ? "" : "sm:col-span-2"}`}>
+          <Label className="text-xs">Short description</Label>
+          <Input className="h-8" placeholder="e.g. Leave, payslips and HR help in one place" value={st.subheadline ?? ""} onChange={(e) => set({ subheadline: e.target.value })} data-testid={`input-subheadline-${app.id}`} />
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <Label className="text-xs">Preview</Label>
+        <div className="relative w-full overflow-hidden rounded-md border bg-background" style={{ aspectRatio: "16 / 10" }} data-testid={`signin-preview-${app.id}`}>
+          <ScaledPreview>
+            <StandaloneSignIn preview d={{
+              title: st.title || app.name, logoUrl: st.logoUrl || data.company.logoUrl, primaryColor: st.primaryColor, poweredBy: st.poweredBy,
+              layout: st.layout, heroSource: st.heroSource, heroImageUrl: st.heroImageUrl, heroSeed: st.heroSeed, headline: st.headline, subheadline: st.subheadline,
+            }} />
+          </ScaledPreview>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: CompanyData; companyParam: Record<string, string> }) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Assignment[]>(app.assignments);
   const [st, setSt] = useState<Standalone>(app.standalone ?? {
     enabled: false, pathSlug: app.suggestedSlug, title: null, logoUrl: null, primaryColor: null, poweredBy: true, domain: null, url: null,
+    layout: "split", heroSource: "pattern", heroImageUrl: null, heroSeed: Math.floor(Math.random() * 999_999) + 1, imagePrompt: null, headline: null, subheadline: null,
   });
   const serverRows = JSON.stringify(app.assignments);
   const serverSt = JSON.stringify(app.standalone);
@@ -235,6 +407,9 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
                     Also needed once per domain: add <b>{st.domain}</b> as a custom domain of this Zyphos service in the Render dashboard, and ask the customer to point a CNAME record for it at the service's onrender.com address. Render issues the certificate.
                   </p>
                 )}
+              </div>
+              <div className="sm:col-span-2">
+                <SignInDesigner app={app} st={st} setSt={setSt} data={data} companyParam={companyParam} />
               </div>
             </div>
           )}

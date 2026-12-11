@@ -13,8 +13,14 @@
 //   company's apps and manage them; super-admins manage every company.
 // Tables are raw SQL (created at startup), so write with pool queries.
 import type { Express, Request, Response, NextFunction } from "express";
+import fs from "fs";
+import path from "path";
+import crypto from "crypto";
+import multer from "multer";
 import { pool } from "./db";
 import { storage } from "./storage";
+import { UPLOADS_DIR } from "./uploads";
+import { aiApiLimiter } from "./rate-limit";
 
 type Deps = {
   requireAdmin: (req: Request, res: Response, next: NextFunction) => any;
@@ -72,6 +78,14 @@ export async function runAppAccessMigration(): Promise<void> {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS app_standalone_path_idx ON app_standalone (company_id, LOWER(path_slug));
     CREATE UNIQUE INDEX IF NOT EXISTS app_standalone_domain_idx ON app_standalone (LOWER(domain)) WHERE domain IS NOT NULL;
+    -- Sign-in page design: layout, the picture beside the form, and its words.
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS layout TEXT NOT NULL DEFAULT 'split';
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS hero_source TEXT;
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS hero_image_url TEXT;
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS hero_seed INTEGER;
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS image_prompt TEXT;
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS headline TEXT;
+    ALTER TABLE app_standalone ADD COLUMN IF NOT EXISTS subheadline TEXT;
   `);
 }
 
@@ -213,6 +227,34 @@ export async function copyReferenceRecordsForApp(appId: string, appCompanyId: st
   }
 }
 
+// ─── Sign-in page design ────────────────────────────────────────────────────
+
+const HERO_SOURCES = ["ai", "upload", "link", "pattern", "none"];
+const HERO_URL_PREFIX = "/uploads/standalone";
+
+function design(s: any) {
+  return {
+    layout: s.layout || "split", heroSource: s.hero_source || "pattern", heroImageUrl: s.hero_image_url || null,
+    heroSeed: s.hero_seed ?? 1, imagePrompt: s.image_prompt || null, headline: s.headline || null, subheadline: s.subheadline || null,
+  };
+}
+
+/** The picture's type from its first bytes (not its name), or null if it isn't JPG, PNG or WebP. */
+function imageExt(b: Buffer): "jpg" | "png" | "webp" | null {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  if (b.length > 12 && b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WEBP") return "webp";
+  return null;
+}
+
+function saveHeroImage(appId: string, companyId: string, buf: Buffer, ext: string): string {
+  const dir = path.join(UPLOADS_DIR, "standalone");
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `${appId.slice(0, 8)}-${companyId.slice(0, 8)}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
+  fs.writeFileSync(path.join(dir, name), buf);
+  return `${HERO_URL_PREFIX}/${name}`;
+}
+
 // ─── Routes ─────────────────────────────────────────────────────────────────
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -304,6 +346,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
         standalone: s ? {
           enabled: s.enabled, pathSlug: s.path_slug, title: s.title, logoUrl: s.logo_url,
           primaryColor: s.primary_color, poweredBy: s.powered_by, domain: s.domain, url: standaloneUrl(s, shortCode),
+          ...design(s),
         } : null,
         suggestedSlug: slugify(a.name),
       });
@@ -395,6 +438,16 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     if (logoUrl && !/^(https:\/\/|\/)/.test(logoUrl)) throw new HttpError(400, "The logo must be an https:// address or a path on this site");
     const primaryColor = String(b.primaryColor || "").trim() || null;
     if (primaryColor && !COLOR_RE.test(primaryColor)) throw new HttpError(400, "Colour must look like #1f6f5c");
+    const layout = b.layout === "centered" ? "centered" : "split";
+    const heroSource = HERO_SOURCES.includes(b.heroSource) ? b.heroSource : "pattern";
+    const heroImageUrl = String(b.heroImageUrl || "").trim().slice(0, 500) || null;
+    if (heroSource === "link" && heroImageUrl && !/^https:\/\//.test(heroImageUrl)) throw new HttpError(400, "The picture link must start with https://");
+    if ((heroSource === "ai" || heroSource === "upload") && heroImageUrl && !heroImageUrl.startsWith(`${HERO_URL_PREFIX}/`)) throw new HttpError(400, "Generate or upload the picture first");
+    if ((heroSource === "ai" || heroSource === "upload" || heroSource === "link") && !heroImageUrl) throw new HttpError(400, "Add a picture, or choose a pattern or no picture");
+    const heroSeed = Number.isInteger(b.heroSeed) ? Math.abs(b.heroSeed) % 1_000_000 : 1;
+    const imagePrompt = String(b.imagePrompt || "").trim().slice(0, 600) || null;
+    const headline = String(b.headline || "").trim().slice(0, 120) || null;
+    const subheadline = String(b.subheadline || "").trim().slice(0, 300) || null;
     const existing = await standaloneRow(appRow.id, m.companyId);
     let domain: string | null = existing?.domain ?? null;
     if (m.superAdmin && "domain" in b) {
@@ -402,13 +455,73 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       if (domain && !DOMAIN_RE.test(domain)) throw new HttpError(400, "That doesn't look like a domain name (e.g. hub.example.com)");
     }
     await q(
-      `INSERT INTO app_standalone (app_id, company_id, enabled, path_slug, title, logo_url, primary_color, powered_by, domain, updated_by, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      `INSERT INTO app_standalone (app_id, company_id, enabled, path_slug, title, logo_url, primary_color, powered_by, domain, updated_by, updated_at,
+                                   layout, hero_source, hero_image_url, hero_seed, image_prompt, headline, subheadline)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), $11, $12, $13, $14, $15, $16, $17)
        ON CONFLICT (app_id, company_id) DO UPDATE SET enabled = $3, path_slug = $4, title = $5, logo_url = $6,
-         primary_color = $7, powered_by = $8, domain = $9, updated_by = $10, updated_at = NOW()`,
-      [appRow.id, m.companyId, b.enabled === true, pathSlug, title, logoUrl, primaryColor, b.poweredBy !== false, domain, m.userId],
+         primary_color = $7, powered_by = $8, domain = $9, updated_by = $10, updated_at = NOW(),
+         layout = $11, hero_source = $12, hero_image_url = $13, hero_seed = $14, image_prompt = $15, headline = $16, subheadline = $17`,
+      [appRow.id, m.companyId, b.enabled === true, pathSlug, title, logoUrl, primaryColor, b.poweredBy !== false, domain, m.userId,
+       layout, heroSource, heroSource === "pattern" || heroSource === "none" ? null : heroImageUrl, heroSeed, imagePrompt, headline, subheadline],
     );
     res.json({ saved: true, url: standaloneUrl({ enabled: b.enabled === true, path_slug: pathSlug, domain }, await loginShortCode(m.companyId)) });
+  }));
+
+  // A picture for the sign-in page from a free AI image service (Pollinations.ai, no key; about
+  // one image every 45 seconds per server). The image is copied into Zyphos's uploads.
+  app.post("/api/app-access/apps/:appId/standalone/generate-image", requireAdmin, aiApiLimiter, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const prompt = String(req.body?.prompt || "").replace(/\s+/g, " ").trim();
+    if (prompt.length < 3 || prompt.length > 600) throw new HttpError(400, "Describe the picture in 3–600 characters");
+    const seed = crypto.randomInt(1, 1_000_000);
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1280&nologo=true&private=true&nofeed=true&seed=${seed}`;
+    let r!: globalThis.Response;
+    // The free service is sometimes busy (5xx): try once more after a short pause.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        r = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+      } catch {
+        throw new HttpError(504, "The free image service didn't answer in time. Try again in a minute.");
+      }
+      if (r.status < 500 || attempt === 1) break;
+      await new Promise((ok) => setTimeout(ok, 4000));
+    }
+    if (r.status === 402 || r.status === 429) {
+      const body = await r.json().catch(() => ({} as any));
+      const wait = /Retry after (\d+)s/.exec(body?.error?.message || "")?.[1];
+      throw new HttpError(429, `The free image service allows one picture about every 45 seconds. Try again${wait ? ` in ${wait} seconds` : " shortly"}.`);
+    }
+    if (!r.ok) throw new HttpError(502, `The free image service is busy (${r.status}). Try again in a minute, or use a brand pattern or an uploaded picture.`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    const ext = imageExt(buf);
+    if (!ext || buf.length > 10 * 1024 * 1024) throw new HttpError(502, "The image service sent something that isn't a picture. Try again.");
+    res.json({ url: saveHeroImage(appRow.id, m.companyId, buf, ext), seed });
+  }));
+
+  // An uploaded picture for the sign-in page (JPG, PNG or WebP, up to 5 MB).
+  const heroUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, file, cb) => {
+      const okExt = /\.(jpe?g|png|webp)$/i.test(file.originalname);
+      const okMime = ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype);
+      cb(null, okExt && okMime);
+    },
+  });
+  app.post("/api/app-access/apps/:appId/standalone/upload-image", requireAdmin, (req, res, next) => {
+    heroUpload.single("image")(req, res, (err: any) => {
+      if (err) return res.status(400).json({ message: err.code === "LIMIT_FILE_SIZE" ? "The picture must be 5 MB or smaller" : "Upload failed" });
+      next();
+    });
+  }, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const file = (req as any).file as { buffer: Buffer } | undefined;
+    if (!file) throw new HttpError(400, "Choose a JPG, PNG or WebP picture");
+    const ext = imageExt(file.buffer);
+    if (!ext) throw new HttpError(400, "That file isn't a JPG, PNG or WebP picture");
+    res.json({ url: saveHeroImage(appRow.id, m.companyId, file.buffer, ext) });
   }));
 
   // Which app each page belongs to, for the Pages list (badges, filter, App Studio lock).
@@ -482,7 +595,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       appId: appRow.id, companyId: row.company_id, shortCode: await loginShortCode(row.company_id),
       title: row.title || appRow.name, logoUrl: row.logo_url || company.companyLogoUrl || null,
       primaryColor: row.primary_color || null, poweredBy: row.powered_by, onDomain: !!req.query.host,
-      pathSlug: row.path_slug,
+      pathSlug: row.path_slug, ...design(row),
     });
   }));
 
