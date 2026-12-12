@@ -44,7 +44,7 @@ import { executeOrchestration } from "./orchestration-runner";
 import { createAnthropicClient, resolveClaudeModel, firstTextBlock } from "./anthropic-client";
 import { appBuilderComplete, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-builder-ai";
 import { registerAppStudioRoutes } from "./app-studio";
-import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin } from "./app-access";
+import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin, pagesForAppRoles } from "./app-access";
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
 
@@ -3396,7 +3396,8 @@ Ticket Details:
         if (!appRow || appRow.companyId) continue;
         const g = grants?.get(app_id);
         if (grants && !g) continue;
-        for (const id of (appRow.pageIds ?? [])) {
+        const roleIds = await pagesForAppRoles(platformUser.id, appCompanyId, app_id, admin, appRow.pageIds ?? []);
+        for (const id of roleIds) {
           if (g && g.pageIds !== "all" && !g.pageIds.has(id)) continue;
           const pg = await storage.getCustomPage(id);
           if (pg && pg.publishStatus === "published") installedAppPages.push(pg);

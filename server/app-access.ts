@@ -13,6 +13,7 @@
 //   company's apps and manage them; super-admins manage every company.
 // Tables are raw SQL (created at startup), so write with pool queries.
 import type { Express, Request, Response, NextFunction } from "express";
+import { liveModel, getModels, normalizeModel, saveModel, deleteCompanyModel, permsFor, assignedAppRoles, EMPTY_MODEL } from "./app-rbac";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -269,6 +270,15 @@ class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** Of these pages of an app, the ones the user's app roles may open (company admins: all). */
+export async function pagesForAppRoles(userId: string, companyId: string, appId: string, companyAdmin: boolean, ids: string[]): Promise<string[]> {
+  if (companyAdmin) return ids;
+  const model = await liveModel(appId, companyId);
+  if (!model.roles.length) return ids;
+  const perms = permsFor(model, await assignedAppRoles(userId, companyId, appId), false);
+  return ids.filter((id) => perms.canPage(id));
+}
+
 export function registerAppAccessRoutes(app: Express, d: Deps) {
   deps = d;
   const { requireAdmin } = d;
@@ -317,7 +327,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const m = await managedCompany(req);
     const apps = await appsOfCompany(m.companyId);
     const assignments = await q(
-      `SELECT id, app_id AS "appId", target_type AS "targetType", target_id AS "targetId", page_ids AS "pageIds", mode, app_only AS "appOnly"
+      `SELECT id, app_id AS "appId", target_type AS "targetType", target_id AS "targetId", page_ids AS "pageIds", mode, app_only AS "appOnly",
+              COALESCE(app_roles, '{}') AS "appRoles"
          FROM app_assignments WHERE company_id = $1 ORDER BY created_at`, [m.companyId]);
     const standalone = await q(`SELECT * FROM app_standalone WHERE company_id = $1`, [m.companyId]);
     const studioApps = new Set((await q(`SELECT app_id FROM app_builder_state`)).map((r) => r.app_id));
@@ -338,6 +349,11 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     for (const a of apps) {
       const pages = await publishedPagesById((a.pageIds as string[]) ?? []);
       const s = standalone.find((r) => r.app_id === a.id);
+      const { defaultModel, companyModel } = await getModels(a.id, m.companyId);
+      const collections = (await q(
+        `SELECT DISTINCT collection FROM app_records WHERE app_id = $1 AND (env = 'draft' OR company_id IS NOT DISTINCT FROM $2) ORDER BY collection`,
+        [a.id, m.companyId],
+      )).map((r) => r.collection as string);
       out.push({
         id: a.id, name: a.name, description: a.description, icon: a.icon,
         platform: !a.companyId, studio: studioApps.has(a.id),
@@ -349,6 +365,13 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
           ...design(s),
         } : null,
         suggestedSlug: slugify(a.name),
+        access: {
+          model: companyModel ?? defaultModel ?? EMPTY_MODEL,
+          customized: !!companyModel,
+          hasDefault: !!defaultModel,
+          collections,
+          agents: ((await Promise.all(((a.agentIds as string[]) ?? []).map((id) => storage.getAiAgent(id)))).filter(Boolean) as any[]).map((g) => g.name),
+        },
       });
     }
     res.json({
@@ -389,6 +412,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const appPages = new Set<string>((appRow.pageIds as string[]) ?? []);
     const roleIds = new Set((await q(`SELECT id FROM roles WHERE company_id = $1 OR company_id IS NULL`, [m.companyId])).map((r) => r.id));
     const userIds = new Set((await q(`SELECT id FROM platform_users WHERE company_id = $1 OR sub_company_id = $1`, [m.companyId])).map((r) => r.id));
+    const roleKeys = new Set((await liveModel(appRow.id, m.companyId)).roles.map((r) => r.key));
     const seen = new Set<string>();
     const clean = list.map((a: any) => {
       const targetType = a?.targetType === "user" ? "user" : a?.targetType === "role" ? "role" : null;
@@ -403,7 +427,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
         if (pageIds!.length === 0) throw new HttpError(400, "Choose at least one page");
       }
       const mode = a.mode === "standalone" ? "standalone" : "embedded";
-      return { targetType, targetId, pageIds, mode, appOnly: mode === "standalone" && a.appOnly === true };
+      const appRoles = Array.from(new Set((Array.isArray(a.appRoles) ? a.appRoles : []).map(String).filter((k: string) => roleKeys.has(k)))) as string[];
+      return { targetType, targetId, pageIds, mode, appOnly: mode === "standalone" && a.appOnly === true, appRoles };
     });
     const client = await pool.connect();
     try {
@@ -411,9 +436,9 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       await client.query(`DELETE FROM app_assignments WHERE app_id = $1 AND company_id = $2`, [appRow.id, m.companyId]);
       for (const a of clean) {
         await client.query(
-          `INSERT INTO app_assignments (app_id, company_id, target_type, target_id, page_ids, mode, app_only, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [appRow.id, m.companyId, a.targetType, a.targetId, a.pageIds, a.mode, a.appOnly, m.userId],
+          `INSERT INTO app_assignments (app_id, company_id, target_type, target_id, page_ids, mode, app_only, created_by, app_roles)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [appRow.id, m.companyId, a.targetType, a.targetId, a.pageIds, a.mode, a.appOnly, m.userId, a.appRoles],
         );
       }
       await client.query("COMMIT");
@@ -424,6 +449,24 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       client.release();
     }
     res.json({ saved: clean.length });
+  }));
+
+  // The app's roles and permissions in a company. Company admins and super-admins may change
+  // them; the change is the company's own copy (the app's default stays for other companies).
+  app.put("/api/app-access/apps/:appId/roles", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const model = normalizeModel(req.body?.model, (appRow.pageIds as string[]) ?? []);
+    await saveModel(appRow.id, m.companyId, model, m.userId);
+    res.json({ model });
+  }));
+
+  // Go back to the app's default roles (from App Studio).
+  app.delete("/api/app-access/apps/:appId/roles", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    await deleteCompanyModel(appRow.id, m.companyId);
+    res.json({ reset: true });
   }));
 
   // Standalone (white-labelled) settings for an app in a company.
@@ -557,7 +600,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       const g = grants ? grants.get(a.id) : null;
       if (grants && !g) continue;
       const all = ((a.pageIds as string[]) ?? []);
-      const allowed = !g || g.pageIds === "all" ? all : all.filter((id) => (g.pageIds as Set<string>).has(id));
+      const byAssignment = !g || g.pageIds === "all" ? all : all.filter((id) => (g.pageIds as Set<string>).has(id));
+      const allowed = await pagesForAppRoles(w.userId, w.companyId, a.id, w.companyAdmin, byAssignment);
       const pages = (await publishedPagesById(allowed)).filter((p) => p.publishStatus === "published");
       const s = await standaloneRow(a.id, w.companyId);
       const url = (!g || g.standalone) ? standaloneUrl(s, shortCode) : null;
@@ -612,6 +656,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       const g = (await grantsFor(w.userId, w.companyId)).get(appRow.id);
       if (!g || !g.standalone) throw new HttpError(403, "You don't have access to this app. Ask your administrator.");
       if (g.standalonePages !== "all") ids = ids.filter((id) => (g.standalonePages as Set<string>).has(id));
+      ids = await pagesForAppRoles(w.userId, w.companyId, appRow.id, false, ids);
     }
     const pages = [];
     for (const id of ids) {

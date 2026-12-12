@@ -18,6 +18,7 @@ import { pool } from "./db";
 import { storage } from "./storage";
 import { createAnthropicClient } from "./anthropic-client";
 import { copyReferenceRecordsForApp } from "./app-access";
+import { normalizeModel, publishDraftModel } from "./app-rbac";
 import { APP_BUILDER_MODEL, isAiQuotaError, aiErrorMessage } from "./app-builder-ai";
 import {
   SHARED_FILES, type SharedFile, composeDocument, runAppRuntimeMigration, registerAppRuntimeRoutes,
@@ -53,6 +54,8 @@ export type Draft = {
   workflowIds: string[];
   integrationIds: string[];
   shared?: Partial<Record<SharedFile, string>>;
+  /** Roles and permissions Claude proposes (server/app-rbac.ts AccessModel, pages by page key). */
+  access?: any;
 };
 
 export type Guardrails = {
@@ -363,6 +366,7 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
     if (!livePageIds.includes(oldId)) await storage.updateCustomPage(oldId, { publishStatus: "draft" } as any);
   }
   await copyReferenceRecordsForApp(app.id, app.companyId ?? null);
+  await publishDraftModel(app.id, draft.access, pageMap, app.createdBy ?? "app-studio");
   await storage.updateCustomApp(app.id, {
     name: draft.name, description: draft.description, icon: draft.icon,
     pageIds: livePageIds, agentIds: draft.agentIds, workflowIds: draft.workflowIds,
@@ -503,6 +507,21 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { kind: { type: "string", enum: ["agent", "workflow", "integration"] }, id: { type: "string" }, confirmed: { type: "boolean" } }, required: ["kind", "id"] },
   },
   {
+    name: "set_access",
+    description: "Propose the app's roles and permissions (send the whole model each time). Admins can change it later in Access Control → Custom Apps; publishing makes it the app's default. roles: the app's own roles (e.g. employee, manager, hr-admin) with name and description; defaultRole: the role for anyone given the app without a role. pages: page key → roles that may open it (leave a page out for everyone). data: collection (or \"*\" for all others) → role → { view: none|own|department|all, create: boolean, edit: none|own|all, delete: none|own|all }; own = records the user created, department = also records created by people in their department. Roles without a rule get view own, create, edit own, no delete. actions: named permissions such as approve-leave: roles that hold them, fields (\"collection.field\") that only those roles may change on existing records (e.g. leaveRequests.status), agents (names) only they may run. Company admins and super-admins always have full access.",
+    input_schema: {
+      type: "object",
+      properties: {
+        roles: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, description: { type: "string" } }, required: ["key", "name"] } },
+        defaultRole: { type: "string" },
+        pages: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
+        data: { type: "object", additionalProperties: { type: "object", additionalProperties: { type: "object", properties: { view: { type: "string", enum: ["none", "own", "department", "all"] }, create: { type: "boolean" }, edit: { type: "string", enum: ["none", "own", "all"] }, delete: { type: "string", enum: ["none", "own", "all"] } } } } },
+        actions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, description: { type: "string" }, roles: { type: "array", items: { type: "string" } }, fields: { type: "array", items: { type: "string" } }, agents: { type: "array", items: { type: "string" } } }, required: ["key", "name", "roles"] } },
+      },
+      required: ["roles"],
+    },
+  },
+  {
     name: "write_app_doc",
     description: "Create or update a document in this app's section of the company playbook (for example Overview, Data model, Runbook: <task>). Company-level documents are read-only for you.",
     input_schema: {
@@ -530,6 +549,7 @@ const STEP_LABELS: Record<string, (i: any) => string> = {
   attach: (i) => `Reused existing ${i.kind}`,
   detach: (i) => `Stopped using a ${i.kind}`,
   write_app_doc: (i) => `Playbook: ${i.title}`,
+  set_access: (i) => `Set roles: ${(Array.isArray(i.roles) ? i.roles : []).map((r: any) => r?.name).filter(Boolean).join(", ")}`,
 };
 
 type TurnCtx = {
@@ -559,6 +579,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
             : { key: p.key, name: p.name, description: p.description, menuIcon: p.menuIcon, kind: "blocks", content: p.content, eventBindings: p.eventBindings }),
           shared: Object.fromEntries(SHARED_FILES.map((f) => [f, draft.shared?.[f] ? `${draft.shared[f]!.length} chars` : "(not written)"])),
           uses: await describeDraft(draft),
+          access: draft.access ?? "(no roles yet: everyone with the app can do everything)",
           previewData: await collectionSummary(app.id, "draft"),
         },
       };
@@ -739,6 +760,14 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       return { result: "detached" };
     }
 
+    case "set_access": {
+      const model = normalizeModel(input, draft.pages.map((p) => p.key));
+      if (!model.roles.length) return { result: "Give at least one role (key and name).", isError: true };
+      draft.access = model;
+      ctx.changed = true;
+      return { result: { saved: model } };
+    }
+
     case "write_app_doc":
       await upsertAppDoc(app.companyId ?? null, app.id, String(input.title), String(input.kind), String(input.body), ctx.userId);
       return { result: "saved to the playbook" };
@@ -794,6 +823,10 @@ THE zyphos RUNTIME (ready before your scripts run; every call returns a Promise)
 - zyphos.toast(message, { variant: "success" | "error" | "info" })
 - zyphos.standalone is true when the app runs on its own (a white-labelled standalone app, no Zyphos menu around it). Then show a "Sign out" item in the user menu of the shell that calls zyphos.signOut(). zyphos.pages lists only the pages this user may open: build navigation from it.
 - zyphos.app.name · zyphos.page (current key) · zyphos.pages ([{ key, name, icon }] for the menu)
+- zyphos.access → { full, roles: [{key, name}], actions: [keys] } and zyphos.can(actionKey) → boolean: the user's app roles and permissions. Use them to hide what the user may not do (Approve buttons, admin sections), but the server enforces the rules anyway: a refused call rejects with a message, so catch it and show it with zyphos.toast.
+
+ROLES AND PERMISSIONS
+Apps used by more than one kind of person (employees, managers, HR) get roles: propose them with set_access once the pages and collections are clear, and update them when you add pages, collections or approval steps. Keep it simple: two to four roles, page limits only where a page is for some roles, data rules that match the work (employees view and edit their own requests; managers view their department and hold the approve action with the status field protected; HR views all). Admins adjust it in Access Control, so explain the roles in a sentence in your reply. Company admins and the builder in the preview have full access; the preview can be viewed as each role.
 Collections exist as soon as something is written to them; name them in camelCase plural (leaveRequests). The preview has its own copy of the data. The live app starts with only reference data.
 
 HOW TO WORK

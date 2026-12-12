@@ -20,7 +20,7 @@ type Guardrails = { confirmDeletes: boolean; maskPersonalData: boolean; reposRea
 type StudioData = {
   app: { id: string; name: string; slug: string; companyId: string | null };
   companyName: string | null;
-  draft: { name: string; description: string; pages: { key: string; name: string; description?: string }[] };
+  draft: { name: string; description: string; pages: { key: string; name: string; description?: string }[]; access?: { roles?: { key: string; name: string }[] } | null };
   uses: { agents: { id: string; name: string; description: string }[]; workflows: { id: string; name: string }[]; integrations: { id: string; name: string }[] };
   current: number;
   published: number | null;
@@ -60,6 +60,7 @@ export default function AppStudioPage({ id }: { id: string }) {
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("checkpoints");
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
+  const [viewAs, setViewAs] = useState<string>("");
   const [pageKey, setPageKey] = useState<string | null>(null);
   const [viewCheckpoint, setViewCheckpoint] = useState<number | null>(null);
   const [previewNonce, setPreviewNonce] = useState(0);
@@ -196,7 +197,9 @@ export default function AppStudioPage({ id }: { id: string }) {
   if (error || !data) return <div className="p-8 text-sm text-destructive">Could not open the app: {(error as Error)?.message}</div>;
 
   const shownCheckpoint = viewCheckpoint ?? data.current;
-  const previewSrc = `/app-preview/${id}?checkpoint=${showWip && streaming ? "wip" : shownCheckpoint}${pageKey ? `&page=${encodeURIComponent(pageKey)}` : ""}`;
+  const appRoles = data?.draft.access?.roles ?? [];
+  const viewAsRole = appRoles.some((r) => r.key === viewAs) ? viewAs : "";
+  const previewSrc = `/app-preview/${id}?checkpoint=${showWip && streaming ? "wip" : shownCheckpoint}${pageKey ? `&page=${encodeURIComponent(pageKey)}` : ""}${viewAsRole ? `&as=${encodeURIComponent(viewAsRole)}` : ""}`;
   const highlighted = activeKey ?? pageKey;
   const isLive = data.published === data.current;
   const busy = !!streaming || data.busy;
@@ -299,6 +302,15 @@ export default function AppStudioPage({ id }: { id: string }) {
               <Badge variant="outline" className="border-amber-300 text-amber-800">Viewing checkpoint {viewCheckpoint}
                 <button className="ml-1 underline" onClick={() => setViewCheckpoint(null)}>back to latest</button>
               </Badge>
+            )}
+            {appRoles.length > 0 && (
+              <Select value={viewAsRole || "__full"} onValueChange={(v) => setViewAs(v === "__full" ? "" : v)}>
+                <SelectTrigger className="h-8 w-[190px] text-xs" aria-label="View the preview as" data-testid="select-view-as"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__full">View as: admin (full access)</SelectItem>
+                  {appRoles.map((r) => <SelectItem key={r.key} value={r.key}>View as: {r.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             )}
             <Button size="icon" variant="ghost" onClick={() => setPreviewNonce((n) => n + 1)} aria-label="Reload preview"><RefreshCw className="h-4 w-4" /></Button>
             <Button size="icon" variant="ghost" asChild aria-label="Open preview in a new tab"><a href={previewSrc} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" /></a></Button>

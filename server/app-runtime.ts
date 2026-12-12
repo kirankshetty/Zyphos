@@ -15,6 +15,7 @@ import { pool } from "./db";
 import { storage } from "./storage";
 import { callAgent } from "./orchestration-runner";
 import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
+import { liveModel, normalizeModel, permsFor, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -23,6 +24,7 @@ type RuntimeDraft = {
   name: string;
   description: string;
   pages: Array<{ key: string; name: string; menuIcon?: string; kind?: string; html?: string; navHidden?: boolean }>;
+  access?: any;
   shared?: Partial<Record<SharedFile, string>>;
   agentIds: string[];
 };
@@ -186,14 +188,75 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       res.status(404).json({ message: "App not found" });
       return null;
     }
-    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live" };
+    // Roles and permissions inside the app (server/app-rbac.ts). Super-admins and company admins
+    // have full access; in the preview a builder can "view as" one of the draft's roles.
+    let model: AccessModel = EMPTY_MODEL;
+    let full = true;
+    let roles: string[] | null = null;
+    const viewAs = env === "draft" && typeof req.query.as === "string" && req.query.as ? String(req.query.as) : null;
+    if (env === "draft") {
+      // The builder has full access; the draft (a large snapshot) is read only to view as a role.
+      if (viewAs) {
+        model = normalizeModel((await deps.latestDraft(appRow.id))?.access);
+        full = false;
+        roles = [viewAs];
+      }
+    } else {
+      model = await liveModel(appRow.id, dataCompanyId);
+      full = !model.roles.length || !!superAdmin || (!!companyId && (await isCompanyAdmin(userId)));
+      if (!full && companyId) roles = await assignedAppRoles(userId, companyId, appRow.id);
+    }
+    const perms: Perms = permsFor(model, roles, full);
+    let dept: string | null | undefined;
+    const department = async () => {
+      if (dept !== undefined) return dept;
+      const email = superAdmin ? superAdmin.email : (await storage.getPlatformUser(userId))?.emailId ?? null;
+      return (dept = await departmentOf(email, dataCompanyId));
+    };
+    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live", model, perms, department };
+  }
+
+  type Ctx = NonNullable<Awaited<ReturnType<typeof context>>>;
+  class Denied extends Error {}
+  /** SQL condition limiting records to what the user may reach ("own", "department", "all").
+   *  Seeing (forView) also includes the collection's reference records (leave types, holidays …). */
+  async function scopeSql(ctx: Ctx, scope: string, params: any[], forView = false): Promise<string> {
+    if (scope === "all") return "";
+    const ref = forView ? " OR reference" : "";
+    params.push(ctx.userId);
+    const own = `created_by = $${params.length}`;
+    if (scope === "department") {
+      const d = await ctx.department();
+      if (d) {
+        params.push(d);
+        return ` AND (${own} OR owner_department = $${params.length}${ref})`;
+      }
+    }
+    return ` AND (${own}${ref})`;
+  }
+  /** Changing or deleting never reaches further than seeing: "all" is capped at the view scope. */
+  function reachScope(reach: string, view: string): string {
+    if (reach !== "all") return reach;
+    return view === "all" || view === "department" ? view : "own";
+  }
+  function deny(message: string): never {
+    throw new Denied(message);
+  }
+  /** Fields of existing records that only some roles may change (an action's protected fields). */
+  function checkProtected(ctx: Ctx, collection: string, fields: string[]) {
+    for (const f of fields) {
+      const guards = ctx.perms.protectedBy(collection, f);
+      if (guards.length && !guards.some((a) => ctx.perms.can(a.key))) deny(`Your role can't change "${f}" (needs: ${guards.map((a) => a.name).join(" or ")}).`);
+    }
   }
 
   const handle = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => {
     try {
       await fn(req, res);
     } catch (err: any) {
-      if (!res.headersSent) res.status(400).json({ message: err?.message || String(err) });
+      if (res.headersSent) return;
+      if (err instanceof Denied) return res.status(403).json({ message: err.message });
+      res.status(400).json({ message: err?.message || String(err) });
     }
   };
 
@@ -231,6 +294,23 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     res.json({ user, employee, company: company ? { id: company.id, name: company.orgName } : null, env: ctx.env });
   }));
 
+  // The user's roles and permissions in the app, for zyphos.access / zyphos.can() and page lists.
+  app.get("/api/app-runtime/:appId/:env/access", requireAdmin, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    let pages: string[];
+    if (ctx.env === "draft") {
+      pages = ((await deps.latestDraft(ctx.appRow.id))?.pages ?? []).map((p) => p.key).filter((k) => ctx.perms.canPage(k));
+    } else {
+      // Live pages are rules by page id; the app's frame works with page keys (App Studio's page_map).
+      const [state] = await q(`SELECT page_map FROM app_builder_state WHERE app_id = $1`, [ctx.appRow.id]);
+      const live = new Set((ctx.appRow.pageIds as string[]) ?? []);
+      pages = Object.entries((state?.page_map ?? {}) as Record<string, string>)
+        .filter(([, id]) => live.has(id) && ctx.perms.canPage(id)).map(([key]) => key);
+    }
+    res.json({ ...ctx.perms.summary(), appRoles: ctx.model.roles, pages });
+  }));
+
   // List: ?limit=&order=asc|desc&mine=1&where={"status":"Pending"} (equality on fields)
   app.get("/api/app-runtime/:appId/:env/records/:collection", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
@@ -239,7 +319,9 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), MAX_LIST);
     const order = req.query.order === "asc" ? "ASC" : "DESC";
     const params: any[] = [ctx.appRow.id, ctx.env, c, ctx.dataCompanyId];
-    let where = "";
+    const view = ctx.perms.data(c).view;
+    if (view === "none") deny(`Your role can't see ${c}.`);
+    let where = await scopeSql(ctx, view, params, true);
     if (req.query.where) {
       const filter = JSON.parse(String(req.query.where));
       if (filter && typeof filter === "object" && !Array.isArray(filter)) {
@@ -263,9 +345,14 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.get("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
+    const c = validCollection(String(req.params.collection));
+    const view = ctx.perms.data(c).view;
+    if (view === "none") deny(`Your role can't see ${c}.`);
+    const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), ctx.dataCompanyId];
+    const scope = await scopeSql(ctx, view, params, true);
     const [row] = await q(
-      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), ctx.dataCompanyId],
+      `SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope}`,
+      params,
     );
     if (!row) return res.status(404).json({ message: "Record not found" });
     res.json(flatten(row));
@@ -274,9 +361,11 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.post("/api/app-runtime/:appId/:env/records/:collection", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
+    const c = validCollection(String(req.params.collection));
+    if (!ctx.perms.data(c).create) deny(`Your role can't add ${c}.`);
     const [row] = await q(
-      `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, validCollection(String(req.params.collection)), JSON.stringify(cleanData(req.body)), ctx.userId],
+      `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by, owner_department) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(cleanData(req.body)), ctx.userId, await ctx.department()],
     );
     res.json(flatten(row));
   }));
@@ -285,10 +374,17 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.patch("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
+    const c = validCollection(String(req.params.collection));
+    const edit = ctx.perms.data(c).edit;
+    if (edit === "none") deny(`Your role can't change ${c}.`);
+    const changes = cleanData(req.body);
+    checkProtected(ctx, c, Object.keys(changes));
+    const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), JSON.stringify(changes), ctx.dataCompanyId];
+    const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
     const [row] = await q(
       `UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
-        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6 RETURNING *`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), JSON.stringify(cleanData(req.body)), ctx.dataCompanyId],
+        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope} RETURNING *`,
+      params,
     );
     if (!row) return res.status(404).json({ message: "Record not found" });
     res.json(flatten(row));
@@ -297,9 +393,14 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.delete("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
+    const c = validCollection(String(req.params.collection));
+    const del = ctx.perms.data(c).delete;
+    if (del === "none") deny(`Your role can't delete ${c}.`);
+    const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), ctx.dataCompanyId];
+    const scope = await scopeSql(ctx, reachScope(del, ctx.perms.data(c).view), params);
     const rows = await q(
-      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5 RETURNING id`,
-      [ctx.appRow.id, ctx.env, validCollection(String(req.params.collection)), String(req.params.id), ctx.dataCompanyId],
+      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope} RETURNING id`,
+      params,
     );
     res.json({ deleted: rows.length });
   }));
@@ -315,6 +416,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const agents = (await Promise.all(agentIds.map((id) => storage.getAiAgent(id)))).filter(Boolean) as any[];
     const agent = agents.find((a) => a.id === wanted || a.name === wanted || a.name.replace(/_Agent$/, "") === wanted);
     if (!agent) return res.status(404).json({ message: `This app has no agent "${wanted}"` });
+    if (!ctx.perms.agentAllowed(agent.name)) deny(`Your role can't use ${agent.name.replace(/_Agent$/, "")}.`);
     const input = req.body?.input;
     const prompt = typeof input === "string" ? input : JSON.stringify(input ?? {});
     if (prompt.length > 50_000) return res.status(400).json({ message: "Input too large" });

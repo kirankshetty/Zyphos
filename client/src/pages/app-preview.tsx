@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
 import PageRenderer from "@/pages/page-renderer";
-import { AppFrame } from "@/components/app-frame";
+import { AppFrame, useAppAccess } from "@/components/app-frame";
 import type { CustomPage } from "@shared/schema";
 
 type PreviewPage = CustomPage & { key: string };
@@ -15,6 +15,8 @@ export default function AppPreviewPage({ id }: { id: string }) {
   const [, setLocation] = useLocation();
   const checkpoint = params.get("checkpoint");
   const pageKey = params.get("page");
+  const viewAs = params.get("as");
+  const access = useAppAccess(id, "draft", viewAs);
   let pageParams: Record<string, string> = {};
   try { pageParams = JSON.parse(params.get("params") || "{}"); } catch { /* ignore */ }
 
@@ -46,6 +48,13 @@ export default function AppPreviewPage({ id }: { id: string }) {
     );
   }
   const html = page.content as any;
+  if (html?.kind === "html" && viewAs && access.data && !access.data.full && !access.data.pages.includes(page.key)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background p-8 text-center text-sm text-muted-foreground" data-testid="text-preview-no-access">
+        The role "{access.data.roles.map((r) => r.name).join(", ") || viewAs}" can't open the {page.name} page.
+      </div>
+    );
+  }
   if (html?.kind === "html") {
     return (
       <div className="h-screen w-full" data-testid="app-preview">
@@ -53,6 +62,7 @@ export default function AppPreviewPage({ id }: { id: string }) {
           key={`${data.checkpoint}-${page.key}-${params.get("params") ?? ""}`}
           appId={id}
           env="draft"
+          viewAs={viewAs}
           document={html.document}
           params={pageParams}
           title={page.name}
@@ -61,6 +71,7 @@ export default function AppPreviewPage({ id }: { id: string }) {
             if (checkpoint) qs.set("checkpoint", checkpoint);
             qs.set("page", key);
             if (Object.keys(p).length) qs.set("params", JSON.stringify(p));
+            if (viewAs) qs.set("as", viewAs);
             setLocation(`/app-preview/${id}?${qs}`);
             tellStudio({ type: "page", page: key });
           }}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 
 // Runs a page that Claude wrote in App Studio (see server/app-runtime.ts).
@@ -21,11 +22,25 @@ type Props = {
   allowedPages?: string[];
   /** Standalone apps: zyphos.signOut() signs the user out. */
   onSignOut?: () => void;
+  /** App Studio preview: act as one of the app's roles (key). */
+  viewAs?: string | null;
 };
 
-function bridgeScript(params: Record<string, string>, allowedPages?: string[], standalone?: boolean): string {
+/** The user's roles and permissions in the app (server/app-rbac.ts). */
+export type AppAccess = { full: boolean; roles: { key: string; name: string }[]; actions: string[]; pages: string[]; appRoles: { key: string; name: string }[] };
+
+export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: string | null) {
+  return useQuery<AppAccess>({
+    queryKey: ["app-access", appId, env, viewAs ?? ""],
+    queryFn: () => http("GET", `/api/app-runtime/${encodeURIComponent(appId)}/${env}/access${viewAs ? `?as=${encodeURIComponent(viewAs)}` : ""}`),
+    staleTime: 30_000,
+  });
+}
+
+function bridgeScript(params: Record<string, string>, allowedPages: string[] | undefined, standalone: boolean, access: AppAccess): string {
   const p = JSON.stringify(params).replace(/</g, "\\u003c");
   const allowed = JSON.stringify(allowedPages ?? null).replace(/</g, "\\u003c");
+  const acc = JSON.stringify({ full: access.full, roles: access.roles, actions: access.actions }).replace(/</g, "\\u003c");
   return `<script>(function () {
   var seq = 0, pending = {};
   function call(method, args) {
@@ -74,7 +89,9 @@ function bridgeScript(params: Record<string, string>, allowedPages?: string[], s
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
     standalone: ${standalone ? "true" : "false"},
-    signOut: function () { return call("signOut"); }
+    signOut: function () { return call("signOut"); },
+    access: ${acc},
+    can: function (action) { return window.zyphos.access.full || window.zyphos.access.actions.indexOf(String(action)) >= 0; }
   };
   function report(msg) {
     msg = String(msg || "");
@@ -99,25 +116,36 @@ async function http(method: string, url: string, body?: unknown) {
   return data;
 }
 
-export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title, allowedPages, onSignOut }: Props) {
+const NO_ACCESS: AppAccess = { full: false, roles: [], actions: [], pages: [], appRoles: [] };
+
+export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title, allowedPages: assigned, onSignOut, viewAs }: Props) {
   const ref = useRef<HTMLIFrameElement>(null);
   const { toast } = useToast();
+  const accessQuery = useAppAccess(appId, env, viewAs);
+  const access = accessQuery.data ?? (accessQuery.isError ? NO_ACCESS : null);
+  // Pages the user may open: their app roles' pages, within the pages assigned to them.
+  const allowedPages = useMemo(() => {
+    if (!access || access.full) return assigned;
+    return assigned ? assigned.filter((k) => access.pages.includes(k)) : access.pages;
+  }, [access, (assigned ?? []).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const paramsKey = JSON.stringify(params);
   const srcDoc = useMemo(
-    () => doc.replace("<!--ZYPHOS_RUNTIME-->", () => bridgeScript(params, allowedPages, !!onSignOut)),
+    () => (access ? doc.replace("<!--ZYPHOS_RUNTIME-->", () => bridgeScript(params, allowedPages, !!onSignOut, access)) : ""),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc, paramsKey, (allowedPages ?? []).join(",")],
+    [doc, paramsKey, (allowedPages ?? []).join(","), access],
   );
   const handlers = useRef({ onNavigate, onError, onSignOut, allowedPages });
   handlers.current = { onNavigate, onError, onSignOut, allowedPages };
 
   useEffect(() => {
     const base = `/api/app-runtime/${encodeURIComponent(appId)}/${env}`;
+    const as = viewAs ? `as=${encodeURIComponent(viewAs)}` : "";
+    const withAs = (url: string) => (as ? `${url}${url.includes("?") ? "&" : "?"}${as}` : url);
     const col = (c: unknown) => `${base}/records/${encodeURIComponent(String(c))}`;
 
     async function run(method: string, args: any[]): Promise<unknown> {
       switch (method) {
-        case "me": return http("GET", `${base}/me`);
+        case "me": return http("GET", withAs(`${base}/me`));
         case "data.list": {
           const [c, o = {}] = args;
           const qs = new URLSearchParams();
@@ -125,13 +153,13 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
           if (o.order) qs.set("order", String(o.order));
           if (o.mine) qs.set("mine", "1");
           if (o.where && typeof o.where === "object") qs.set("where", JSON.stringify(o.where));
-          return http("GET", `${col(c)}?${qs}`);
+          return http("GET", withAs(`${col(c)}?${qs}`));
         }
-        case "data.get": return http("GET", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`);
-        case "data.create": return http("POST", col(args[0]), args[1] ?? {});
-        case "data.update": return http("PATCH", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`, args[2] ?? {});
-        case "data.remove": return http("DELETE", `${col(args[0])}/${encodeURIComponent(String(args[1]))}`);
-        case "agent": return http("POST", `${base}/agents/${encodeURIComponent(String(args[0]))}/run`, { input: args[1] });
+        case "data.get": return http("GET", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`));
+        case "data.create": return http("POST", withAs(col(args[0])), args[1] ?? {});
+        case "data.update": return http("PATCH", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`), args[2] ?? {});
+        case "data.remove": return http("DELETE", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`));
+        case "agent": return http("POST", withAs(`${base}/agents/${encodeURIComponent(String(args[0]))}/run`), { input: args[1] });
         case "navigate": {
           const p: Record<string, string> = {};
           for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);
@@ -172,8 +200,9 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [appId, env, toast]);
+  }, [appId, env, toast, viewAs]);
 
+  if (!access) return <div className={className ?? "w-full h-full bg-white"} data-testid="app-frame-loading" />;
   return (
     <iframe
       ref={ref}

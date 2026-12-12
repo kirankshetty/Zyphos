@@ -10,6 +10,7 @@ import { generalApiLimiter } from "./rate-limit";
 import { runSelfHealingMigration } from "./self-healing-migration";
 import { runAppStudioMigration } from "./app-studio";
 import { runAppAccessMigration } from "./app-access";
+import { runAppRbacMigration } from "./app-rbac";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
 const app = express();
@@ -72,6 +73,7 @@ app.use((req, res, next) => {
   await runSelfHealingMigration();
   await runAppStudioMigration();
   await runAppAccessMigration();
+  await runAppRbacMigration();
 
   await registerRoutes(httpServer, app);
 

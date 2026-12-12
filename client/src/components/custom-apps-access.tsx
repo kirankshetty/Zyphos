@@ -16,13 +16,14 @@ import { Link } from "wouter";
 import { Textarea } from "@/components/ui/textarea";
 import { StandaloneSignIn } from "@/components/standalone-sign-in";
 import { Sparkles, Upload, Shuffle, ImageIcon, Link2, Ban } from "lucide-react";
+import { AppRolesEditor, AppRolesPicker, type AppAccessInfo } from "@/components/app-roles-editor";
 
 // Access Control → Custom Apps: who gets each app, which pages, and how (inside Zyphos, or as a
 // standalone white-labelled app). Super-admins choose a company and can give it platform apps;
 // company admins manage their own company's apps. Server: server/app-access.ts.
 
 type Page = { id: string; name: string; slug: string };
-type Assignment = { targetType: "role" | "user"; targetId: string; pageIds: string[] | null; mode: "embedded" | "standalone"; appOnly: boolean };
+type Assignment = { targetType: "role" | "user"; targetId: string; pageIds: string[] | null; mode: "embedded" | "standalone"; appOnly: boolean; appRoles: string[] };
 type HeroSource = "ai" | "upload" | "link" | "pattern" | "none";
 type Standalone = {
   enabled: boolean; pathSlug: string; title: string | null; logoUrl: string | null; primaryColor: string | null; poweredBy: boolean; domain: string | null; url: string | null;
@@ -31,6 +32,7 @@ type Standalone = {
 type AppInfo = {
   id: string; name: string; description?: string; platform: boolean; studio: boolean;
   pages: Page[]; assignments: Assignment[]; standalone: Standalone | null; suggestedSlug: string;
+  access: AppAccessInfo;
 };
 type CompanyData = {
   company: { id: string; name: string; shortCode: string | null; logoUrl: string | null };
@@ -272,11 +274,13 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
     const list = targetType === "role" ? data.roles : data.users;
     const free = list.find((x) => !used.has(`${targetType}:${x.id}`));
     if (!free) return toast({ title: targetType === "role" ? "Every role is already listed" : "Every user is already listed" });
-    setRows([...rows, { targetType, targetId: free.id, pageIds: null, mode: "embedded", appOnly: false }]);
+    setRows([...rows, { targetType, targetId: free.id, pageIds: null, mode: "embedded", appOnly: false, appRoles: [] }]);
   };
   const update = (i: number, patch: Partial<Assignment>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const hasStandaloneRows = rows.some((r) => r.mode === "standalone");
   const prefix = `${window.location.origin}/${data.company.shortCode ?? "<company>"}/`;
+  const appRoles = app.access.model.roles;
+  const cols = appRoles.length ? "md:grid-cols-[1.3fr_1.1fr_1.1fr_1fr_auto_auto]" : "md:grid-cols-[1.3fr_1.2fr_1fr_auto_auto]";
 
   return (
     <Card data-testid={`card-app-access-${app.id}`}>
@@ -314,13 +318,13 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
             <p className="text-xs text-muted-foreground border rounded-md p-3">Nobody yet. Company administrators always see the company's apps inside Zyphos.</p>
           ) : (
             <div className="border rounded-md divide-y">
-              <div className="hidden md:grid grid-cols-[1.3fr_1.2fr_1fr_auto_auto] gap-2 px-3 py-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-                <span>Role or user</span><span>Pages</span><span>How they get it</span><span>App only</span><span />
+              <div className={`hidden md:grid ${cols} gap-2 px-3 py-1.5 text-[11px] uppercase tracking-wide text-muted-foreground`}>
+                <span>Role or user</span>{appRoles.length > 0 && <span>App role</span>}<span>Pages</span><span>How they get it</span><span>App only</span><span />
               </div>
               {rows.map((r, i) => {
                 const list = r.targetType === "role" ? data.roles : data.users;
                 return (
-                  <div key={i} className="grid md:grid-cols-[1.3fr_1.2fr_1fr_auto_auto] gap-2 px-3 py-2 items-center" data-testid={`row-assignment-${app.id}-${i}`}>
+                  <div key={i} className={`grid ${cols} gap-2 px-3 py-2 items-center`} data-testid={`row-assignment-${app.id}-${i}`}>
                     <Select value={r.targetId} onValueChange={(v) => update(i, { targetId: v })}>
                       <SelectTrigger className="h-8 justify-start gap-1.5 [&>span]:flex-1 [&>span]:text-left" title={r.targetType === "role" ? "Role" : "User"}>
                         {r.targetType === "role" ? <Shield className="h-3 w-3 shrink-0 text-muted-foreground" /> : <User className="h-3 w-3 shrink-0 text-muted-foreground" />}
@@ -332,6 +336,10 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
                         ))}
                       </SelectContent>
                     </Select>
+                    {appRoles.length > 0 && (
+                      <AppRolesPicker roles={appRoles} defaultRole={app.access.model.defaultRole} value={r.appRoles ?? []}
+                        onChange={(v) => update(i, { appRoles: v })} testId={`app-roles-${app.id}-${i}`} />
+                    )}
                     <PagesPicker pages={app.pages} value={r.pageIds} onChange={(v) => update(i, { pageIds: v })} testId={`pages-${app.id}-${i}`} />
                     <Select value={r.mode} onValueChange={(v: any) => update(i, { mode: v, appOnly: v === "standalone" ? r.appOnly : false })}>
                       <SelectTrigger className="h-8" data-testid={`select-mode-${app.id}-${i}`}><SelectValue /></SelectTrigger>
@@ -359,6 +367,8 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
             </Button>
           </div>
         </div>
+
+        <AppRolesEditor appId={app.id} appName={app.name} pages={app.pages} access={app.access} companyParam={companyParam} companyId={data.company.id} />
 
         {/* Standalone, white-labelled */}
         <div className="space-y-3 border-t pt-4">
