@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { StandaloneSignIn } from "@/components/standalone-sign-in";
 import { Sparkles, Upload, Shuffle, ImageIcon, Link2, Ban } from "lucide-react";
 import { AppRolesEditor, AppRolesPicker, type AppAccessInfo } from "@/components/app-roles-editor";
+import { AppEmailEditor } from "@/components/app-email-editor";
 
 // Access Control → Custom Apps: who gets each app, which pages, and how (inside Zyphos, or as a
 // standalone white-labelled app). Super-admins choose a company and can give it platform apps;
@@ -369,6 +370,8 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
         </div>
 
         <AppRolesEditor appId={app.id} appName={app.name} pages={app.pages} access={app.access} companyParam={companyParam} companyId={data.company.id} />
+
+        <AppEmailEditor appId={app.id} appName={app.name} collections={app.access.collections} companyId={data.company.id} />
 
         {/* Standalone, white-labelled */}
         <div className="space-y-3 border-t pt-4">

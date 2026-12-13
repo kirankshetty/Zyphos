@@ -22,6 +22,7 @@ import { pool } from "./db";
 import { storage } from "./storage";
 import { UPLOADS_DIR } from "./uploads";
 import { aiApiLimiter } from "./rate-limit";
+import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
 
 type Deps = {
   requireAdmin: (req: Request, res: Response, next: NextFunction) => any;
@@ -371,6 +372,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
           hasDefault: !!defaultModel,
           collections,
           agents: ((await Promise.all(((a.agentIds as string[]) ?? []).map((id) => storage.getAiAgent(id)))).filter(Boolean) as any[]).map((g) => g.name),
+          integrations: ((await Promise.all(((a.integrationIds as string[]) ?? []).map((id) => storage.getIntegration(id)))).filter(Boolean) as any[]).map((g) => g.name),
         },
       });
     }
@@ -466,6 +468,58 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const m = await managedCompany(req);
     const appRow = await appForCompany(String(req.params.appId), m.companyId);
     await deleteCompanyModel(appRow.id, m.companyId);
+    res.json({ reset: true });
+  }));
+
+  // Email from the app (server/app-email.ts): sender account and limits, email rules, recent sends.
+  app.get("/api/app-access/apps/:appId/email", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const accounts = (await storage.getEmailConfigs(m.companyId)).filter((c) => c.companyId === m.companyId)
+      .map((c) => ({ id: c.id, name: c.name, fromEmail: c.fromEmail, fromName: c.fromName, isDefault: c.isDefault, isActive: c.isActive }));
+    const companyDefault = await pickEmailConfig(m.companyId);
+    const platform = companyDefault ? null : await pickEmailConfig(null);
+    const { defaultRules, companyRules } = await getRuleSets(appRow.id, m.companyId);
+    const model = await liveModel(appRow.id, m.companyId);
+    res.json({
+      settings: await getEmailSettings(appRow.id, m.companyId),
+      accounts,
+      fallback: companyDefault ? { kind: "company", name: companyDefault.name, fromEmail: companyDefault.fromEmail }
+        : platform ? { kind: "platform", name: platform.name, fromEmail: platform.fromEmail } : null,
+      rules: companyRules ?? defaultRules ?? [],
+      customized: !!companyRules,
+      hasDefault: !!defaultRules,
+      roles: model.roles,
+      log: await recentLog(appRow.id, m.companyId),
+    });
+  }));
+
+  app.put("/api/app-access/apps/:appId/email/settings", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    try {
+      res.json({ settings: await saveEmailSettings(appRow.id, m.companyId, req.body?.settings ?? req.body, m.userId) });
+    } catch (err: any) {
+      throw new HttpError(400, err.message);
+    }
+  }));
+
+  app.put("/api/app-access/apps/:appId/email/rules", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const model = await liveModel(appRow.id, m.companyId);
+    const rules = normalizeRules(req.body?.rules, model.roles.length ? model.roles.map((r) => r.key) : undefined);
+    const sent = Array.isArray(req.body?.rules) ? req.body.rules.length : 0;
+    if (rules.length < sent) throw new HttpError(400, "Each rule needs a name, a collection, a subject and at least one valid recipient");
+    await saveRules(appRow.id, m.companyId, rules, m.userId);
+    res.json({ rules });
+  }));
+
+  // Go back to the app's default email rules (from App Studio).
+  app.delete("/api/app-access/apps/:appId/email/rules", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    await deleteCompanyRules(appRow.id, m.companyId);
     res.json({ reset: true });
   }));
 

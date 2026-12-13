@@ -890,6 +890,7 @@ export const customApps = pgTable("custom_apps", {
   agentIds: text("agent_ids").array().default([]),
   workflowIds: text("workflow_ids").array().default([]),
   pageIds: text("page_ids").array().default([]),
+  integrationIds: text("integration_ids").array().default([]), // added at startup (runAppEmailMigration)
   accessibleTo: text("accessible_to").array().default([]),
   status: text("status").default("active"),
   createdBy: varchar("created_by"),

@@ -49,6 +49,8 @@ import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
 import { createAiClient, AI_STANDARD, AI_ADVANCED, aiCompanyContext, registerAiModelRoutes } from "./ai-models";
+import { pickEmailConfig, transportFor } from "./app-email";
+import { maskStoredSecrets, mergeSecrets } from "./secret-box";
 
 const AI_CALL_TIMEOUT_MS = 45_000;
 
@@ -842,11 +844,11 @@ export async function registerRoutes(
           // Fire-and-forget: notify super-admins about the duplicate company registration attempt
           (async () => {
             try {
-              const configs = await storage.getEmailConfigs();
-              if (!configs.length) return;
-              const cfg = configs[0];
+              // Platform notice: the platform's own email account, never a company's.
+              const cfg = await pickEmailConfig(null);
+              if (!cfg) return;
               const appUrl = `${req.protocol}://${req.get("host")}`;
-              const transporter = createMailTransport({ host: cfg.host, port: cfg.port, secure: cfg.encryption === "ssl", auth: { user: cfg.username, pass: cfg.password } });
+              const transporter = transportFor(cfg);
               // Find all super-admin users
               const adminUsers = await db.select().from(users).where(eq(users.role, "super-admin"));
               const toEmails = adminUsers.map((u) => u.email).join(", ");
@@ -1796,18 +1798,13 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       if (status === "approved" && reg?.email) {
         (async () => {
           try {
-            const configs = await storage.getEmailConfigs();
-            if (!configs.length) return;
-            const cfg = configs[0];
+            // Platform notice: the platform's own email account, never a company's.
+            const cfg = await pickEmailConfig(null);
+            if (!cfg) return;
             const appUrl = `${req.protocol}://${req.get("host")}`;
             const setupLink = `${appUrl}/setup-password?token=${(reg as any).setupToken || ""}`;
             const companyLoginUrl = reg.shortCode ? `${appUrl}/${reg.shortCode}` : null;
-            const transporter = createMailTransport({
-              host: cfg.host,
-              port: cfg.port,
-              secure: cfg.encryption === "ssl",
-              auth: { user: cfg.username, pass: cfg.password },
-            });
+            const transporter = transportFor(cfg);
             await transporter.sendMail({
               from: `"${cfg.fromName}" <${cfg.fromEmail}>`,
               to: reg.email,
@@ -4142,7 +4139,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
   // App Studio: chat-driven builder with live preview, checkpoints, playbook and guardrails
   registerAppStudioRoutes(app, {
     requireAdmin, getSessionCompanyId, deductCredits,
-    normalizePageContent, normalizePageEventBindings, buildPageSystemPrompt,
+    normalizePageContent, normalizePageEventBindings, buildPageSystemPrompt, executeIntegration,
   });
   // Who can use which Custom App (Access Control → Custom Apps), standalone white-labelled apps
   registerAppAccessRoutes(app, { requireAdmin, getSessionCompanyId, getPlatformUserPermissions });
@@ -6973,8 +6970,17 @@ Provide a consolidated summary with key findings, recommendations, and any items
     res.json(safe);
   });
 
-  app.get("/api/email-configs/:id", requireAdmin, async (req, res) => {
+  // A company admin may only reach their own company's accounts; super-admins reach all.
+  async function ownEmailConfig(req: Request) {
     const config = await storage.getEmailConfig(req.params.id);
+    if (!config) return undefined;
+    const companyId = await getSessionCompanyId(req);
+    if (companyId && config.companyId !== companyId) return undefined;
+    return config;
+  }
+
+  app.get("/api/email-configs/:id", requireAdmin, async (req, res) => {
+    const config = await ownEmailConfig(req);
     if (!config) return res.status(404).json({ message: "Email config not found" });
     res.json({ ...config, password: "••••••••" });
   });
@@ -6988,7 +6994,8 @@ Provide a consolidated summary with key findings, recommendations, and any items
   });
 
   app.patch("/api/email-configs/:id", requireAdmin, async (req, res) => {
-    const { password, ...rest } = req.body;
+    if (!(await ownEmailConfig(req))) return res.status(404).json({ message: "Email config not found" });
+    const { password, companyId: _ignored, ...rest } = req.body;
     const updateData: any = { ...rest };
     if (password && password !== "••••••••") {
       updateData.password = password;
@@ -7001,22 +7008,18 @@ Provide a consolidated summary with key findings, recommendations, and any items
   });
 
   app.delete("/api/email-configs/:id", requireAdmin, async (req, res) => {
+    if (!(await ownEmailConfig(req))) return res.status(404).json({ message: "Email config not found" });
     await storage.deleteEmailConfig(req.params.id);
     res.json({ message: "Deleted" });
   });
 
   app.post("/api/email-configs/:id/test", requireAdmin, async (req, res) => {
-    const config = await storage.getEmailConfig(req.params.id);
+    const config = await ownEmailConfig(req);
     if (!config) return res.status(404).json({ message: "Email config not found" });
     const { testEmail } = req.body;
     if (!testEmail) return res.status(400).json({ message: "Test email address is required" });
     try {
-      const transporter = createMailTransport({
-        host: config.host,
-        port: config.port,
-        secure: config.encryption === "ssl",
-        auth: { user: config.username, pass: config.password },
-      });
+      const transporter = transportFor(config);
       await transporter.verify();
       await transporter.sendMail({
         from: `"${config.fromName}" <${config.fromEmail}>`,
@@ -9175,17 +9178,27 @@ Rules:
     try {
       const companyId = await getSessionCompanyId(req);
       const list = await storage.getIntegrations(companyId);
-      res.json(list);
+      // Stored keys and tokens never go to the browser; an edit that sends the mask back keeps them.
+      res.json(list.map((i) => ({ ...i, authConfig: i.authConfig ? maskStoredSecrets(i.authConfig) : null })));
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });
 
+  // A company admin may only reach their own company's integrations; super-admins reach all.
+  async function ownIntegration(req: Request) {
+    const item = await storage.getIntegration(req.params.id);
+    if (!item) return undefined;
+    const companyId = await getSessionCompanyId(req);
+    if (companyId && item.companyId !== companyId) return undefined;
+    return item;
+  }
+
   app.get("/api/integrations/:id", requireAdmin, async (req, res) => {
     try {
-      const item = await storage.getIntegration(req.params.id);
+      const item = await ownIntegration(req);
       if (!item) return res.status(404).json({ message: "Integration not found" });
-      const safeItem = { ...item, authConfig: item.authConfig ? maskSecrets(item.authConfig as any) : null };
+      const safeItem = { ...item, authConfig: item.authConfig ? maskStoredSecrets(item.authConfig as any) : null };
       res.json(safeItem);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -9219,9 +9232,13 @@ Rules:
 
   app.patch("/api/integrations/:id", requireAdmin, async (req, res) => {
     try {
-      const updated = await storage.updateIntegration(req.params.id, req.body);
+      const current = await ownIntegration(req);
+      if (!current) return res.status(404).json({ message: "Integration not found" });
+      const { id: _id, companyId: _company, createdBy: _by, ...changes } = req.body ?? {};
+      if (changes.authConfig !== undefined) changes.authConfig = mergeSecrets(changes.authConfig, current.authConfig);
+      const updated = await storage.updateIntegration(req.params.id, changes);
       if (!updated) return res.status(404).json({ message: "Integration not found" });
-      res.json(updated);
+      res.json({ ...updated, authConfig: updated.authConfig ? maskStoredSecrets(updated.authConfig) : null });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -9229,6 +9246,7 @@ Rules:
 
   app.delete("/api/integrations/:id", requireAdmin, async (req, res) => {
     try {
+      if (!(await ownIntegration(req))) return res.status(404).json({ message: "Integration not found" });
       await storage.deleteIntegration(req.params.id);
       res.json({ success: true });
     } catch (err: any) {
@@ -9239,7 +9257,7 @@ Rules:
   // Execute / Test an integration (proxy call)
   app.post("/api/integrations/:id/execute", requireAdmin, async (req, res) => {
     try {
-      const integration = await storage.getIntegration(req.params.id);
+      const integration = await ownIntegration(req);
       if (!integration) return res.status(404).json({ message: "Integration not found" });
       const result = await executeIntegration(integration, req.body?.variables || {}, req.body?.overridePayload);
       await storage.createIntegrationLog({
@@ -9338,8 +9356,18 @@ Rules:
   // Test without saving — ad-hoc call
   app.post("/api/integrations/test", requireAdmin, async (req, res) => {
     try {
-      const { baseUrl, endpoint, method, headers, authType, authConfig, payload, queryParams } = req.body;
+      const { baseUrl, endpoint, method, headers, authType, payload, queryParams, integrationId } = req.body;
+      let { authConfig } = req.body;
       if (!baseUrl || !endpoint) return res.status(400).json({ message: "baseUrl and endpoint required" });
+      // Testing a saved integration from its edit form: masked secrets mean "the stored ones".
+      if (integrationId) {
+        const stored = await storage.getIntegration(String(integrationId));
+        const companyId = await getSessionCompanyId(req);
+        if (stored && (!companyId || stored.companyId === companyId)) {
+          // No credentials typed in: test with the stored ones.
+          authConfig = authConfig && Object.keys(authConfig).length ? mergeSecrets(authConfig, stored.authConfig) : stored.authConfig;
+        }
+      }
       const fakeIntegration = { baseUrl, endpoint, method: method || "GET", headers, authType: authType || "none", authConfig, queryParams } as any;
       const result = await executeIntegration(fakeIntegration, {}, payload);
       res.json(result);
@@ -11981,17 +12009,12 @@ Return ONLY raw JSON, no markdown:
     return new Date(now.getTime() + 7 * 86_400_000); // weekly default
   }
 
-  async function sendInsightReportEmail(recipients: string[], name: string, record: any) {
+  async function sendInsightReportEmail(recipients: string[], name: string, record: any, companyId: string | null) {
     try {
-      const configs = await storage.getEmailConfigs();
-      if (!configs.length) { console.log("[insight-scheduler] no email config found, skipping send"); return; }
-      const cfg = configs[0];
-      const transporter = createMailTransport({
-        host: cfg.host,
-        port: cfg.port || 587,
-        secure: cfg.secure ?? false,
-        auth: { user: cfg.username, pass: cfg.password },
-      });
+      // The company's own email account, else the platform's (never another company's).
+      const cfg = (await pickEmailConfig(companyId)) ?? (await pickEmailConfig(null));
+      if (!cfg) { console.log("[insight-scheduler] no email account found, skipping send"); return; }
+      const transporter = transportFor(cfg);
       const cards: any[] = (record.resultCards as any[]) || [];
       const analysis = (record.resultData as any)?.analysis || {};
       const tableData: any[] = analysis.tableData || [];
@@ -12085,7 +12108,7 @@ Return ONLY raw JSON, no markdown:
         if (!sched.recipients || !(sched.recipients as string[]).length) continue;
         const record = await storage.getDataInsightQueryById(sched.queryId);
         if (record) {
-          await sendInsightReportEmail(sched.recipients as string[], sched.name, record);
+          await sendInsightReportEmail(sched.recipients as string[], sched.name, record, (sched as any).companyId ?? null);
         }
         const nextRunAt = computeNextRunAt(sched.frequency);
         await storage.updateInsightReportSchedule(sched.id, { lastRunAt: new Date() as any, nextRunAt } as any);

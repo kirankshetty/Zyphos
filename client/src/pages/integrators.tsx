@@ -1633,6 +1633,8 @@ function ApiTesterView({ preloaded }: { preloaded: Integration | null }) {
       const activeParams = testerParams.filter(p => p.enabled && p.key);
       const res = await apiRequest("POST", "/api/integrations/test", {
         baseUrl, endpoint, method, authType,
+        // A saved integration without a typed-in token is tested with its stored credentials.
+        ...(preloaded?.id && !bearerToken ? { integrationId: preloaded.id } : {}),
         headers: parsedHeaders,
         payload: parsedPayload,
         queryParams: activeParams.length ? activeParams : undefined,

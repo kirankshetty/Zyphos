@@ -20,6 +20,7 @@ import { storage } from "./storage";
 import { createAnthropicClient } from "./anthropic-client";
 import { copyReferenceRecordsForApp } from "./app-access";
 import { normalizeModel, publishDraftModel } from "./app-rbac";
+import { normalizeRules, publishDraftRules } from "./app-email";
 import { APP_BUILDER_MODEL, isAiQuotaError, aiErrorMessage } from "./app-builder-ai";
 import {
   SHARED_FILES, type SharedFile, composeDocument, runAppRuntimeMigration, registerAppRuntimeRoutes,
@@ -57,6 +58,8 @@ export type Draft = {
   shared?: Partial<Record<SharedFile, string>>;
   /** Roles and permissions Claude proposes (server/app-rbac.ts AccessModel, pages by page key). */
   access?: any;
+  /** Email rules Claude proposes (server/app-email.ts EmailRule[]). */
+  emailRules?: any;
 };
 
 export type Guardrails = {
@@ -82,6 +85,7 @@ type Deps = {
   normalizePageContent: (raw: any) => any;
   normalizePageEventBindings: (content: any, bindings: any[], agents: Array<{ id: string; name: string; description: string }>) => any[];
   buildPageSystemPrompt: (agents: Array<{ id: string; name: string; description: string }>) => string;
+  executeIntegration: (integration: any, variables: Record<string, any>, payload?: Record<string, any>) => Promise<any>;
 };
 
 // ─── Tables ──────────────────────────────────────────────────────────────────
@@ -249,7 +253,7 @@ async function ensureInitialCheckpoint(app: any, userId: string) {
   }
   const draft: Draft = {
     name: app.name, description: app.description ?? "", icon: app.icon ?? "AppWindow", pages,
-    agentIds: app.agentIds ?? [], workflowIds: app.workflowIds ?? [], integrationIds: [],
+    agentIds: app.agentIds ?? [], workflowIds: app.workflowIds ?? [], integrationIds: app.integrationIds ?? [],
   };
   const imported = pages.length > 0 || (app.agentIds ?? []).length > 0;
   const n = await saveCheckpoint(app.id, app.companyId, draft, imported ? "Imported existing app" : "New app", "", userId);
@@ -368,9 +372,10 @@ async function publishCheckpoint(app: any, n: number, deps: Deps) {
   }
   await copyReferenceRecordsForApp(app.id, app.companyId ?? null);
   await publishDraftModel(app.id, draft.access, pageMap, app.createdBy ?? "app-studio");
+  await publishDraftRules(app.id, draft.emailRules, app.createdBy ?? "app-studio");
   await storage.updateCustomApp(app.id, {
     name: draft.name, description: draft.description, icon: draft.icon,
-    pageIds: livePageIds, agentIds: draft.agentIds, workflowIds: draft.workflowIds,
+    pageIds: livePageIds, agentIds: draft.agentIds, workflowIds: draft.workflowIds, integrationIds: draft.integrationIds ?? [],
   } as any);
   await q(
     `UPDATE app_builder_state SET published_checkpoint = $2, page_map = $3, pending_checkpoint = NULL,
@@ -509,7 +514,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "set_access",
-    description: "Propose the app's roles and permissions (send the whole model each time). Admins can change it later in Access Control → Custom Apps; publishing makes it the app's default. roles: the app's own roles (e.g. employee, manager, hr-admin) with name and description; defaultRole: the role for anyone given the app without a role. pages: page key → roles that may open it (leave a page out for everyone). data: collection (or \"*\" for all others) → role → { view: none|own|department|all, create: boolean, edit: none|own|all, delete: none|own|all }; own = records the user created, department = also records created by people in their department. Roles without a rule get view own, create, edit own, no delete. actions: named permissions such as approve-leave: roles that hold them, fields (\"collection.field\") that only those roles may change on existing records (e.g. leaveRequests.status), agents (names) only they may run. Company admins and super-admins always have full access.",
+    description: "Propose the app's roles and permissions (send the whole model each time). Admins can change it later in Access Control → Custom Apps; publishing makes it the app's default. roles: the app's own roles (e.g. employee, manager, hr-admin) with name and description; defaultRole: the role for anyone given the app without a role. pages: page key → roles that may open it (leave a page out for everyone). data: collection (or \"*\" for all others) → role → { view: none|own|department|all, create: boolean, edit: none|own|all, delete: none|own|all }; own = records the user created, department = also records created by people in their department. Roles without a rule get view own, create, edit own, no delete. actions: named permissions such as approve-leave: roles that hold them, fields (\"collection.field\") that only those roles may change on existing records (e.g. leaveRequests.status), agents (names) only they may run, email: true if only they may send email from pages, integrations (names) only they may call. Company admins and super-admins always have full access.",
     input_schema: {
       type: "object",
       properties: {
@@ -517,9 +522,33 @@ const TOOLS: Anthropic.Tool[] = [
         defaultRole: { type: "string" },
         pages: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } },
         data: { type: "object", additionalProperties: { type: "object", additionalProperties: { type: "object", properties: { view: { type: "string", enum: ["none", "own", "department", "all"] }, create: { type: "boolean" }, edit: { type: "string", enum: ["none", "own", "all"] }, delete: { type: "string", enum: ["none", "own", "all"] } } } } },
-        actions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, description: { type: "string" }, roles: { type: "array", items: { type: "string" } }, fields: { type: "array", items: { type: "string" } }, agents: { type: "array", items: { type: "string" } } }, required: ["key", "name", "roles"] } },
+        actions: { type: "array", items: { type: "object", properties: { key: { type: "string" }, name: { type: "string" }, description: { type: "string" }, roles: { type: "array", items: { type: "string" } }, fields: { type: "array", items: { type: "string" } }, agents: { type: "array", items: { type: "string" } }, email: { type: "boolean" }, integrations: { type: "array", items: { type: "string" } } }, required: ["key", "name", "roles"] } },
       },
       required: ["roles"],
+    },
+  },
+  {
+    name: "set_email_rules",
+    description: "Propose the app's email rules (send the whole list each time; [] removes them). A rule sends an email by itself when a record in a collection is created, updated or deleted, optionally only when a field equals a value (for updated: when it changes to that value). Recipients: creator (who created the record), field (an email address stored in a field of the record), role (everyone holding an app role from set_access), email (a fixed address). subject and body are plain text with {{field}} placeholders from the record, plus {{_appName}}. Admins can change the rules in Access Control → Custom Apps; publishing makes them the app's default. In the preview, rule emails go only to the person previewing.",
+    input_schema: {
+      type: "object",
+      properties: {
+        rules: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string" }, name: { type: "string" }, enabled: { type: "boolean" },
+              collection: { type: "string" }, event: { type: "string", enum: ["created", "updated", "deleted"] },
+              when: { type: "object", properties: { field: { type: "string" }, equals: { type: "string" } } },
+              to: { type: "array", items: { type: "object", properties: { type: { type: "string", enum: ["creator", "field", "role", "email"] }, value: { type: "string" } }, required: ["type"] } },
+              subject: { type: "string" }, body: { type: "string" },
+            },
+            required: ["name", "collection", "event", "to", "subject", "body"],
+          },
+        },
+      },
+      required: ["rules"],
     },
   },
   {
@@ -548,6 +577,7 @@ const STEP_LABELS: Record<string, (i: any) => string> = {
   update_agent: () => "Updated an agent",
   create_workflow: (i) => `Created workflow ${i.name}`,
   attach: (i) => `Reused existing ${i.kind}`,
+  set_email_rules: (i) => `Set ${Array.isArray(i.rules) ? i.rules.length : 0} email rule(s)`,
   detach: (i) => `Stopped using a ${i.kind}`,
   write_app_doc: (i) => `Playbook: ${i.title}`,
   set_access: (i) => `Set roles: ${(Array.isArray(i.roles) ? i.roles : []).map((r: any) => r?.name).filter(Boolean).join(", ")}`,
@@ -584,6 +614,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
           shared: Object.fromEntries(SHARED_FILES.map((f) => [f, draft.shared?.[f] ? `${draft.shared[f]!.length} chars` : "(not written)"])),
           uses: await describeDraft(draft),
           access: draft.access ?? "(no roles yet: everyone with the app can do everything)",
+          emailRules: draft.emailRules ?? [],
           previewData: await collectionSummary(app.id, "draft"),
         },
       };
@@ -774,6 +805,15 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       return { result: { saved: model } };
     }
 
+    case "set_email_rules": {
+      const roleKeys = normalizeModel(draft.access).roles.map((r) => r.key);
+      const rules = normalizeRules(input.rules, roleKeys.length ? roleKeys : undefined);
+      const dropped = (Array.isArray(input.rules) ? input.rules.length : 0) - rules.length;
+      draft.emailRules = rules;
+      ctx.changed = true;
+      return { result: { saved: rules, ...(dropped > 0 ? { note: `${dropped} rule(s) were dropped: each needs a name, a valid collection, a subject and at least one valid recipient (roles must exist in set_access).` } : {}) } };
+    }
+
     case "write_app_doc":
       await upsertAppDoc(app.companyId ?? null, app.id, String(input.title), String(input.kind), String(input.body), ctx.userId);
       return { result: "saved to the playbook" };
@@ -825,11 +865,13 @@ THE zyphos RUNTIME (ready before your scripts run; every call returns a Promise)
 - zyphos.data.list(collection, { where: { field: value }, mine: true, limit: 100, order: "desc" }) → array of records, newest first. A record is its fields plus id, _createdAt, _updatedAt, _createdBy. "mine" keeps records the current user created.
 - zyphos.data.get(collection, id) · zyphos.data.create(collection, fields) → record · zyphos.data.update(collection, id, fields) merges fields → record · zyphos.data.remove(collection, id)
 - zyphos.agent(nameOrId, input) → { output } runs one of this app's AI agents (attach or create it first).
+- zyphos.email({ to, cc, subject, text | html, data }) → { sent } sends an email through the company's email account (to/cc: an address or a list; {{field}} placeholders in subject/text/html are filled from data). By default only the company's own people can receive it and each user has an hourly limit; in the preview it goes only to the builder. For emails that should follow a record change (request submitted, approved), prefer email rules (set_email_rules): they run on the server even if nobody has the page open.
+- zyphos.integration(nameOrId, { variables, payload }) → { ok, status, body, error } calls one of this app's integrations (attach it first; list_building_blocks kind "integrations" shows them). The server adds the stored credentials; variables fill the integration's {{placeholders}}, payload is the JSON body.
 - zyphos.navigate(pageKey, params) opens another page; zyphos.params holds the params this page was opened with.
 - zyphos.toast(message, { variant: "success" | "error" | "info" })
 - zyphos.standalone is true when the app runs on its own (a white-labelled standalone app, no Zyphos menu around it). Then show a "Sign out" item in the user menu of the shell that calls zyphos.signOut(). zyphos.pages lists only the pages this user may open: build navigation from it.
 - zyphos.app.name · zyphos.page (current key) · zyphos.pages ([{ key, name, icon }] for the menu)
-- zyphos.access → { full, roles: [{key, name}], actions: [keys] } and zyphos.can(actionKey) → boolean: the user's app roles and permissions. Use them to hide what the user may not do (Approve buttons, admin sections), but the server enforces the rules anyway: a refused call rejects with a message, so catch it and show it with zyphos.toast.
+- zyphos.access → { full, roles: [{key, name}], actions: [keys], email: boolean } and zyphos.can(actionKey) → boolean: the user's app roles and permissions. Use them to hide what the user may not do (Approve buttons, admin sections), but the server enforces the rules anyway: a refused call rejects with a message, so catch it and show it with zyphos.toast.
 
 ROLES AND PERMISSIONS
 Apps used by more than one kind of person (employees, managers, HR) get roles: propose them with set_access once the pages and collections are clear, and update them when you add pages, collections or approval steps. Keep it simple: two to four roles, page limits only where a page is for some roles, data rules that match the work (employees view and edit their own requests; managers view their department and hold the approve action with the status field protected; HR views all). Admins adjust it in Access Control, so explain the roles in a sentence in your reply. Company admins and the builder in the preview have full access; the preview can be viewed as each role.
@@ -898,6 +940,7 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
     requireAdmin: deps.requireAdmin,
     getSessionCompanyId: deps.getSessionCompanyId,
     latestDraft: async (appId) => wipDrafts.get(appId) ?? (await latestCheckpoint(appId))?.snapshot ?? null,
+    executeIntegration: deps.executeIntegration,
   });
   const { requireAdmin } = deps;
 

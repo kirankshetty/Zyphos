@@ -18,7 +18,10 @@ export type Scope = "none" | "own" | "department" | "all";
 export type Reach = "none" | "own" | "all";
 export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete: Reach };
 export type AppRole = { key: string; name: string; description?: string };
-export type AppAction = { key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[] };
+export type AppAction = {
+  key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
+  email?: boolean; integrations?: string[];
+};
 export type AccessModel = {
   roles: AppRole[];
   defaultRole: string | null;
@@ -26,7 +29,7 @@ export type AccessModel = {
   data: Record<string, Record<string, CollectionPerm>>;
   actions: AppAction[];
 };
-export type AppAccessInfo = { model: AccessModel; customized: boolean; hasDefault: boolean; collections: string[]; agents: string[] };
+export type AppAccessInfo = { model: AccessModel; customized: boolean; hasDefault: boolean; collections: string[]; agents: string[]; integrations?: string[] };
 
 const FALLBACK: CollectionPerm = { view: "own", create: true, edit: "own", delete: "none" };
 const keyOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -261,7 +264,7 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1.5"><KeyRound className="h-3.5 w-3.5" />Actions</p>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={addAction} data-testid={`button-add-action-${appId}`}><Plus className="h-3 w-3 mr-1" />Add action</Button>
                 </div>
-                <p className="text-[11px] text-muted-foreground">Named permissions such as "Approve leave". Pages show or hide buttons with them; protected fields (collection.field, e.g. leaveRequests.status) can be changed only by roles with the action, and the listed agents run only for them.</p>
+                <p className="text-[11px] text-muted-foreground">Named permissions such as "Approve leave". Pages show or hide buttons with them; protected fields (collection.field, e.g. leaveRequests.status) can be changed only by roles with the action, and the listed agents and integrations run only for them. Once an action has "Only these roles send email", other roles can't send email from the app's pages.</p>
                 {m.actions.length === 0 ? (
                   <p className="text-xs text-muted-foreground border rounded-md p-3">No actions.</p>
                 ) : (
@@ -286,6 +289,12 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                             onChange={(e) => updAction(i, { fields: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} aria-label="Protected fields" />
                           <Input className="h-8 text-xs" placeholder={access.agents.length ? `Agents only these roles run: ${access.agents.slice(0, 2).join(", ")}` : "Agents only these roles run"}
                             value={a.agents.join(", ")} onChange={(e) => updAction(i, { agents: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} aria-label="Agents" />
+                          <Input className="h-8 text-xs" placeholder={access.integrations?.length ? `Integrations only these roles call: ${access.integrations.slice(0, 2).join(", ")}` : "Integrations only these roles call"}
+                            value={(a.integrations ?? []).join(", ")} onChange={(e) => updAction(i, { integrations: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} aria-label="Integrations" />
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.email} onCheckedChange={(c) => updAction(i, { email: c === true })} data-testid={`check-action-email-${appId}-${a.key}`} />
+                            Only these roles send email from pages
+                          </label>
                         </div>
                       </div>
                     ))}

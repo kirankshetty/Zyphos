@@ -8,7 +8,8 @@
 //              create yes/no, edit none/own/all, delete none/own/all. Enforced by the server.
 //   actions  — named permissions (e.g. "approve-leave") given to roles. Pages ask zyphos.can();
 //              the server also enforces an action's protected fields (changes to existing records)
-//              and agents (runs).
+//              and agents (runs), and may guard sending email (email: true) and integrations
+//              (by name): once an action guards one, only its roles may use it.
 // Claude proposes a model in App Studio (draft.access, pages by page key); publishing makes it the
 // app's default (pages by page id). Admins edit it per company in Access Control: that saves a
 // company copy, which wins over the default (a platform app can differ per company).
@@ -21,7 +22,10 @@ export type Scope = "none" | "own" | "department" | "all";
 export type Reach = "none" | "own" | "all";
 export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete: Reach };
 export type AppRole = { key: string; name: string; description?: string };
-export type AppAction = { key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[] };
+export type AppAction = {
+  key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
+  email?: boolean; integrations?: string[];
+};
 export type AccessModel = {
   roles: AppRole[];
   defaultRole: string | null;
@@ -114,7 +118,11 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
     const fields = (Array.isArray(a.fields) ? a.fields : []).map((f: any) => String(f).trim())
       .filter((f: string) => /^[A-Za-z][A-Za-z0-9_-]{0,63}\.[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(f)).slice(0, 20);
     const agents = (Array.isArray(a.agents) ? a.agents : []).map((x: any) => String(x).trim().slice(0, 100)).filter(Boolean).slice(0, 10);
-    actions.push({ key, name, ...(a.description ? { description: String(a.description).slice(0, 200) } : {}), roles: onlyRoles(a.roles) as string[], fields, agents });
+    const integrations = (Array.isArray(a.integrations) ? a.integrations : []).map((x: any) => String(x).trim().slice(0, 100)).filter(Boolean).slice(0, 10);
+    actions.push({
+      key, name, ...(a.description ? { description: String(a.description).slice(0, 200) } : {}), roles: onlyRoles(a.roles) as string[], fields, agents,
+      ...(a.email === true ? { email: true } : {}), ...(integrations.length ? { integrations } : {}),
+    });
   }
 
   const defaultRole = roleKeys.has(keyOf(input.defaultRole)) ? keyOf(input.defaultRole) : roles[0]?.key ?? null;
@@ -187,6 +195,8 @@ export type Perms = {
   canPage: (page: string) => boolean;
   protectedBy: (collection: string, field: string) => AppAction[];
   agentAllowed: (agentName: string) => boolean;
+  emailAllowed: () => boolean;
+  integrationAllowed: (integration: { id: string; name: string }) => boolean;
   summary: () => any;
 };
 
@@ -229,13 +239,19 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
     const guarding = model.actions.filter((a) => a.agents.some((x) => x === agentName || x === agentName.replace(/_Agent$/, "")));
     return isFull || guarding.length === 0 || guarding.some((a) => a.roles.some((r) => held.includes(r)));
   };
+  // Like agents: free for everyone with the app until an action guards it.
+  const guardedBy = (guarding: AppAction[]) => isFull || guarding.length === 0 || guarding.some((a) => a.roles.some((r) => held.includes(r)));
+  const emailAllowed = () => guardedBy(model.actions.filter((a) => a.email));
+  const integrationAllowed = (i: { id: string; name: string }) =>
+    guardedBy(model.actions.filter((a) => (a.integrations ?? []).some((x) => x === i.id || x.toLowerCase() === i.name.toLowerCase())));
   const summary = () => ({
     full: isFull,
     roles: held.map((k) => model.roles.find((r) => r.key === k)).filter(Boolean),
     actions: isFull ? model.actions.map((a) => a.key) : model.actions.filter((a) => a.roles.some((r) => held.includes(r))).map((a) => a.key),
+    email: emailAllowed(),
     data: Object.fromEntries(Array.from(new Set([...Object.keys(model.data), "*"])).map((c) => [c, dataPerm(c)])),
   });
-  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, summary };
+  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, summary };
 }
 
 /** The department of the employee record with this email in the company (for "department" scope). */

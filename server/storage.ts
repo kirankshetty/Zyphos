@@ -81,6 +81,10 @@ export interface PaginatedResult<T> {
   pages: number;
 }
 
+import { seal, open, sealSecrets, openSecrets } from "./secret-box";
+const openEmailConfig = <T extends { password: string }>(c: T): T => ({ ...c, password: (open(c.password) as string) ?? "" });
+const openIntegration = <T extends { authConfig: any }>(i: T): T => ({ ...i, authConfig: openSecrets(i.authConfig) });
+
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
@@ -814,30 +818,34 @@ export class DatabaseStorage implements IStorage {
     return created;
   }
 
+  // Email account passwords are stored encrypted (server/secret-box.ts) and returned decrypted.
   async getEmailConfigs(companyId?: string | null): Promise<EmailConfig[]> {
-    if (companyId) return db.select().from(emailConfigs).where(eq(emailConfigs.companyId, companyId)).orderBy(desc(emailConfigs.createdAt));
-    return db.select().from(emailConfigs).orderBy(desc(emailConfigs.createdAt));
+    const rows = companyId
+      ? await db.select().from(emailConfigs).where(eq(emailConfigs.companyId, companyId)).orderBy(desc(emailConfigs.createdAt))
+      : await db.select().from(emailConfigs).orderBy(desc(emailConfigs.createdAt));
+    return rows.map(openEmailConfig);
   }
 
   async getEmailConfig(id: string): Promise<EmailConfig | undefined> {
     const [config] = await db.select().from(emailConfigs).where(eq(emailConfigs.id, id));
-    return config;
+    return config ? openEmailConfig(config) : config;
   }
 
   async createEmailConfig(config: InsertEmailConfig): Promise<EmailConfig> {
-    if (config.isDefault) {
-      await db.update(emailConfigs).set({ isDefault: false });
-    }
-    const [created] = await db.insert(emailConfigs).values(config).returning();
-    return created;
+    // Only one default per company (or among the platform's own accounts).
+    if (config.isDefault) await db.update(emailConfigs).set({ isDefault: false }).where(config.companyId ? eq(emailConfigs.companyId, config.companyId) : isNull(emailConfigs.companyId));
+    const [created] = await db.insert(emailConfigs).values({ ...config, password: seal(config.password) as string }).returning();
+    return openEmailConfig(created);
   }
 
   async updateEmailConfig(id: string, config: Partial<InsertEmailConfig>): Promise<EmailConfig | undefined> {
     if (config.isDefault) {
-      await db.update(emailConfigs).set({ isDefault: false });
+      const [current] = await db.select().from(emailConfigs).where(eq(emailConfigs.id, id));
+      if (current) await db.update(emailConfigs).set({ isDefault: false }).where(current.companyId ? eq(emailConfigs.companyId, current.companyId) : isNull(emailConfigs.companyId));
     }
-    const [updated] = await db.update(emailConfigs).set({ ...config, updatedAt: new Date() }).where(eq(emailConfigs.id, id)).returning();
-    return updated;
+    const data = { ...config, ...(config.password !== undefined ? { password: seal(config.password) as string } : {}) };
+    const [updated] = await db.update(emailConfigs).set({ ...data, updatedAt: new Date() }).where(eq(emailConfigs.id, id)).returning();
+    return updated ? openEmailConfig(updated) : updated;
   }
 
   async deleteEmailConfig(id: string): Promise<void> {
@@ -1440,27 +1448,31 @@ export class DatabaseStorage implements IStorage {
 
   // ── Integrations ─────────────────────────────────────────────────────────────
 
+  // Secret auth fields (keys, tokens, passwords) are stored encrypted and returned decrypted.
   async getIntegrations(companyId?: string | null): Promise<Integration[]> {
-    if (companyId) return db.select().from(integrations).where(eq(integrations.companyId, companyId)).orderBy(desc(integrations.createdAt));
-    return db.select().from(integrations).orderBy(desc(integrations.createdAt));
+    const rows = companyId
+      ? await db.select().from(integrations).where(eq(integrations.companyId, companyId)).orderBy(desc(integrations.createdAt))
+      : await db.select().from(integrations).orderBy(desc(integrations.createdAt));
+    return rows.map(openIntegration);
   }
 
   async getIntegration(id: string): Promise<Integration | undefined> {
     const [row] = await db.select().from(integrations).where(eq(integrations.id, id));
-    return row;
+    return row ? openIntegration(row) : row;
   }
 
   async createIntegration(integration: InsertIntegration): Promise<Integration> {
-    const [row] = await db.insert(integrations).values(integration).returning();
-    return row;
+    const [row] = await db.insert(integrations).values({ ...integration, authConfig: sealSecrets(integration.authConfig) }).returning();
+    return openIntegration(row);
   }
 
   async updateIntegration(id: string, data: Partial<InsertIntegration>): Promise<Integration | undefined> {
+    const values = { ...data, ...(data.authConfig !== undefined ? { authConfig: sealSecrets(data.authConfig) } : {}) };
     const [row] = await db.update(integrations)
-      .set({ ...data, updatedAt: new Date() })
+      .set({ ...values, updatedAt: new Date() })
       .where(eq(integrations.id, id))
       .returning();
-    return row;
+    return row ? openIntegration(row) : row;
   }
 
   async deleteIntegration(id: string): Promise<void> {

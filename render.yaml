@@ -28,6 +28,10 @@ services:
         value: /var/data/uploads
       - key: SESSION_SECRET
         generateValue: true
+      # Encrypts stored email passwords and integration keys (server/secret-box.ts). Keep it safe:
+      # losing or changing it means re-entering those credentials.
+      - key: SECRETS_KEY
+        sync: false
       # Neon PRODUCTION project, pooled connection (host contains -pooler), sslmode=verify-full
       - key: DATABASE_URL
         sync: false
@@ -60,6 +64,8 @@ services:
         value: /var/data/uploads
       - key: SESSION_SECRET          # different from production: dev logins never work on prod
         generateValue: true
+      - key: SECRETS_KEY             # the same value as in local .env files that use the dev database
+        sync: false
       # The dev database is a copy of production (real recipients, production email settings):
       # never send email from dev. Emails are logged instead.
       - key: EMAIL_DELIVERY

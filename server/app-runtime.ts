@@ -16,6 +16,7 @@ import { storage } from "./storage";
 import { callAgent } from "./orchestration-runner";
 import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
 import { liveModel, normalizeModel, permsFor, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
+import { sendAppEmail, runEmailRules, EmailRefused } from "./app-email";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -25,8 +26,16 @@ type RuntimeDraft = {
   description: string;
   pages: Array<{ key: string; name: string; menuIcon?: string; kind?: string; html?: string; navHidden?: boolean }>;
   access?: any;
+  emailRules?: any;
   shared?: Partial<Record<SharedFile, string>>;
   agentIds: string[];
+  integrationIds?: string[];
+};
+
+type IntegrationResult = {
+  request: { url: string; method: string };
+  response: { status: number | string; body: any; error?: string };
+  execution_time_ms: number;
 };
 
 type Deps = {
@@ -34,6 +43,8 @@ type Deps = {
   getSessionCompanyId: (req: Request) => Promise<string | null>;
   // Latest draft of an app (latest checkpoint), for the "draft" environment.
   latestDraft: (appId: string) => Promise<RuntimeDraft | null>;
+  // Calls an integration with its stored credentials (routes.ts executeIntegration).
+  executeIntegration: (integration: any, variables: Record<string, any>, payload?: Record<string, any>) => Promise<IntegrationResult>;
 };
 
 export const DEFAULT_HEAD = `<script src="https://cdn.tailwindcss.com"></script>
@@ -250,12 +261,33 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
   }
 
+  /** The email address of the person using the app (preview emails go to them). */
+  async function userEmail(ctx: Ctx): Promise<string | null> {
+    if (ctx.superAdmin) return ctx.superAdmin.email ?? null;
+    return (await storage.getPlatformUser(ctx.userId))?.emailId ?? null;
+  }
+
+  /** Email rules (server/app-email.ts) run after the response, so a slow mail server never
+   *  holds up the page. */
+  function afterChange(ctx: Ctx, event: "created" | "updated" | "deleted", collection: string, row: any, before?: any) {
+    setImmediate(async () => {
+      const draftRules = ctx.env === "draft" ? (await deps.latestDraft(ctx.appRow.id))?.emailRules : undefined;
+      if (ctx.env === "draft" && !(Array.isArray(draftRules) && draftRules.length)) return;
+      await runEmailRules({
+        appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, event, collection,
+        record: { ...(row?.data ?? {}), id: row?.id }, before: before ?? null, createdBy: row?.created_by ?? null,
+        actorUserId: ctx.userId, previewTo: ctx.env === "draft" ? await userEmail(ctx) : null, draftRules,
+      });
+    });
+  }
+
   const handle = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => {
     try {
       await fn(req, res);
     } catch (err: any) {
       if (res.headersSent) return;
       if (err instanceof Denied) return res.status(403).json({ message: err.message });
+      if (err instanceof EmailRefused) return res.status(400).json({ message: err.message });
       res.status(400).json({ message: err?.message || String(err) });
     }
   };
@@ -368,6 +400,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(cleanData(req.body)), ctx.userId, await ctx.department()],
     );
     res.json(flatten(row));
+    afterChange(ctx, "created", c, row);
   }));
 
   // Update merges the given fields into the record.
@@ -381,13 +414,18 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     checkProtected(ctx, c, Object.keys(changes));
     const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), JSON.stringify(changes), ctx.dataCompanyId];
     const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
+    // The record before the change too, so rules can tell "changed to approved".
     const [row] = await q(
-      `UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
-        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope} RETURNING *`,
+      `WITH old AS (SELECT data FROM app_records WHERE id = $4)
+       UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
+        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope}
+        RETURNING app_records.*, (SELECT data FROM old) AS before_data`,
       params,
     );
     if (!row) return res.status(404).json({ message: "Record not found" });
-    res.json(flatten(row));
+    const { before_data, ...updated } = row;
+    res.json(flatten(updated));
+    afterChange(ctx, "updated", c, updated, before_data);
   }));
 
   app.delete("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
@@ -399,10 +437,11 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), ctx.dataCompanyId];
     const scope = await scopeSql(ctx, reachScope(del, ctx.perms.data(c).view), params);
     const rows = await q(
-      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope} RETURNING id`,
+      `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope} RETURNING *`,
       params,
     );
     res.json({ deleted: rows.length });
+    if (rows[0]) afterChange(ctx, "deleted", c, rows[0]);
   }));
 
   // Run one of the app's own AI agents (only agents attached to the app, by id or name).
@@ -422,5 +461,62 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (prompt.length > 50_000) return res.status(400).json({ message: "Input too large" });
     const { output, durationMs } = await callAgent(agent, prompt);
     res.json({ output, durationMs, agent: agent.name });
+  }));
+
+  // Send an email from a page (zyphos.email). Account, limits and allowed recipients come from
+  // the app's email settings (server/app-email.ts); in the preview it goes to the builder only.
+  app.post("/api/app-runtime/:appId/:env/email", requireAdmin, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    if (!ctx.perms.emailAllowed()) deny("Your role can't send email from this app.");
+    const b = req.body ?? {};
+    const list = (v: any) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,;]/) : []).map((x: any) => String(x).trim()).filter(Boolean);
+    const data = b.data && typeof b.data === "object" ? b.data : {};
+    const { fillTemplate } = await import("./app-email");
+    const text = typeof b.text === "string" ? fillTemplate(b.text, data) : undefined;
+    const html = typeof b.html === "string" ? fillTemplate(b.html, data, true) : undefined;
+    if (!text && !html) throw new EmailRefused("An email needs text or html");
+    if ((text?.length ?? 0) + (html?.length ?? 0) > 200_000) throw new EmailRefused("The email is too long");
+    const result = await sendAppEmail({
+      appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, userId: ctx.userId,
+      previewTo: ctx.env === "draft" ? await userEmail(ctx) : null,
+      to: list(b.to), cc: list(b.cc), subject: fillTemplate(String(b.subject ?? ""), data), text, html,
+    });
+    res.json(result);
+  }));
+
+  // Call one of the app's integrations (zyphos.integration). The server adds the stored
+  // credentials, which never reach the page. Variables fill the integration's {{placeholders}}.
+  app.post("/api/app-runtime/:appId/:env/integrations/:integration/call", requireAdmin, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const ids: string[] = ctx.env === "draft"
+      ? (await deps.latestDraft(ctx.appRow.id))?.integrationIds ?? []
+      : ((ctx.appRow as any).integrationIds as string[]) ?? [];
+    const wanted = String(req.params.integration);
+    const list = (await Promise.all(ids.map((id) => storage.getIntegration(id)))).filter(Boolean) as any[];
+    const integration = list.find((i) => i.id === wanted || i.name.toLowerCase() === wanted.toLowerCase());
+    if (!integration) return res.status(404).json({ message: `This app has no integration "${wanted}"` });
+    if (integration.status && integration.status !== "active") return res.status(400).json({ message: `${integration.name} is switched off` });
+    if (!ctx.perms.integrationAllowed(integration)) deny(`Your role can't use ${integration.name}.`);
+    // Values only fill placeholders: encoded, so they can't change where the call goes.
+    const variables: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.body?.variables && typeof req.body.variables === "object" ? req.body.variables : {}).slice(0, 50)) {
+      variables[k] = encodeURIComponent(String(v ?? "").slice(0, 2000));
+    }
+    const payload = req.body?.payload && typeof req.body.payload === "object" ? req.body.payload : undefined;
+    if (payload && JSON.stringify(payload).length > 500_000) return res.status(400).json({ message: "Payload too large" });
+    const result = await deps.executeIntegration(integration, variables, payload);
+    await storage.createIntegrationLog({
+      integrationId: integration.id, integrationName: integration.name,
+      requestUrl: result.request.url, requestMethod: result.request.method,
+      requestHeaders: (result.request as any).headers, requestPayload: (result.request as any).payload,
+      responseStatus: typeof result.response.status === "number" ? result.response.status : null,
+      responseBody: result.response.body, responseError: result.response.error || null,
+      executionTimeMs: result.execution_time_ms, triggeredBy: ctx.userId,
+    } as any).catch((e: any) => console.error("[app-runtime] integration log failed", e?.message));
+    const status = typeof result.response.status === "number" ? result.response.status : 0;
+    const body = JSON.stringify(result.response.body ?? null).length > 1_000_000 ? { _truncated: true } : result.response.body;
+    res.json({ ok: status >= 200 && status < 300, status, body, error: result.response.error || null, durationMs: result.execution_time_ms });
   }));
 }

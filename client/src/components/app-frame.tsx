@@ -86,6 +86,8 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       remove: function (c, id) { return call("data.remove", [c, id]); }
     },
     agent: function (a, input) { return call("agent", [a, input]); },
+    email: function (m) { return call("email", [m || {}]); },
+    integration: function (i, o) { return call("integration", [i, o || {}]); },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
     standalone: ${standalone ? "true" : "false"},
@@ -160,6 +162,10 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "data.update": return http("PATCH", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`), args[2] ?? {});
         case "data.remove": return http("DELETE", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`));
         case "agent": return http("POST", withAs(`${base}/agents/${encodeURIComponent(String(args[0]))}/run`), { input: args[1] });
+        case "email": return http("POST", withAs(`${base}/email`), args[0] ?? {});
+        case "integration": return http("POST", withAs(`${base}/integrations/${encodeURIComponent(String(args[0]))}/call`), {
+          variables: args[1]?.variables ?? {}, payload: args[1]?.payload,
+        });
         case "navigate": {
           const p: Record<string, string> = {};
           for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);
