@@ -12,7 +12,8 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSidebar } from "@/components/ui/sidebar";
-import { ArrowLeft, Check, Loader2, Monitor, RotateCcw, Send, Smartphone, X, Eye, RefreshCw, Plus, BookOpen, ExternalLink } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Monitor, RotateCcw, Send, Smartphone, X, Eye, RefreshCw, Plus, BookOpen, ExternalLink, Pause, Play, Square } from "lucide-react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 type Message = { role: "user" | "assistant" | "system"; content: string; checkpointNumber?: number | null; meta?: any; createdAt?: string };
 type Checkpoint = { number: number; title: string; summary?: string; restoredFrom?: number | null; createdAt: string };
@@ -53,6 +54,8 @@ export default function AppStudioPage({ id }: { id: string }) {
   const { data, isLoading, error } = useQuery<StudioData>({ queryKey: [key] });
 
   const [input, setInput] = useState("");
+  const [stopping, setStopping] = useState<"pause" | "cancel" | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [streaming, setStreaming] = useState<{ user: string; text: string; steps: Step[]; progress?: string } | null>(null);
   // While Claude works, the preview shows its work in progress ("wip") after each saved page.
   const [showWip, setShowWip] = useState(false);
@@ -165,6 +168,11 @@ export default function AppStudioPage({ id }: { id: string }) {
               if (ev.page) { setPageKey(ev.page); setActiveKey(ev.page); }
               reloadPreviewSoon();
             }
+          } else if (ev.type === "stopped") {
+            toast({
+              title: ev.mode === "cancel" ? "Prompt cancelled" : "Prompt paused",
+              description: ev.mode === "cancel" ? "Nothing from it was kept." : ev.checkpoint ? `The work so far is saved as checkpoint ${ev.checkpoint}. Press Resume to continue.` : "Press Resume to continue.",
+            });
           } else if (ev.type === "error") toast({ title: "App Builder", description: ev.message, variant: "destructive" });
         }
       }
@@ -173,7 +181,24 @@ export default function AppStudioPage({ id }: { id: string }) {
     } finally {
       setStreaming(null);
       setShowWip(false);
+      setStopping(null);
       refresh();
+    }
+  }
+
+  // Pause keeps what Claude finished (as a checkpoint) and can be resumed; cancel discards it.
+  async function stopTurn(mode: "pause" | "cancel") {
+    setStopping(mode);
+    try {
+      const r = await (await apiRequest("POST", `${key}/stop`, { mode })).json();
+      if (!r.running) { setStopping(null); refresh(); }
+      else if (!streaming) {
+        // Started in another tab: wait for the server to finish stopping.
+        setTimeout(() => { setStopping(null); refresh(); }, 2500);
+      }
+    } catch (err: any) {
+      setStopping(null);
+      toast({ title: "Could not stop", description: err.message, variant: "destructive" });
     }
   }
 
@@ -203,6 +228,8 @@ export default function AppStudioPage({ id }: { id: string }) {
   const highlighted = activeKey ?? pageKey;
   const isLive = data.published === data.current;
   const busy = !!streaming || data.busy;
+  const lastMessage = data.messages[data.messages.length - 1];
+  const lastPaused = lastMessage?.role === "assistant" && !!lastMessage.meta?.paused;
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-muted/30" data-testid="page-app-studio">
@@ -275,6 +302,24 @@ export default function AppStudioPage({ id }: { id: string }) {
           </div>
           <div className="p-3 border-t space-y-2">
             <Label htmlFor="studio-input" className="text-xs text-muted-foreground font-normal">Uses {data.companyName ?? "the platform"}'s playbook and this app's guardrails</Label>
+            {busy && (
+              <div className="flex items-center gap-2" data-testid="studio-stop-controls">
+                <span className="text-xs text-muted-foreground flex-1 flex items-center gap-1.5">
+                  <Loader2 className="h-3 w-3 animate-spin" />{stopping === "pause" ? "Pausing…" : stopping === "cancel" ? "Cancelling…" : "Claude is working"}
+                </span>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => stopTurn("pause")} disabled={!!stopping} data-testid="button-studio-pause">
+                  <Pause className="h-3.5 w-3.5 mr-1" />Pause
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setConfirmCancel(true)} disabled={!!stopping} data-testid="button-studio-cancel">
+                  <Square className="h-3.5 w-3.5 mr-1" />Cancel
+                </Button>
+              </div>
+            )}
+            {!busy && lastPaused && (
+              <Button size="sm" variant="secondary" className="w-full h-8 text-xs" onClick={() => sendMessage("Continue where you left off.")} data-testid="button-studio-resume">
+                <Play className="h-3.5 w-3.5 mr-1" />Resume the paused prompt
+              </Button>
+            )}
             <div className="flex gap-2 items-end">
               <Textarea
                 id="studio-input" rows={2} value={input} onChange={(e) => setInput(e.target.value)}
@@ -286,6 +331,23 @@ export default function AppStudioPage({ id }: { id: string }) {
             </div>
           </div>
         </section>
+
+        <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel this prompt?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Claude stops now and nothing it changed for this prompt is kept: the app goes back to the last checkpoint. To keep the work done so far, pause instead.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep working</AlertDialogCancel>
+              <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={() => stopTurn("cancel")} data-testid="button-confirm-cancel">
+                Cancel prompt
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* Preview */}
         <section className="flex-1 min-w-0 min-h-[420px] p-3 flex flex-col gap-2" aria-label="Live preview">
@@ -409,7 +471,7 @@ function ChatMessage({ m }: { m: Message }) {
           {steps.map((s, i) => <li key={i} className="flex items-center gap-1.5"><Check className="h-3 w-3 text-emerald-600" />{s}</li>)}
         </ul>
       )}
-      <p className={`whitespace-pre-wrap ${m.meta?.error ? "text-destructive" : ""}`}>{m.content}</p>
+      <p className={`whitespace-pre-wrap ${m.meta?.error ? "text-destructive" : m.meta?.cancelled ? "text-muted-foreground" : ""}`}>{m.content}</p>
       {m.checkpointNumber ? <p className="text-xs text-muted-foreground">Saved as checkpoint {m.checkpointNumber}</p> : null}
     </div>
   );

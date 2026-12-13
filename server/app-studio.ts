@@ -12,6 +12,7 @@
 //
 // All tables here are created by raw SQL at startup, so writes use pool queries
 // (Drizzle writes on raw-SQL tables silently no-op; see CLAUDE.md).
+import { AI_STANDARD } from "./ai-models";
 import type { Express, Request, Response, NextFunction } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { pool } from "./db";
@@ -562,6 +563,9 @@ type TurnCtx = {
   changed: boolean;
   dataChanged?: boolean;
   lastPageKey?: string;
+  // Made during this turn; removed again if the user cancels it.
+  createdAgentIds?: string[];
+  createdWorkflowIds?: string[];
 };
 
 async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result: any; isError?: boolean }> {
@@ -700,10 +704,11 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       const agent = await storage.createAiAgent({
         name: agentName.endsWith("_Agent") ? agentName : `${agentName}_Agent`,
         module: app.slug, description: String(input.description ?? ""),
-        systemPrompt: String(input.systemPrompt ?? ""), model: "gpt-4o-mini", tools: [],
+        systemPrompt: String(input.systemPrompt ?? ""), model: AI_STANDARD, tools: [],
         temperature: "0.70", maxTokens: 2048, isActive: true,
       } as any);
       draft.agentIds.push(agent.id);
+      (ctx.createdAgentIds ??= []).push(agent.id);
       ctx.blocksCache = undefined;
       ctx.changed = true;
       return { result: { agentId: agent.id, name: agent.name } };
@@ -735,6 +740,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
         orchestrationType: "sequential", supervisorConfig: {}, metadata: { appId: app.id },
       } as any);
       draft.workflowIds.push(wf.id);
+      (ctx.createdWorkflowIds ??= []).push(wf.id);
       ctx.blocksCache = undefined;
       ctx.changed = true;
       return { result: { workflowId: wf.id } };
@@ -849,7 +855,10 @@ ${playbook}`;
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-const runningTurns = new Set<string>();
+// The turn running per app. The user can stop it (POST .../stop): "pause" keeps the work done
+// so far as a checkpoint and can be resumed; "cancel" throws the turn's changes away.
+type RunningTurn = { controller: AbortController; stop: "pause" | "cancel" | null };
+const runningTurns = new Map<string, RunningTurn>();
 // The draft Claude is changing right now, per app, so the preview can show each page as
 // soon as it is saved, before the turn ends and the checkpoint is written.
 const wipDrafts = new Map<string, Draft>();
@@ -1134,6 +1143,22 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
   });
 
   // ── Chat: one turn of Claude changing the app, streamed as server-sent events ──
+  // Pause or cancel the prompt Claude is working on (see RunningTurn).
+  app.post("/api/app-studio/apps/:id/stop", requireAdmin, async (req, res) => {
+    try {
+      const ctx = await loadApp(req, res);
+      if (!ctx) return;
+      const mode = req.body?.mode === "cancel" ? "cancel" : "pause";
+      const run = runningTurns.get(ctx.appRow.id);
+      if (!run) return res.json({ ok: true, running: false });
+      run.stop = mode;
+      run.controller.abort();
+      res.json({ ok: true, running: true, mode });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.post("/api/app-studio/apps/:id/chat", requireAdmin, async (req, res) => {
     const ctx = await loadApp(req, res).catch((err) => {
       res.status(500).json({ message: err.message });
@@ -1157,7 +1182,8 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       (res as any).flush?.();
     };
 
-    runningTurns.add(appRow.id);
+    const run: RunningTurn = { controller: new AbortController(), stop: null };
+    runningTurns.set(appRow.id, run);
     // Comment lines keep proxies from closing the stream while Claude writes a long page.
     const keepAlive = setInterval(() => { if (!closed) res.write(": ping\n\n"); }, 15_000);
     const companyId: string | null = appRow.companyId ?? null;
@@ -1198,13 +1224,16 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
 
       // Earlier turns as plain text (tool details are not replayed: the draft itself carries the state).
       const history = await q(
-        `SELECT role, content FROM app_builder_messages WHERE app_id = $1 AND role IN ('user', 'assistant') ORDER BY created_at DESC LIMIT 21`,
+        `SELECT role, content, meta FROM app_builder_messages WHERE app_id = $1 AND role IN ('user', 'assistant') ORDER BY created_at DESC LIMIT 21`,
         [appRow.id],
       );
       const messages: Anthropic.MessageParam[] = [];
       for (const m of history.reverse()) {
         const role = m.role as "user" | "assistant";
-        const text = mask(String(m.content || "")) || "(empty)";
+        let text = mask(String(m.content || "")) || "(empty)";
+        // Tell Claude how an earlier turn was stopped (only the reply text is replayed).
+        if (m.meta?.paused) text += `\n\n[The user paused this request. Done before the pause: ${(m.meta.steps ?? []).join("; ") || "nothing yet"}. If asked to continue, finish the rest of the request.]`;
+        if (m.meta?.cancelled) text += "\n\n[The user cancelled this request: none of its changes were kept.]";
         if (messages.length === 0 && role !== "user") continue;
         const last = messages[messages.length - 1];
         if (last && last.role === role) last.content = `${last.content}\n\n${text}`;
@@ -1221,20 +1250,22 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       let retries = 0;
 
       for (let i = 0; i < 40; i++) {
+        if (run.stop) break;
         markCacheBreakpoint(messages);
         let msg: Anthropic.Message;
+        let stream: any;
         try {
-          const stream = client.messages.stream({
+          stream = client.messages.stream({
             model: APP_BUILDER_MODEL,
             max_tokens: 64_000,
             output_config: { effort: APP_STUDIO_EFFORT },
             system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
             tools: TOOLS,
             messages,
-          } as any);
+          } as any, { signal: run.controller.signal });
           let tool = "";
           let lastProgress = 0;
-          stream.on("text", (delta) => {
+          stream.on("text", (delta: string) => {
             replyText += delta;
             send({ type: "text", text: delta });
           });
@@ -1254,6 +1285,17 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
           });
           msg = await stream.finalMessage();
         } catch (err: any) {
+          if (run.stop) {
+            // Stopped by the user mid-reply: count what was used so far.
+            const u: any = (stream as any)?.currentMessage?.usage;
+            if (u) {
+              usage.input += u.input_tokens ?? 0;
+              usage.output += u.output_tokens ?? 0;
+              usage.cacheRead += u.cache_read_input_tokens ?? 0;
+              usage.cacheWrite += u.cache_creation_input_tokens ?? 0;
+            }
+            break;
+          }
           // Temporary API trouble (rate limit, overloaded, server error): wait and ask again.
           // Malformed tool JSON (tool input streams unbuffered) also surfaces here: ask again.
           const status = err instanceof Anthropic.APIError ? err.status ?? 0 : 0;
@@ -1267,6 +1309,7 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
           if (transient) {
             send({ type: "progress", label: status === 429 ? "Rate limit reached, waiting to continue…" : "Claude is busy, retrying…" });
             await new Promise((r) => setTimeout(r, waitMs));
+            if (run.stop) break;
           }
           i--;
           continue;
@@ -1300,6 +1343,7 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
         const results: Anthropic.ToolResultBlockParam[] = [];
         for (const block of msg.content) {
           if (block.type !== "tool_use") continue;
+          if (run.stop) break;
           const label = (STEP_LABELS[block.name] ?? (() => block.name))(block.input as any);
           send({ type: "step", label, status: "running" });
           let out: { result: any; isError?: boolean };
@@ -1317,14 +1361,33 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
             content: typeof out.result === "string" ? out.result : JSON.stringify(out.result),
           });
         }
+        if (run.stop) break;
         messages.push({ role: "user", content: results });
         if (replyText && !replyText.endsWith("\n")) { replyText += "\n\n"; send({ type: "text", text: "\n\n" }); }
       }
 
+      if (run.stop === "cancel") {
+        // Throw the turn away: the draft stays at the last checkpoint; agents and
+        // workflows made in this turn are removed (nothing else refers to them yet).
+        for (const id of turn.createdWorkflowIds ?? []) await storage.deleteAiWorkflow(id).catch(() => {});
+        for (const id of turn.createdAgentIds ?? []) await storage.deleteAiAgent(id).catch(() => {});
+        const cost = costUsd(usage);
+        const note = `(Cancelled. None of this request's changes were kept.${turn.dataChanged ? " Sample data added to the preview stays." : ""})`;
+        await q(
+          `INSERT INTO app_builder_messages (app_id, company_id, role, content, meta, created_by) VALUES ($1, $2, 'assistant', $3, $4, $5)`,
+          [appRow.id, companyId, `${replyText.trim()}\n\n${note}`.trim(), JSON.stringify({ steps: [], usage, costUsd: cost, model: APP_BUILDER_MODEL, cancelled: true }), v.userId],
+        );
+        if (companyId && cost > 0) await deps.deductCredits(companyId, cost, `App Builder chat: ${appRow.name}`);
+        send({ type: "stopped", mode: "cancel", checkpoint: null, costUsd: cost });
+        return;
+      }
+
       let checkpoint: number | null = null;
+      const paused = run.stop === "pause";
       if (closed) console.warn(`[app-studio] client left during a turn on ${appRow.id}; finishing it`);
       if (turn.changed && JSON.stringify(draft) !== before) {
-        const title = userMessage.length > 70 ? `${userMessage.slice(0, 67)}…` : userMessage;
+        const short = userMessage.length > 70 ? `${userMessage.slice(0, 67)}…` : userMessage;
+        const title = paused ? `${userMessage.length > 60 ? `${userMessage.slice(0, 57)}…` : userMessage} (paused)` : short;
         checkpoint = await saveCheckpoint(appRow.id, companyId, draft, title, replyText.trim(), v.userId);
         await appendChangeLog(companyId, appRow.id, `- Checkpoint ${checkpoint} (${new Date().toISOString().slice(0, 10)}): ${title}`, v.userId);
       }
@@ -1332,10 +1395,12 @@ export function registerAppStudioRoutes(app: Express, deps: Deps) {
       const cost = costUsd(usage);
       await q(
         `INSERT INTO app_builder_messages (app_id, company_id, role, content, checkpoint_number, meta, created_by) VALUES ($1, $2, 'assistant', $3, $4, $5, $6)`,
-        [appRow.id, companyId, replyText.trim() || "(no reply)", checkpoint, JSON.stringify({ steps, usage, costUsd: cost, model: APP_BUILDER_MODEL }), v.userId],
+        [appRow.id, companyId,
+         paused ? `${replyText.trim()}\n\n(Paused. Press Resume to continue, or send a new message.)`.trim() : replyText.trim() || "(no reply)",
+         checkpoint, JSON.stringify({ steps, usage, costUsd: cost, model: APP_BUILDER_MODEL, ...(paused ? { paused: true } : {}) }), v.userId],
       );
       if (companyId) await deps.deductCredits(companyId, cost, `App Builder chat: ${appRow.name}`);
-      send({ type: "done", checkpoint, costUsd: cost });
+      send(paused ? { type: "stopped", mode: "pause", checkpoint, costUsd: cost } : { type: "done", checkpoint, costUsd: cost });
     } catch (err: any) {
       console.error(`[app-studio] turn failed for ${appRow.id}:`, err?.status ?? "", String(err?.message || err).slice(0, 500));
       const message = isAiQuotaError(err) ? aiErrorMessage(err) : `App Builder error: ${err?.message || err}`;
