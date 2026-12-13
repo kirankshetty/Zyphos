@@ -3,6 +3,7 @@ import mssqlLib from "mssql";
 import { createServer, type Server } from "http";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
+import { isIdle } from "./db-idle";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import multer from "multer";
@@ -718,10 +719,17 @@ async function generatePeriodicInvoices() {
 }
 
 function startDailyUsageScheduler() {
-  runDailyUsageDeductions().then(() => generatePeriodicInvoices());
-  setInterval(() => {
-    runDailyUsageDeductions().then(() => generatePeriodicInvoices());
-  }, 60 * 60 * 1000);
+  // Daily billing: hourly while Zyphos is in use; while idle only once a new day starts, so the
+  // database can pause at night (server/db-idle.ts). Both steps skip work already done today.
+  let lastRunDay = "";
+  const run = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (isIdle() && lastRunDay === today) return;
+    lastRunDay = today;
+    runDailyUsageDeductions().then(() => generatePeriodicInvoices()).catch((e) => console.error("[billing] daily run failed:", e?.message));
+  };
+  run();
+  setInterval(run, 60 * 60 * 1000);
 }
 
 function generateHashcode(userId: string, payPeriod: string, year: number): string {
@@ -743,14 +751,20 @@ export async function registerRoutes(
   // send the Set-Cookie header when secure:true, breaking sessions in production.
   app.set("trust proxy", 1);
 
+  const sessionStore = new PgSession({
+    pool: pool,
+    createTableIfMissing: true,
+    // Expired sessions are pruned below every 15 min while Zyphos is in use (not while idle,
+    // so the database can pause) — prevents table bloat (req 12)
+    pruneSessionInterval: false,
+  });
+  setInterval(() => {
+    if (!isIdle()) sessionStore.pruneSessions((err?: Error) => { if (err) console.error("[session] prune failed:", err.message); });
+  }, 15 * 60 * 1000).unref();
+
   app.use(
     session({
-      store: new PgSession({
-        pool: pool,
-        createTableIfMissing: true,
-        // Prune expired sessions every 15 min — prevents table bloat (req 12)
-        pruneSessionInterval: 900,
-      }),
+      store: sessionStore,
       secret: process.env.SESSION_SECRET!,
       resave: false,
       saveUninitialized: false,
@@ -12057,9 +12071,12 @@ Return ONLY raw JSON, no markdown:
     }
   });
 
-  // Background: check due schedules every 15 minutes
+  // Background: check due schedules every 15 minutes. While Zyphos is idle, wait in memory until
+  // the earliest next run, so the database can pause (server/db-idle.ts).
+  let nextInsightDueAt: number | null | undefined;
   setInterval(async () => {
     try {
+      if (isIdle() && nextInsightDueAt !== undefined && (nextInsightDueAt === null || Date.now() < nextInsightDueAt)) return;
       const dueSched = await storage.getDueInsightSchedules();
       for (const sched of dueSched) {
         if (!sched.recipients || !(sched.recipients as string[]).length) continue;
@@ -12070,6 +12087,8 @@ Return ONLY raw JSON, no markdown:
         const nextRunAt = computeNextRunAt(sched.frequency);
         await storage.updateInsightReportSchedule(sched.id, { lastRunAt: new Date() as any, nextRunAt } as any);
       }
+      const { rows } = await pool.query(`SELECT MIN(next_run_at) AS next FROM insight_report_schedules WHERE status = $1`, ["active"]);
+      nextInsightDueAt = rows[0]?.next ? new Date(rows[0].next).getTime() : null;
     } catch (err) {
       console.error("[insight-scheduler] tick error:", err);
     }

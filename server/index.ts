@@ -1,4 +1,5 @@
 import express, { type Request, Response, NextFunction } from "express";
+import { activityTracker } from "./db-idle";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
@@ -27,6 +28,8 @@ export function log(message: string, source = "express") {
   console.log(`${formattedTime} [${source}] ${message}`);
 }
 
+// API requests count as activity; while there are none the database may pause (server/db-idle.ts).
+app.use(activityTracker);
 app.use(express.json({ limit: "20mb" }));
 app.use(express.urlencoded({ extended: false }));
 

@@ -5,6 +5,12 @@ import { sql } from "drizzle-orm";
 import { executeOrchestration } from "./orchestration-runner";
 import { runDataLakeSync } from "./routes";
 import { runSelfHealingChecks } from "./self-healing";
+import { isIdle, lastActivityAt } from "./db-idle";
+
+// While Zyphos is idle these schedulers work from memory and query the database only when
+// something is due, so it can pause (server/db-idle.ts). In use, they read fresh settings.
+let payrollAgentCache: { isActive: boolean; systemPrompt: string | null } | null = null;
+let lakeSchedulesCache: any[] | null = null;
 
 const DAILY_PAYROLL_AGENT_ID = "0ecdd7ac-505f-48d0-9a53-9a217c00e1a2";
 const DEFAULT_HOUR_IST = 22;
@@ -142,8 +148,12 @@ async function runDailyPayrollScheduler(dateStr: string) {
 
 async function tick() {
   try {
-    const agent = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
-    if (!agent || !agent.isActive) return;
+    if (!isIdle() || !payrollAgentCache) {
+      const fresh = await storage.getAiAgent(DAILY_PAYROLL_AGENT_ID);
+      payrollAgentCache = fresh ? { isActive: !!fresh.isActive, systemPrompt: fresh.systemPrompt ?? null } : { isActive: false, systemPrompt: null };
+    }
+    const agent = payrollAgentCache;
+    if (!agent.isActive) return;
 
     const { hour: triggerHour, minute: triggerMinute } = parseTriggerTimeIST(agent.systemPrompt);
     const { hour, minute, dateStr } = getCurrentIST();
@@ -215,12 +225,17 @@ const runningSyncs = new Set<string>();
 
 async function tickDataLakeSyncs() {
   try {
-    const schedules = await storage.getAllActiveDataLakeSyncSchedules().catch(() => []);
+    if (!isIdle() || !lakeSchedulesCache) {
+      lakeSchedulesCache = await storage.getAllActiveDataLakeSyncSchedules().catch(() => lakeSchedulesCache ?? []);
+    }
+    const schedules = lakeSchedulesCache ?? [];
     for (const sch of schedules) {
       if (runningSyncs.has(sch.id)) continue;
       if (!isDue(sch as any)) continue;
 
       runningSyncs.add(sch.id);
+      // The cached copy must not look due again while idle (the database row is updated below).
+      (sch as any).lastRunAt = new Date();
       log(`[lake-scheduler] Firing sync for lake ${sch.lakeId} (schedule ${sch.id}, freq=${sch.frequency})`, "lake-scheduler");
 
       runDataLakeSync(sch.lakeId)
@@ -265,8 +280,12 @@ export async function startScheduler() {
   // ── Self-healing tick every 15 minutes ──
   const SELF_HEALING_INTERVAL_MS = 15 * 60_000;
   let healingRunning = false;
+  let lastHealingAt = 0;
   async function tickSelfHealing() {
     if (healingRunning) return;
+    // Nothing changes while nobody uses Zyphos: scan only after activity since the last scan.
+    if (lastHealingAt && lastActivityAt() < lastHealingAt) return;
+    lastHealingAt = Date.now();
     healingRunning = true;
     try {
       log("[self-healing] Starting scheduled scan...", "self-healing");

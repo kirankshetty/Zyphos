@@ -19,6 +19,12 @@
 import { pool } from "./db";
 import { executeOrchestration } from "./orchestration-runner";
 import { getBullQueue } from "./bull-worker";
+import { isIdle } from "./db-idle";
+
+// True while jobs may be waiting: at startup (jobs survive restarts), after an enqueue, and
+// until a check finds the queue empty. When it is false and Zyphos is idle, the worker stops
+// querying, so the database can pause (server/db-idle.ts).
+let mayHaveJobs = true;
 
 // ── Table bootstrap ────────────────────────────────────────────────────────────
 
@@ -100,6 +106,7 @@ export async function enqueueJob(
     return `bull:${job.id}`;
   }
   // PG polling fallback
+  mayHaveJobs = true;
   const { rows } = await pool.query(
     `INSERT INTO background_jobs (type, payload, triggered_by) VALUES ($1, $2, $3) RETURNING id`,
     [type, JSON.stringify(payload), triggeredBy]
@@ -131,7 +138,10 @@ async function processNextJob(): Promise<void> {
   const { rows: peek } = await pool.query(
     `SELECT 1 FROM background_jobs WHERE status = 'pending' LIMIT 1`
   );
-  if (peek.length === 0) return;
+  if (peek.length === 0) {
+    if (activeJobs === 0) mayHaveJobs = false;
+    return;
+  }
 
   // Claim the job inside a transaction using FOR UPDATE SKIP LOCKED so
   // multiple server instances never pick the same job (req 1, 15).
@@ -198,12 +208,13 @@ export function startJobWorker(): void {
   // Wrap each tick in .catch() so a DB timeout or network blip never
   // produces an unhandled promise rejection that crashes Node.js (req 2).
   const interval = setInterval(() => {
+    if (!mayHaveJobs && activeJobs === 0 && isIdle()) return;
     processNextJob().catch((err: any) => {
       console.error("[job-queue] Worker tick error (non-fatal):", err.message);
     });
   }, 5_000);
   interval.unref(); // don't keep process alive for worker alone
-  console.log("[job-queue] Worker started — polling every 5 s");
+  console.log("[job-queue] Worker started — polling every 5 s while in use or while jobs wait");
 }
 
 // ── Concurrency guard ─────────────────────────────────────────────────────────
