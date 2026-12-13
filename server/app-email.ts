@@ -9,12 +9,15 @@
 //   whether addresses outside the company are allowed, and how many emails a user may send an hour.
 //
 // The account is the app's chosen one, else the company's default, else the platform's own.
-// In the App Studio preview (env "draft") every email goes only to the person previewing.
+// In the App Studio preview (env "draft") an email goes only to the person previewing, unless
+// some of its recipients are test inboxes listed in EMAIL_ALLOWED_RECIPIENTS (server/mailer.ts):
+// then it goes to those. With EMAIL_DELIVERY=allowlist (a dev server), listed recipients count as
+// the company's own people too, so apps can be tried end to end with test inboxes.
 // Every send is logged in app_email_log. EMAIL_DELIVERY=off still applies (createMailTransport).
 // Tables are raw SQL (created at startup): write with pool queries.
 import { pool } from "./db";
 import { storage } from "./storage";
-import { createMailTransport } from "./mailer";
+import { createMailTransport, deliveryMode, isAllowedRecipient } from "./mailer";
 import { assignedAppRoles } from "./app-rbac";
 import { cacheGet, cacheSet, cacheFlushPrefix } from "./cache";
 import type { EmailConfig } from "@shared/schema";
@@ -263,7 +266,7 @@ export type SendInput = {
 
 export class EmailRefused extends Error {}
 
-export async function sendAppEmail(m: SendInput): Promise<{ sent: number; previewOnly?: boolean }> {
+export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDelivered: number; status: string; note?: string; previewOnly?: boolean }> {
   const settings = await getEmailSettings(m.appId, m.companyId);
   const subject = String(m.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
   if (!subject) throw new EmailRefused("An email needs a subject");
@@ -283,14 +286,23 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; previe
   }
 
   const previewOnly = m.env === "draft";
+  let previewNote: string | null = null;
   if (previewOnly) {
-    if (!m.previewTo) throw new EmailRefused("Preview emails go to you, but your account has no email address");
-    to = [m.previewTo.toLowerCase()];
-    cc = [];
+    const testInboxes = [...to, ...cc].filter(isAllowedRecipient);
+    if (testInboxes.length) {
+      to = testInboxes;
+      cc = [];
+      previewNote = "preview: sent only to test inboxes";
+    } else {
+      if (!m.previewTo) throw new EmailRefused("Preview emails go to you, but your account has no email address");
+      to = [m.previewTo.toLowerCase()];
+      cc = [];
+      previewNote = "preview: sent to the builder";
+    }
   } else if (!settings.allowExternal) {
     const all = [...to, ...cc];
     const inside = await internalAddresses(m.companyId, all);
-    const outside = all.filter((e) => !inside.has(e));
+    const outside = all.filter((e) => !inside.has(e) && !(deliveryMode === "allowlist" && isAllowedRecipient(e)));
     if (outside.length) throw new EmailRefused(`This app may only email the company's own people (not ${outside.slice(0, 3).join(", ")}). An admin can allow outside addresses.`);
   }
 
@@ -310,7 +322,7 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; previe
       [m.appId, m.companyId, m.env, m.userId, m.ruleKey ?? null, [...to, ...cc], subject, status, error?.slice(0, 500) ?? null],
     ).catch((e) => console.error("[app-email] log failed", e?.message));
   try {
-    await transportFor(cfg).sendMail({
+    const info: any = await transportFor(cfg).sendMail({
       from: `"${fromName}" <${cfg.fromEmail}>`,
       to, ...(cc.length ? { cc } : {}),
       replyTo: settings.replyTo || cfg.replyToEmail || undefined,
@@ -318,8 +330,15 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; previe
       html,
       ...(m.text ? { text: m.text } : {}),
     });
-    await log("sent");
-    return { sent: to.length + cc.length, ...(previewOnly ? { previewOnly } : {}) };
+    // Say what really happened: a dev server may log an email instead of sending it.
+    const delivered = Number(info?.zyphosDelivered ?? to.length + cc.length);
+    const held = Number(info?.zyphosHeld ?? 0);
+    const why = deliveryMode === "off" ? "email sending is switched off on this server (EMAIL_DELIVERY=off)"
+      : "not in EMAIL_ALLOWED_RECIPIENTS on this server";
+    const status = held === 0 ? "sent" : delivered === 0 ? "not-delivered" : "partly-sent";
+    const note = [previewNote, held ? `${held} recipient(s) not delivered: ${why}` : null].filter(Boolean).join("; ") || undefined;
+    await log(status, note);
+    return { sent: delivered, notDelivered: held, status, ...(note ? { note } : {}), ...(previewOnly ? { previewOnly } : {}) };
   } catch (err: any) {
     await log("failed", err?.message);
     throw new Error(`The email could not be sent: ${err?.message ?? err}`);

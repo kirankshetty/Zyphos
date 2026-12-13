@@ -67,7 +67,8 @@ services:
       - key: SECRETS_KEY             # the same value as in local .env files that use the dev database
         sync: false
       # The dev database is a copy of production (real recipients, production email settings):
-      # never send email from dev. Emails are logged instead.
+      # never send email from dev. Emails are logged instead. To try email with test inboxes, set
+      # EMAIL_DELIVERY=allowlist and EMAIL_ALLOWED_RECIPIENTS (domains or addresses you own).
       - key: EMAIL_DELIVERY
         value: "off"
       # Neon zyphos-dev project, pooled connection (host contains -pooler), sslmode=verify-full
