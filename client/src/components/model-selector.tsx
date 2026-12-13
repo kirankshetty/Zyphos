@@ -19,22 +19,31 @@ export interface ModelGroup {
   models: ModelOption[];
 }
 
+// Agents run on OpenAI or Claude (server/ai-models.ts). "Zyphos" entries follow
+// the models a super-admin chose in AI Models.
 export const MODEL_GROUPS: ModelGroup[] = [
+  {
+    provider: "Zyphos",
+    icon: "zyphos",
+    color: "text-primary",
+    models: [
+      { value: "platform:standard", label: "Standard model", desc: "Follows the platform choice in AI Models", tier: "fast" },
+      { value: "platform:advanced", label: "Advanced model", desc: "Follows the platform choice in AI Models", tier: "smart" },
+    ],
+  },
   {
     provider: "OpenAI",
     icon: "openai",
     color: "text-emerald-600 dark:text-emerald-400",
     models: [
-      { value: "gpt-4.1",       label: "GPT-4.1",        desc: "Latest, most capable",      tier: "smart" },
-      { value: "gpt-4.1-mini",  label: "GPT-4.1 mini",   desc: "Fast & efficient",           tier: "fast" },
-      { value: "gpt-4.1-nano",  label: "GPT-4.1 nano",   desc: "Fastest, lowest cost",       tier: "fast" },
-      { value: "gpt-4o",        label: "GPT-4o",          desc: "Multimodal, powerful",       tier: "smart" },
-      { value: "gpt-4o-mini",   label: "GPT-4o mini",     desc: "Affordable & capable",       tier: "fast" },
-      { value: "o4-mini",       label: "o4-mini",          desc: "Compact reasoning",          tier: "reasoning" },
-      { value: "o3",            label: "o3",               desc: "Advanced reasoning",         tier: "reasoning" },
-      { value: "o1",            label: "o1",               desc: "Original reasoning model",   tier: "reasoning" },
-      { value: "o1-mini",       label: "o1-mini",          desc: "Compact, reasoning",         tier: "reasoning" },
-      { value: "gpt-4-turbo",   label: "GPT-4 Turbo",     desc: "High capability",            tier: "smart" },
+      { value: "gpt-6.3-astra", label: "GPT-6.3 Astra", desc: "Most capable, highest cost",  tier: "reasoning" },
+      { value: "gpt-6.2-sol",   label: "GPT-6.2 Sol",   desc: "Strong reasoning",            tier: "smart" },
+      { value: "gpt-6.1-terra", label: "GPT-6.1 Terra", desc: "Balanced",                    tier: "smart" },
+      { value: "gpt-6-luna",    label: "GPT-6 Luna",    desc: "Fast, lowest cost",           tier: "fast" },
+      { value: "gpt-5.4-mini",  label: "GPT-5.4 mini",  desc: "Fast",                        tier: "fast" },
+      { value: "gpt-4.1",       label: "GPT-4.1",       desc: "Older",                       tier: "smart" },
+      { value: "gpt-4o",        label: "GPT-4o",        desc: "Older",                       tier: "smart" },
+      { value: "gpt-4o-mini",   label: "GPT-4o mini",   desc: "Older, deprecated by OpenAI", tier: "fast" },
     ],
   },
   {
@@ -43,40 +52,9 @@ export const MODEL_GROUPS: ModelGroup[] = [
     color: "text-orange-600 dark:text-orange-400",
     models: [
       { value: "claude-opus-5-5",   label: "Claude Opus 5.5",   desc: "Most capable",      tier: "smart" },
-      { value: "claude-opus-4-7",   label: "Claude Opus 4.7",   desc: "Powerful",          tier: "smart" },
       { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", desc: "Balanced",          tier: "smart" },
       { value: "claude-haiku-5-5",  label: "Claude Haiku 5.5",  desc: "Fast & affordable", tier: "fast" },
-    ],
-  },
-  {
-    provider: "Google",
-    icon: "google",
-    color: "text-blue-600 dark:text-blue-400",
-    models: [
-      { value: "gemini-2.0-flash",       label: "Gemini 2.0 Flash",    desc: "Fast multimodal",    tier: "fast" },
-      { value: "gemini-2.0-flash-lite",  label: "Gemini 2.0 Flash Lite", desc: "Fastest Google",   tier: "fast" },
-      { value: "gemini-1.5-pro",         label: "Gemini 1.5 Pro",      desc: "Long context",       tier: "smart" },
-      { value: "gemini-1.5-flash",       label: "Gemini 1.5 Flash",    desc: "Balanced",           tier: "fast" },
-    ],
-  },
-  {
-    provider: "Groq",
-    icon: "groq",
-    color: "text-rose-600 dark:text-rose-400",
-    models: [
-      { value: "llama-3.3-70b-versatile",  label: "Llama 3.3 70B",      desc: "Versatile, fast",  tier: "smart" },
-      { value: "llama-3.1-8b-instant",     label: "Llama 3.1 8B",       desc: "Ultra fast",       tier: "fast" },
-      { value: "mixtral-8x7b-32768",       label: "Mixtral 8x7B",       desc: "Long context",     tier: "smart" },
-    ],
-  },
-  {
-    provider: "xAI",
-    icon: "xai",
-    color: "text-neutral-600 dark:text-neutral-400",
-    models: [
-      { value: "grok-3",       label: "Grok 3",       desc: "Most capable",   tier: "smart" },
-      { value: "grok-3-mini",  label: "Grok 3 Mini",  desc: "Fast & efficient", tier: "fast" },
-      { value: "grok-2",       label: "Grok 2",       desc: "Balanced",       tier: "smart" },
+      { value: "claude-opus-4-7",   label: "Claude Opus 4.7",   desc: "Older",             tier: "smart" },
     ],
   },
 ];
@@ -93,6 +71,8 @@ export function getModelProvider(value: string): string {
   for (const group of MODEL_GROUPS) {
     if (group.models.some(m => m.value === value)) return group.provider;
   }
+  if (value.startsWith("platform:")) return "Zyphos";
+  if (value.startsWith("claude-")) return "Anthropic";
   return "OpenAI";
 }
 
@@ -237,7 +217,7 @@ export function ModelSelector({ value, onValueChange, disabled, className, "data
           )}
         </div>
         <div className="border-t px-3 py-2 text-[10px] text-muted-foreground">
-          Non-OpenAI models require additional API key configuration
+          Super-admins choose the Zyphos standard and advanced models in AI Models
         </div>
       </PopoverContent>
     </Popover>

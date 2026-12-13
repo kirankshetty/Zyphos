@@ -356,7 +356,7 @@ export const aiAgents = pgTable("ai_agents", {
   name: text("name").notNull(),
   module: text("module").notNull(),
   description: text("description"),
-  model: text("model").notNull().default("gpt-4o-mini"),
+  model: text("model").notNull().default("platform:standard"),
   systemPrompt: text("system_prompt"),
   tools: jsonb("tools").notNull().default([]),
   temperature: decimal("temperature", { precision: 3, scale: 2 }).notNull().default("0.7"),

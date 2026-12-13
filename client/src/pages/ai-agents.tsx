@@ -37,7 +37,7 @@ import { GenerateWithAI } from "@/components/generate-with-ai";
 const DEFAULT_FORM = {
   name: "",
   description: "",
-  model: "gpt-4o-mini",
+  model: "platform:standard",
   systemPrompt: "",
   temperature: "0.7",
   maxTokens: 2048,

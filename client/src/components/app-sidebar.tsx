@@ -32,7 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   LayoutDashboard, Users, CalendarDays, Clock, Briefcase,
-  DollarSign, Shield, LogOut, Settings, Building2, ShieldCheck, UserCog,
+  DollarSign, Shield, LogOut, Cpu, Settings, Building2, ShieldCheck, UserCog,
   Megaphone, Activity, Globe, FileText, CreditCard, Headphones, Mail,
   Bot, GitBranch, ScrollText, Bell, Receipt, UserCircle, Building, LayoutGrid,
   Wallet, RefreshCw, BarChart3, Gift, ArrowUpDown, ChevronRight, Radar, KeyRound, Fingerprint, Sparkles, Plug, Calculator,
@@ -109,6 +109,7 @@ const supportNav = [
 const operationsNav = [
   { title: "Observability", url: "/observability", icon: Activity },
   { title: "Self-Healing", url: "/self-healing", icon: Stethoscope },
+  { title: "AI Models", url: "/ai-models", icon: Cpu },
 ];
 
 const configurationNav = [
@@ -130,7 +131,7 @@ const settingsNav = [
   { title: "Data Handling", url: "/data-handling", icon: Shield },
 ];
 
-const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability"];
+const SUPER_ADMIN_ONLY_URLS = ["/companies", "/observability", "/ai-models"];
 const PLATFORM_USER_ONLY_URLS = [
   "/", "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
   "/biometric-capture",

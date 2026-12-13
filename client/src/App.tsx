@@ -70,11 +70,12 @@ import DataRepositoriesPage from "@/pages/data-repositories";
 import DataInsightsPage from "@/pages/data-insights";
 import DataLakesPage from "@/pages/data-lakes";
 import SelfHealingPage from "@/pages/self-healing";
+import AiModelsPage from "@/pages/ai-models";
 
 const RESERVED_PATHS = [
   "/", "/super-admin", "/setup-password", "/employees", "/leave", "/attendance", "/recruitment",
   "/payroll", "/data-handling", "/companies", "/roles", "/platform-users",
-  "/announcements", "/observability", "/country-payroll", "/invoicing",
+  "/announcements", "/observability", "/ai-models", "/country-payroll", "/invoicing",
   "/payment-methods", "/helpdesk", "/email-service", "/ai-agents",
   "/orchestrator", "/execution-logs", "/integrators", "/custom-pages", "/page-sections", "/pages", "/sub-companies", "/customer-profile",
   "/templates", "/account-statement", "/notifications", "/pay-now", "/auto-pay",
@@ -196,7 +197,7 @@ function AuthenticatedLayout() {
   }
 
   const isPlatformUser = !!(user as any)?._isPlatformUser;
-  const SUPER_ADMIN_ONLY = ["/companies", "/observability"];
+  const SUPER_ADMIN_ONLY = ["/companies", "/observability", "/ai-models"];
   const PLATFORM_USER_ONLY = [
     "/employees", "/recruitment", "/leave", "/attendance", "/payroll",
     "/notifications", "/account-statement", "/customer-profile", "/sub-companies",
@@ -249,6 +250,7 @@ function AuthenticatedLayout() {
               <Route path="/platform-users" component={PlatformUsersPage} />
               <Route path="/announcements" component={AnnouncementsPage} />
               <Route path="/observability" component={ObservabilityPage} />
+              <Route path="/ai-models" component={AiModelsPage} />
               <Route path="/country-payroll" component={CountryPayrollPage} />
               <Route path="/invoicing" component={InvoicingPage} />
               <Route path="/payment-methods" component={PaymentMethodsPage} />

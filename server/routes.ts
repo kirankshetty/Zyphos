@@ -48,15 +48,14 @@ import { registerAppStudioRoutes } from "./app-studio";
 import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin, pagesForAppRoles } from "./app-access";
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
+import { createAiClient, AI_STANDARD, AI_ADVANCED, aiCompanyContext, registerAiModelRoutes } from "./ai-models";
 
 const AI_CALL_TIMEOUT_MS = 45_000;
 
+// Every OpenAI-style call: models come from the super-admin's AI model settings
+// (AI_STANDARD / AI_ADVANCED), and claude-* models are sent to Anthropic.
 function getOpenAIClient() {
-  const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
-  const baseURL = process.env.OPENAI_API_KEY
-    ? undefined
-    : process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
-  return new OpenAI({ apiKey, baseURL, timeout: AI_CALL_TIMEOUT_MS });
+  return createAiClient(AI_CALL_TIMEOUT_MS);
 }
 
 function getAnthropicClient() {
@@ -779,6 +778,9 @@ export async function registerRoutes(
     })
   );
 
+  // AI model settings can differ per company: tell AI calls which company asked.
+  app.use(aiCompanyContext(getParentCompanyId));
+
   // Session audit middleware — records session creation so there is a trail (req 12)
   app.use((req: any, _res: Response, next: NextFunction) => {
     if (req.session && req.session.userId && !(req.session as any)._audited) {
@@ -947,7 +949,7 @@ Reply conversationally. When you produce a final page description, output it dir
       const userContent = context ? `Context: ${context}\n\n${instruction}` : instruction;
       console.log("[generate-prompt] calling OpenAI with", priorMessages.length, "prior messages");
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemContent },
           ...priorMessages,
@@ -1015,7 +1017,7 @@ YOUR RULES:
 - Always respond with valid JSON only. No markdown, no extra text.`;
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: question.trim() },
@@ -1323,7 +1325,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       req.on("close", () => { clientDisconnected = true; });
 
       const stream = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: message },
@@ -1936,7 +1938,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
       };
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         temperature: 0.4,
         max_tokens: 800,
         messages: [
@@ -2135,7 +2137,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
         try {
           const openai = getOpenAIClient();
           const aiResponse = await openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: AI_STANDARD,
             messages: [
               {
                 role: "system",
@@ -2511,7 +2513,7 @@ Be accurate, comprehensive, and use real statutory rates and rules for the speci
 Return ONLY the JSON object, no markdown formatting, no code blocks.`;
 
       const response = await openaiClient.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [{ role: "user", content: userMessage }],
         max_tokens: 4000,
       });
@@ -2588,7 +2590,7 @@ Be accurate and comprehensive for ${countryName}. Use real statutory rates and r
 Return ONLY the JSON object, no markdown formatting, no code blocks.`;
 
       const response = await openaiClient.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [{ role: "user", content: prompt }],
         max_tokens: 4000,
       });
@@ -2825,7 +2827,7 @@ Base + fixed allowances should sum to ~100. Variable components add on top.
 Return ONLY the JSON array, no markdown, no code blocks.`;
 
     const resp = await openaiClient.chat.completions.create({
-      model: "gpt-4o-mini",
+      model: AI_STANDARD,
       messages: [{ role: "user", content: enrichPrompt }],
       max_tokens: 1500,
     });
@@ -2883,7 +2885,7 @@ Return ONLY valid JSON (no markdown):
 {"summary":{"grossSalary":0,"totalEarnings":0,"totalDeductions":0,"totalTax":0,"netSalary":0,"employerCost":0,"currency":"${config.currency}","payFrequency":"${freq}"},"earnings":[{"name":"","amount":0,"type":"","taxable":true}],"employeeDeductions":[{"name":"","amount":0,"type":""}],"employerContributions":[{"name":"","amount":0}],"taxBreakdown":[{"description":"","amount":0}],"annualProjection":{"grossAnnual":0,"netAnnual":0,"totalTaxAnnual":0,"totalDeductionsAnnual":0}}`;
 
       const response = await openaiClient.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [{ role: "user", content: prompt }],
         max_tokens: 2000,
         response_format: { type: "json_object" },
@@ -3255,7 +3257,7 @@ Return ONLY valid JSON (no markdown):
 
     try {
       const completion = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         max_completion_tokens: 8192,
         messages: [
           {
@@ -3988,7 +3990,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
       }
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemContent },
           { role: "user", content: userContent },
@@ -4063,7 +4065,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
             : "Generate a professional business dashboard page with KPI stat cards and a bar chart section.";
 
           const fallbackResponse = await openai.chat.completions.create({
-            model: "gpt-4o",
+            model: AI_ADVANCED,
             messages: [
               { role: "system", content: systemContent },
               { role: "user", content: fallbackPrompt },
@@ -4144,6 +4146,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
   });
   // Who can use which Custom App (Access Control → Custom Apps), standalone white-labelled apps
   registerAppAccessRoutes(app, { requireAdmin, getSessionCompanyId, getPlatformUserPermissions });
+  registerAiModelRoutes(app, { isSuperAdmin: async (req) => !!req.session.userId && !!(await storage.getUser(req.session.userId)) });
 
   app.get("/api/custom-apps", requireAdmin, async (req, res) => {
     const companyId = await getSessionCompanyId(req);
@@ -4306,7 +4309,7 @@ Return ONLY a single valid JSON object (no markdown, no prose) describing the NE
       "name": "NewAgent_Agent (must end with _Agent, must NOT match any existing agent name above)",
       "description": "One sentence — what this new agent handles",
       "systemPrompt": "You are a [role]. Your specific job is to [focused task].",
-      "model": "gpt-4o-mini"
+      "model": "platform:standard"
     }
   ],
   "workflows": [
@@ -4386,7 +4389,7 @@ Rules:
             module: existingApp.slug,
             description: a.description || "",
             systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
-            model: a.model || "gpt-4o-mini",
+            model: a.model || AI_STANDARD,
             tools: [],
             temperature: "0.70",
             maxTokens: 2048,
@@ -4545,7 +4548,7 @@ Return ONLY a single valid JSON object (no markdown, no prose) with this exact s
       "name": "PascalCase_Agent (must end with _Agent)",
       "description": "One sentence — what data or action this agent handles",
       "systemPrompt": "You are a [role]. Your specific job is to [focused task]. Always [key rules].",
-      "model": "gpt-4o-mini"
+      "model": "platform:standard"
     }
   ],
   "workflows": [
@@ -4614,7 +4617,7 @@ Return ONLY a single valid JSON object (no markdown, no prose):
   "slug": "...",
   "description": "...",
   "icon": "...",
-  "agents": [{"name": "PascalCase_Agent","description":"...","systemPrompt":"...","model":"gpt-4o-mini"}],
+  "agents": [{"name": "PascalCase_Agent","description":"...","systemPrompt":"...","model":"platform:standard"}],
   "workflows": [{"name":"...","description":"...","agentNames":["ExactAgent_Agent"]}],
   "pages": [{"name":"...","description":"Detailed description..."}]
 }`,
@@ -4686,7 +4689,7 @@ Return ONLY a single valid JSON object (no markdown, no prose):
           const agent = await storage.createAiAgent({
             name: a.name, module: plan.slug, description: a.description || "",
             systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
-            model: a.model || "gpt-4o-mini", tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
+            model: a.model || AI_STANDARD, tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
           });
           createdAgentIds.push(agent.id);
           agentNameToId[a.name] = agent.id;
@@ -4838,7 +4841,7 @@ Return ONLY a single valid JSON object (no markdown, no prose):
           const agent = await storage.createAiAgent({
             name: a.name, module: existingApp.slug ?? "", description: a.description || "",
             systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
-            model: a.model || "gpt-4o-mini", tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
+            model: a.model || AI_STANDARD, tools: [], temperature: "0.70", maxTokens: 2048, isActive: true,
           });
           newAgentIds.push(agent.id);
           agentNameToId[a.name] = agent.id;
@@ -5147,7 +5150,7 @@ RULES:
             module: plan.slug,
             description: a.description || "",
             systemPrompt: a.systemPrompt || `You are ${a.name}. ${a.description}`,
-            model: a.model || "gpt-4o-mini",
+            model: a.model || AI_STANDARD,
             tools: [],
             temperature: "0.70",
             maxTokens: 2048,
@@ -5450,7 +5453,7 @@ RULES:
       const openai = getOpenAIClient();
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [
           {
             role: "system",
@@ -5462,7 +5465,7 @@ Each agent object must have these exact fields:
 - "name": string - A clear, descriptive agent name using PascalCase with _Agent suffix (e.g., "CreateJobPosting_Agent")
 - "description": string - A detailed description of what the agent does (2-3 sentences)
 - "systemPrompt": string - A comprehensive system prompt that instructs the AI how to behave as this agent. Include specific instructions about inputs, outputs, and behavior. Should be detailed enough to guide the agent's responses.
-- "model": string - Always "gpt-4o-mini"
+- "model": string - Always "platform:standard" (the model a super-admin chose for agents)
 - "temperature": string - Between "0.2" and "0.8" depending on creativity needed (lower for data processing, higher for recommendations)
 - "maxTokens": number - Between 1024 and 4096 depending on expected output length
 
@@ -5498,7 +5501,7 @@ Respond ONLY with a valid JSON array of agent objects. No markdown, no explanati
           name: def.name || "Unnamed_Agent",
           module,
           description: def.description || "",
-          model: def.model || "gpt-4o-mini",
+          model: def.model || AI_STANDARD,
           systemPrompt: def.systemPrompt || "",
           temperature: String(def.temperature || "0.7"),
           maxTokens: def.maxTokens || 2048,
@@ -5839,7 +5842,7 @@ If no field/section issues found, return: { "issues": [] }`;
 
       const openai = getOpenAIClient();
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [{ role: "user", content: aiPrompt }],
         response_format: { type: "json_object" },
         max_tokens: 4096,
@@ -6029,7 +6032,7 @@ CRITICAL RULES:
 - Respond ONLY with valid JSON — no markdown, no prose outside the JSON.`;
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemContent },
           ...history.map((h: any) => ({ role: h.role as "user" | "assistant", content: h.content })),
@@ -6091,7 +6094,7 @@ Rules:
 
       const openai = getOpenAIClient();
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: `Current rows: ${JSON.stringify(rows)}\n\nCurrent groups: ${JSON.stringify(groups || [])}\n\nInstruction: ${prompt}` },
@@ -6269,7 +6272,7 @@ Rules:
       const openai = getOpenAIClient();
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [
           {
             role: "system",
@@ -6850,7 +6853,7 @@ Provide a consolidated summary with key findings, recommendations, and any items
               const prompt = input?.prompt || input?.description || JSON.stringify(input || {});
               const openai = getOpenAIClient();
               const response = await openai.chat.completions.create({
-                model: agent.model || "gpt-4o-mini",
+                model: agent.model || AI_STANDARD,
                 messages: [
                   ...(agent.systemPrompt ? [{ role: "system" as const, content: agent.systemPrompt }] : []),
                   { role: "user" as const, content: prompt },
@@ -8076,7 +8079,7 @@ Be concise, action-oriented, and confirm resolution clearly.`;
       req.on("close", () => { clientDisconnected = true; });
 
       const stream = await openai.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: AI_STANDARD,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: message + contextStr },
@@ -8224,7 +8227,7 @@ Rules:
 - The summary should be a concise, human-readable description of what will be done`;
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: command },
@@ -9305,7 +9308,7 @@ Rules:
 - Return one integration (the most useful/primary one) for the given prompt`;
 
       const response = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: `Generate a complete integration configuration for: ${prompt.trim()}` },
@@ -9539,7 +9542,7 @@ Rules:
     if (!prompt) return res.status(400).json({ message: "Prompt is required" });
     const openai = getOpenAIClient();
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o",
+      model: AI_ADVANCED,
       temperature: 0.1,
       messages: [
         {
@@ -9663,7 +9666,7 @@ Rules:
         let aiRelationships: any = { tableRelationships: {} };
         try {
           const aiResp = await openai.chat.completions.create({
-            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            model: AI_ADVANCED, temperature: 0.2, response_format: { type: "json_object" },
             messages: [
               { role: "system", content: `Analyze MongoDB collections and infer logical relationships. Return JSON: {"tableRelationships":{"<collection>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<field>","relatedColumn":"<field>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
               { role: "user", content: `Collections:\n\n${schemaSummaryText}` },
@@ -9705,7 +9708,7 @@ Rules:
         let aiRelationships: any = { tableRelationships: {} };
         try {
           const aiResp = await openai.chat.completions.create({
-            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            model: AI_ADVANCED, temperature: 0.2, response_format: { type: "json_object" },
             messages: [
               { role: "system", content: `Analyze the MySQL schema and identify relationships. Return JSON: {"tableRelationships":{"<tableName>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<col>","relatedColumn":"<col>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
               { role: "user", content: `Tables:\n\n${schemaSummaryText}` },
@@ -9807,7 +9810,7 @@ Rules:
         let aiRelationships: any = { tableRelationships: {} };
         try {
           const aiResp = await openai.chat.completions.create({
-            model: "gpt-4o", temperature: 0.2, response_format: { type: "json_object" },
+            model: AI_ADVANCED, temperature: 0.2, response_format: { type: "json_object" },
             messages: [
               { role: "system", content: `Analyze the SQL Server schema and identify relationships. Return JSON: {"tableRelationships":{"<tableName>":[{"relatedTable":"<name>","relationshipType":"one-to-many|many-to-one|many-to-many|one-to-one","joinColumn":"<col>","relatedColumn":"<col>","confidence":0.0-1.0,"reasoning":"<brief>"}]}}` },
               { role: "user", content: `Tables:\n\n${schemaSummaryText.slice(0, 8000)}` },
@@ -9971,7 +9974,7 @@ Rules:
       // 6. Ask AI to identify relationships
       const openai = getOpenAIClient();
       const aiCompletion = await openai.chat.completions.create({
-        model: "gpt-4o",
+        model: AI_ADVANCED,
         temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [
@@ -11017,7 +11020,7 @@ ${schemaText}`,
     let enrichment: any;
     try {
       const resp = await openai.chat.completions.create({
-        model: "gpt-4o", temperature: 0.2,
+        model: AI_ADVANCED, temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [
           {

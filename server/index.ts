@@ -12,6 +12,7 @@ import { runSelfHealingMigration } from "./self-healing-migration";
 import { runAppStudioMigration } from "./app-studio";
 import { runAppAccessMigration } from "./app-access";
 import { runAppRbacMigration } from "./app-rbac";
+import { runAiModelsMigration } from "./ai-models";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
 const app = express();
@@ -77,6 +78,7 @@ app.use((req, res, next) => {
   await runAppStudioMigration();
   await runAppAccessMigration();
   await runAppRbacMigration();
+  await runAiModelsMigration();
 
   await registerRoutes(httpServer, app);
 

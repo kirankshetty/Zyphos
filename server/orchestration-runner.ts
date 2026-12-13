@@ -16,16 +16,13 @@
 import { storage } from "./storage";
 import { pool } from "./db";
 import OpenAI from "openai";
+import { createAiClient } from "./ai-models";
 
 const STEP_OUTPUT_CAP = 2_048; // bytes
 
+// Models come from the AI model settings; claude-* agents run on Claude.
 function getOpenAIClient(): OpenAI {
-  const apiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
-  const baseURL = process.env.OPENAI_API_KEY
-    ? undefined
-    : process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
-  if (!apiKey) throw new Error("OpenAI API key not configured");
-  return new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  return createAiClient(120_000);
 }
 
 function log(message: string, source = "orchestration") {

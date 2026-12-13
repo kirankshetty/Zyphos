@@ -402,7 +402,7 @@ async function checkModelDrift(): Promise<HealingIssue[]> {
         riskLevel: "safe",
         affectedTarget: `AI Agent: ${d.agent_name}`,
         diagnosis: `Avg: ${avgSec}s over ${d.runs} runs. Success rate: ${Math.round((parseInt(d.successes) / parseInt(d.runs)) * 100)}%. Suggests prompt bloat, token pressure, or API degradation.`,
-        proposedFix: "Trim agent system prompt. Consider switching to a faster model variant (e.g. gpt-4o-mini).",
+        proposedFix: "Trim agent system prompt. Consider a faster model (for example the platform standard model in AI Models).",
         fixPayload: { agentId: d.agent_id, agentName: d.agent_name, avgDurationMs: d.avg_duration },
         estimatedImpact: "Trimming system prompt 30% typically cuts execution time proportionally and reduces API costs.",
         requiresConfirmation: false,
