@@ -500,6 +500,10 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const integration = list.find((i) => i.id === wanted || i.name.toLowerCase() === wanted.toLowerCase());
     if (!integration) return res.status(404).json({ message: `This app has no integration "${wanted}"` });
     if (integration.status && integration.status !== "active") return res.status(400).json({ message: `${integration.name} is switched off` });
+    // An app given to another company must not use its owner's credentials (their systems, their
+    // account): only platform integrations and the using company's own ones may be called.
+    if (integration.companyId && ctx.dataCompanyId && integration.companyId !== ctx.dataCompanyId)
+      return res.status(403).json({ message: `${integration.name} belongs to the company that built this app, so it can't be used here. Ask your administrator to connect your own.` });
     if (!ctx.perms.integrationAllowed(integration)) deny(`Your role can't use ${integration.name}.`);
     // Values only fill placeholders: encoded, so they can't change where the call goes.
     const variables: Record<string, string> = {};

@@ -3406,7 +3406,7 @@ Ticket Details:
       const grants = installed.length > 0 && !admin ? await grantsFor(platformUser.id, appCompanyId) : null;
       for (const { app_id } of installed) {
         const appRow = await storage.getCustomApp(app_id);
-        if (!appRow || appRow.companyId) continue;
+        if (!appRow || appRow.companyId === platformUser.companyId || appRow.companyId === appCompanyId) continue; // own apps' pages are listed above
         const g = grants?.get(app_id);
         if (grants && !g) continue;
         const roleIds = await pagesForAppRoles(platformUser.id, appCompanyId, app_id, admin, appRow.pageIds ?? []);

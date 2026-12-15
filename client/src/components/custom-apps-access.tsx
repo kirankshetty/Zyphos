@@ -34,11 +34,12 @@ type AppInfo = {
   id: string; name: string; description?: string; platform: boolean; studio: boolean;
   pages: Page[]; assignments: Assignment[]; standalone: Standalone | null; suggestedSlug: string;
   access: AppAccessInfo;
+  installed?: boolean; sharedFrom?: string | null;
 };
 type CompanyData = {
   company: { id: string; name: string; shortCode: string | null; logoUrl: string | null };
   canInstall: boolean; canSetDomain: boolean;
-  apps: AppInfo[]; installable: { id: string; name: string }[];
+  apps: AppInfo[]; installable: { id: string; name: string; owner: string | null }[];
   roles: { id: string; name: string }[]; users: { id: string; name: string; emailId: string }[];
 };
 
@@ -291,12 +292,14 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
           <div className="flex-1 min-w-0">
             <CardTitle className="text-base flex items-center gap-2 flex-wrap">
               {app.name}
-              {app.platform ? <Badge variant="secondary" className="text-[10px]">Platform app · shared install</Badge> : <Badge variant="outline" className="text-[10px]">Company app</Badge>}
+              {app.platform ? <Badge variant="secondary" className="text-[10px]">Platform app · shared install</Badge>
+                : app.sharedFrom ? <Badge variant="secondary" className="text-[10px]" title="Built by another company. It is edited there; this company has its own data, roles and settings.">From {app.sharedFrom} · shared install</Badge>
+                : <Badge variant="outline" className="text-[10px]">Company app</Badge>}
               {app.studio && <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">App Studio</Badge>}
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">{app.pages.length} pages{app.description ? ` · ${app.description}` : ""}</p>
           </div>
-          {app.platform && data.canInstall && (
+          {(app.installed ?? app.platform) && data.canInstall && (
             <Button size="sm" variant="ghost" className="text-destructive" disabled={uninstall.isPending}
               onClick={() => { if (confirm(`Remove "${app.name}" from ${data.company.name}? People lose access; the company's data in the app is kept.`)) uninstall.mutate(); }}
               data-testid={`button-uninstall-${app.id}`}>
@@ -486,10 +489,12 @@ export function CustomAppsAccess({ isSuperAdmin }: { isSuperAdmin: boolean }) {
             {isSuperAdmin && data?.canInstall && (
               <div className="flex items-end gap-2">
                 <div className="space-y-1 min-w-[240px]">
-                  <Label className="text-xs">Give a platform app to this company</Label>
+                  <Label className="text-xs">Give an app to this company</Label>
                   <Select value={installId} onValueChange={setInstallId}>
-                    <SelectTrigger className="h-9" data-testid="select-install-app"><SelectValue placeholder={data.installable.length ? "Choose a platform app" : "No other platform apps"} /></SelectTrigger>
-                    <SelectContent>{data.installable.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent>
+                    <SelectTrigger className="h-9" data-testid="select-install-app"><SelectValue placeholder={data.installable.length ? "Choose an app" : "No other apps"} /></SelectTrigger>
+                    <SelectContent>{data.installable.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>{a.name}<span className="text-muted-foreground"> · {a.owner ? `by ${a.owner}` : "platform"}</span></SelectItem>
+                    ))}</SelectContent>
                   </Select>
                 </div>
                 <Button size="sm" className="h-9" disabled={!installId || install.isPending} onClick={() => install.mutate()} data-testid="button-install-app">

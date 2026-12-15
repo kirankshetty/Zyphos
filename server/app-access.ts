@@ -1,8 +1,10 @@
 // Who can use which Custom App, and how.
 //
 // - A company's own apps (custom_apps.company_id = the company) are always available to it.
-//   Platform apps (company_id NULL) are "installed" into companies by a super-admin
-//   (app_installs): one shared app, its data kept apart per company in app_records.company_id.
+//   Any app, a platform app (company_id NULL) or another company's, can be "installed" into a
+//   company by a super-admin (app_installs): one shared app, edited only by its owner in App
+//   Studio, its data, roles, email and standalone settings kept apart per company. It can't call
+//   integrations that belong to another company (app-runtime.ts).
 // - Assignments (app_assignments) give an app to a role or a user of a company: all its pages
 //   (page_ids NULL, which includes pages added later) or a chosen set, either inside Zyphos
 //   ("embedded": in the Zyphos menu) or as a standalone, white-labelled app ("standalone").
@@ -112,7 +114,8 @@ export async function isInstalled(appId: string, companyId: string): Promise<boo
 export async function appAvailableTo(app: { id: string; companyId: string | null }, companyId: string | null): Promise<boolean> {
   if (!companyId) return false;
   if ((app.companyId ?? null) === companyId) return true;
-  return !app.companyId && (await isInstalled(app.id, companyId));
+  // Any app can be installed in another company (platform apps and other companies' apps).
+  return isInstalled(app.id, companyId);
 }
 
 type Grant = { pageIds: Set<string> | "all"; embedded: boolean; standalone: boolean; appOnly: boolean; standalonePages: Set<string> | "all" };
@@ -160,8 +163,10 @@ async function appsOfCompany(companyId: string): Promise<any[]> {
   const installed = await q(
     `SELECT i.app_id FROM app_installs i WHERE i.company_id = $1`, [companyId],
   );
-  const platform = (await Promise.all(installed.map((r) => storage.getCustomApp(r.app_id)))).filter((a) => a && !a.companyId) as any[];
-  return [...own, ...platform];
+  const ownIds = new Set(own.map((a) => a.id));
+  const shared = (await Promise.all(installed.filter((r) => !ownIds.has(r.app_id)).map((r) => storage.getCustomApp(r.app_id))))
+    .filter((a) => a && a.companyId !== companyId) as any[];
+  return [...own, ...shared];
 }
 
 async function publishedPagesById(ids: string[]): Promise<any[]> {
@@ -222,10 +227,8 @@ export async function copyReferenceRecordsToLive(appId: string, companyId: strin
 
 export async function copyReferenceRecordsForApp(appId: string, appCompanyId: string | null) {
   await copyReferenceRecordsToLive(appId, appCompanyId);
-  if (!appCompanyId) {
-    for (const r of await q(`SELECT company_id FROM app_installs WHERE app_id = $1`, [appId])) {
-      await copyReferenceRecordsToLive(appId, r.company_id);
-    }
+  for (const r of await q(`SELECT company_id FROM app_installs WHERE app_id = $1`, [appId])) {
+    if (r.company_id !== appCompanyId) await copyReferenceRecordsToLive(appId, r.company_id);
   }
 }
 
@@ -343,8 +346,11 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     let installable: any[] = [];
     if (m.superAdmin) {
       const installedIds = new Set(apps.map((a) => a.id));
-      installable = (await storage.getCustomApps(null)).filter((a: any) => !a.companyId && !installedIds.has(a.id))
-        .map((a: any) => ({ id: a.id, name: a.name, description: a.description }));
+      const names = new Map((await q(`SELECT id, org_name FROM companies`)).map((c) => [c.id, c.org_name as string]));
+      installable = (await storage.getCustomApps(null))
+        .filter((a: any) => a.companyId !== m.companyId && !installedIds.has(a.id) && (a.status ?? "active") !== "archived")
+        .map((a: any) => ({ id: a.id, name: a.name, description: a.description, owner: a.companyId ? names.get(a.companyId) ?? "another company" : null }))
+        .sort((x: any, y: any) => (x.owner ?? "").localeCompare(y.owner ?? "") || x.name.localeCompare(y.name));
     }
     const out = [];
     for (const a of apps) {
@@ -358,6 +364,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       out.push({
         id: a.id, name: a.name, description: a.description, icon: a.icon,
         platform: !a.companyId, studio: studioApps.has(a.id),
+        installed: a.companyId !== m.companyId,
+        sharedFrom: a.companyId && a.companyId !== m.companyId ? (await storage.getCompany(a.companyId))?.orgName ?? "another company" : null,
         pages,
         assignments: assignments.filter((x) => x.appId === a.id),
         standalone: s ? {
@@ -386,9 +394,10 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
   // Super-admin: give a platform app to a company (shared install: one app, the company's own data).
   app.post("/api/app-access/installs", requireAdmin, handle(async (req, res) => {
     const m = await managedCompany(req);
-    if (!m.superAdmin) throw new HttpError(403, "Only super-admins install platform apps");
+    if (!m.superAdmin) throw new HttpError(403, "Only super-admins give apps to companies");
     const appRow = await storage.getCustomApp(String(req.body?.appId || ""));
-    if (!appRow || appRow.companyId) throw new HttpError(400, "Only platform apps (not owned by a company) can be installed");
+    if (!appRow) throw new HttpError(404, "App not found");
+    if (appRow.companyId === m.companyId) throw new HttpError(400, "This company already owns the app");
     await q(`INSERT INTO app_installs (app_id, company_id, installed_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [appRow.id, m.companyId, m.userId]);
     await copyReferenceRecordsToLive(appRow.id, m.companyId);
     res.json({ installed: true });
@@ -397,7 +406,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
   // Super-admin: take a platform app away from a company. Its data stays, in case it is installed again.
   app.delete("/api/app-access/installs/:appId", requireAdmin, handle(async (req, res) => {
     const m = await managedCompany(req);
-    if (!m.superAdmin) throw new HttpError(403, "Only super-admins remove platform apps");
+    if (!m.superAdmin) throw new HttpError(403, "Only super-admins take apps away from companies");
     const appId = String(req.params.appId);
     await q(`DELETE FROM app_installs WHERE app_id = $1 AND company_id = $2`, [appId, m.companyId]);
     await q(`DELETE FROM app_assignments WHERE app_id = $1 AND company_id = $2`, [appId, m.companyId]);
