@@ -452,7 +452,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: "seed_records",
-    description: "Add records to a data collection in the preview so pages show realistic content. Use reference=true for lists the live app also needs (leave types, holidays, departments, policies): they are copied to the live app at publish if its collection is still empty. Sample activity (requests, payslips, attendance) uses reference=false and stays in the preview. replace=true first clears the collection's preview records.",
+    description: "Add records to a data collection in the preview so pages show realistic content. Use reference=true for lists the live app also needs (leave types, holidays, departments, policies): they are copied to the live app at publish if its collection is still empty. Other companies given this app start with none of them (only platform apps share their lists), so every list page must let an administrator add, edit and remove its items. Sample activity (requests, payslips, attendance) uses reference=false and stays in the preview. replace=true first clears the collection's preview records.",
     eager_input_streaming: true,
     input_schema: {
       type: "object",
@@ -861,7 +861,7 @@ HOW AN APP IS PUT TOGETHER
 - Each page's scripts run as the page loads. Code that needs the DOM goes in a DOMContentLoaded handler or an Alpine component (Alpine.data registered on "alpine:init").
 
 THE zyphos RUNTIME (ready before your scripts run; every call returns a Promise)
-- zyphos.me() → { user: {id, name, email, designation, isAdmin}, employee: {employeeId, firstName, lastName, department, designation, joinDate, location, grade, panMasked, bankAccountMasked, …} or null, company: {id, name} or null }. Fall back gracefully when employee is null (an admin testing the app).
+- zyphos.me() → { user: {id, name, email, designation, isAdmin}, employee: {employeeId, firstName, lastName, department, designation, joinDate, location, grade, panMasked, bankAccountMasked, …} or null, company: {id, name, logoUrl} or null }. The app may be given to other companies: never write a company's name, logo, email address or domain into pages, shell, app.js or agent prompts; take them from zyphos.me().company or from the app's own settings data. Fall back gracefully when employee is null (an admin testing the app).
 - zyphos.data.list(collection, { where: { field: value }, mine: true, limit: 100, order: "desc" }) → array of records, newest first. A record is its fields plus id, _createdAt, _updatedAt, _createdBy. "mine" keeps records the current user created.
 - zyphos.data.get(collection, id) · zyphos.data.create(collection, fields) → record · zyphos.data.update(collection, id, fields) merges fields → record · zyphos.data.remove(collection, id)
 - zyphos.agent(nameOrId, input) → { output } runs one of this app's AI agents (attach or create it first).

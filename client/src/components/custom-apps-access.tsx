@@ -34,7 +34,7 @@ type AppInfo = {
   id: string; name: string; description?: string; platform: boolean; studio: boolean;
   pages: Page[]; assignments: Assignment[]; standalone: Standalone | null; suggestedSlug: string;
   access: AppAccessInfo;
-  installed?: boolean; sharedFrom?: string | null;
+  installed?: boolean; sharedFrom?: string | null; ownerMentions?: { owner: string; pages: number; agents: number } | null;
 };
 type CompanyData = {
   company: { id: string; name: string; shortCode: string | null; logoUrl: string | null };
@@ -298,6 +298,15 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
               {app.studio && <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">App Studio</Badge>}
             </CardTitle>
             <p className="text-xs text-muted-foreground mt-0.5">{app.pages.length} pages{app.description ? ` · ${app.description}` : ""}</p>
+            {app.sharedFrom && (
+              <p className="text-xs text-muted-foreground mt-1">Only the app's pages and features come from {app.sharedFrom}; this company starts with its own empty lists (templates, pay groups, policies …).</p>
+            )}
+            {app.ownerMentions && (
+              <p className="text-xs text-amber-700 dark:text-amber-400 mt-1" data-testid={`warn-owner-mentions-${app.id}`}>
+                Its {[app.ownerMentions.pages ? `${app.ownerMentions.pages} page${app.ownerMentions.pages === 1 ? "" : "s"}` : "", app.ownerMentions.agents ? `${app.ownerMentions.agents} AI agent${app.ownerMentions.agents === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ")} still
+                name {app.ownerMentions.owner}. Ask {app.ownerMentions.owner} to replace that with the using company's name in App Studio.
+              </p>
+            )}
           </div>
           {(app.installed ?? app.platform) && data.canInstall && (
             <Button size="sm" variant="ghost" className="text-destructive" disabled={uninstall.isPending}
@@ -460,10 +469,12 @@ export function CustomAppsAccess({ isSuperAdmin }: { isSuperAdmin: boolean }) {
 
   const install = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/app-access/installs", { companyId, appId: installId })).json(),
-    onSuccess: () => {
+    onSuccess: (r: any) => {
       setInstallId("");
       queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/app-access/") });
-      toast({ title: "App given to the company", description: "Now choose who gets it." });
+      toast({ title: "App given to the company", description: r?.startingData === false
+        ? "Only its pages and features were given; the company adds its own lists (templates, pay groups …). Now choose who gets it."
+        : "Now choose who gets it." });
     },
     onError: (e: any) => toast({ title: "Not installed", description: e.message, variant: "destructive" }),
   });

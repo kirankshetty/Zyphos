@@ -211,9 +211,23 @@ export async function studioAppOfPage(pageId: string): Promise<{ appId: string; 
   return row ? { appId: row.app_id, appName: row.name } : null;
 }
 
+/** Where another company's app still names the company that built it (pages, menu, agents). */
+export async function ownerMentions(app: any): Promise<{ owner: string; pages: number; agents: number } | null> {
+  if (!app?.companyId) return null;
+  const owner = (await storage.getCompany(app.companyId))?.orgName?.trim();
+  if (!owner || owner.length < 3) return null;
+  const like = `%${owner.replace(/[\\%_]/g, (c: string) => `\\${c}`)}%`;
+  const [p] = await q(`SELECT COUNT(*)::int AS n FROM custom_pages WHERE id = ANY($1) AND content::text ILIKE $2`, [(app.pageIds as string[]) ?? [], like]);
+  const [a] = await q(
+    `SELECT COUNT(*)::int AS n FROM ai_agents WHERE id = ANY($1) AND (system_prompt ILIKE $2 OR description ILIKE $2)`,
+    [(app.agentIds as string[]) ?? [], like],
+  );
+  return p.n || a.n ? { owner, pages: p.n, agents: a.n } : null;
+}
+
 // At publish: reference data (lists of leave types, holidays, departments …) goes live for
-// collections that have no live data yet, for the app's company and every company that
-// installed it. Sample data stays in the preview.
+// collections that have no live data yet, for the app's company and, for platform apps, every
+// company that installed it. Sample data stays in the preview.
 export async function copyReferenceRecordsToLive(appId: string, companyId: string | null) {
   await q(
     `INSERT INTO app_records (app_id, company_id, env, collection, data, reference, created_by)
@@ -227,8 +241,10 @@ export async function copyReferenceRecordsToLive(appId: string, companyId: strin
 
 export async function copyReferenceRecordsForApp(appId: string, appCompanyId: string | null) {
   await copyReferenceRecordsToLive(appId, appCompanyId);
+  // Only platform apps share their starting lists; a company's lists stay with that company.
+  if (appCompanyId) return;
   for (const r of await q(`SELECT company_id FROM app_installs WHERE app_id = $1`, [appId])) {
-    if (r.company_id !== appCompanyId) await copyReferenceRecordsToLive(appId, r.company_id);
+    await copyReferenceRecordsToLive(appId, r.company_id);
   }
 }
 
@@ -366,6 +382,7 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
         platform: !a.companyId, studio: studioApps.has(a.id),
         installed: a.companyId !== m.companyId,
         sharedFrom: a.companyId && a.companyId !== m.companyId ? (await storage.getCompany(a.companyId))?.orgName ?? "another company" : null,
+        ownerMentions: a.companyId && a.companyId !== m.companyId ? await ownerMentions(a) : null,
         pages,
         assignments: assignments.filter((x) => x.appId === a.id),
         standalone: s ? {
@@ -399,8 +416,10 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     if (!appRow) throw new HttpError(404, "App not found");
     if (appRow.companyId === m.companyId) throw new HttpError(400, "This company already owns the app");
     await q(`INSERT INTO app_installs (app_id, company_id, installed_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [appRow.id, m.companyId, m.userId]);
-    await copyReferenceRecordsToLive(appRow.id, m.companyId);
-    res.json({ installed: true });
+    // Another company's app brings only its pages and features: its lists (templates, pay groups,
+    // policies, holidays …) are that company's own, so the new company starts with none.
+    if (!appRow.companyId) await copyReferenceRecordsToLive(appRow.id, m.companyId);
+    res.json({ installed: true, startingData: !appRow.companyId, ownerMentions: await ownerMentions(appRow) });
   }));
 
   // Super-admin: take a platform app away from a company. Its data stays, in case it is installed again.

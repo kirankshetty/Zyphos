@@ -323,7 +323,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
         };
       }
     }
-    res.json({ user, employee, company: company ? { id: company.id, name: company.orgName } : null, env: ctx.env });
+    res.json({ user, employee, company: company ? { id: company.id, name: company.orgName, logoUrl: (company as any).companyLogoUrl ?? null } : null, env: ctx.env });
   }));
 
   // The user's roles and permissions in the app, for zyphos.access / zyphos.can() and page lists.
