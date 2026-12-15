@@ -477,10 +477,12 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const html = typeof b.html === "string" ? fillTemplate(b.html, data, true) : undefined;
     if (!text && !html) throw new EmailRefused("An email needs text or html");
     if ((text?.length ?? 0) + (html?.length ?? 0) > 200_000) throw new EmailRefused("The email is too long");
+    const { parseAttachments } = await import("./app-email");
+    const attachments = parseAttachments(b.attachments);
     const result = await sendAppEmail({
       appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, userId: ctx.userId,
       previewTo: ctx.env === "draft" ? await userEmail(ctx) : null,
-      to: list(b.to), cc: list(b.cc), subject: fillTemplate(String(b.subject ?? ""), data), text, html,
+      to: list(b.to), cc: list(b.cc), subject: fillTemplate(String(b.subject ?? ""), data), text, html, attachments,
     });
     res.json(result);
   }));

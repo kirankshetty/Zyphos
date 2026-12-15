@@ -67,6 +67,7 @@ export async function runAppEmailMigration(): Promise<void> {
       created_at TIMESTAMP NOT NULL DEFAULT NOW()
     );
     CREATE INDEX IF NOT EXISTS app_email_log_recent ON app_email_log (app_id, company_id, created_at DESC);
+    ALTER TABLE app_email_log ADD COLUMN IF NOT EXISTS attachments JSONB;
     CREATE INDEX IF NOT EXISTS app_email_log_user ON app_email_log (user_id, created_at DESC);
     ALTER TABLE custom_apps ADD COLUMN IF NOT EXISTS integration_ids TEXT[] DEFAULT '{}';
   `);
@@ -262,9 +263,57 @@ export type SendInput = {
   text?: string;
   html?: string;
   ruleKey?: string | null;
+  attachments?: Attachment[];
 };
 
 export class EmailRefused extends Error {}
+
+// ─── Attachments (zyphos.email({ attachments })) ──────────────────────────────
+// A page sends files as base64 (or a data: URL; app-frame.tsx converts Blobs). Each file's
+// extension must be allowed and its first bytes must match it, so a renamed file is refused.
+export type Attachment = { filename: string; content: Buffer; contentType: string };
+export const ATTACHMENT_LIMITS = { files: 5, totalBytes: 10 * 1024 * 1024 };
+const ATTACHMENT_TYPES: Record<string, { mime: string; magic?: (b: Buffer) => boolean }> = {
+  pdf: { mime: "application/pdf", magic: (b) => b.subarray(0, 5).toString("latin1") === "%PDF-" },
+  png: { mime: "image/png", magic: (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  jpg: { mime: "image/jpeg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  jpeg: { mime: "image/jpeg", magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  docx: { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", magic: (b) => b[0] === 0x50 && b[1] === 0x4b },
+  xlsx: { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", magic: (b) => b[0] === 0x50 && b[1] === 0x4b },
+  csv: { mime: "text/csv", magic: (b) => !b.subarray(0, 4096).includes(0) },
+  txt: { mime: "text/plain", magic: (b) => !b.subarray(0, 4096).includes(0) },
+};
+
+/** Check and decode the attachments a page sent. Throws EmailRefused with a reason. */
+export function parseAttachments(input: unknown): Attachment[] {
+  if (input == null) return [];
+  const list = Array.isArray(input) ? input : [input];
+  if (list.length > ATTACHMENT_LIMITS.files) throw new EmailRefused(`At most ${ATTACHMENT_LIMITS.files} attachments per email`);
+  let total = 0;
+  return list.map((a: any, n) => {
+    const filename = String(a?.filename ?? a?.name ?? "").split(/[\\/]/).pop()!.replace(/[\r\n"<>:*?|]/g, "").trim().slice(0, 120);
+    if (!filename) throw new EmailRefused(`Attachment ${n + 1} needs a filename`);
+    const ext = filename.toLowerCase().split(".").pop() ?? "";
+    const type = filename.includes(".") ? ATTACHMENT_TYPES[ext] : undefined;
+    if (!type) throw new EmailRefused(`${filename}: only ${Object.keys(ATTACHMENT_TYPES).join(", ")} files can be attached`);
+    let raw = String(a?.content ?? "");
+    const dataUrl = raw.match(/^data:([^;,]*)(;[^,]*)?,/);
+    if (dataUrl) {
+      if (!/;base64/.test(dataUrl[2] ?? "")) throw new EmailRefused(`${filename}: a data URL must be base64`);
+      raw = raw.slice(dataUrl[0].length);
+    }
+    const declared = String(a?.contentType ?? dataUrl?.[1] ?? "").toLowerCase().split(";")[0].trim();
+    if (declared && declared !== type.mime && declared !== "application/octet-stream")
+      throw new EmailRefused(`${filename}: the file type (${declared}) does not match its name`);
+    if (!/^[A-Za-z0-9+/=\s_-]*$/.test(raw)) throw new EmailRefused(`${filename}: content must be base64`);
+    const content = Buffer.from(raw, "base64");
+    if (!content.length) throw new EmailRefused(`${filename} is empty`);
+    if (type.magic && !type.magic(content)) throw new EmailRefused(`${filename} is not a real .${ext} file`);
+    total += content.length;
+    if (total > ATTACHMENT_LIMITS.totalBytes) throw new EmailRefused(`Attachments may total at most ${ATTACHMENT_LIMITS.totalBytes / 1024 / 1024} MB per email`);
+    return { filename, content, contentType: type.mime };
+  });
+}
 
 export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDelivered: number; status: string; note?: string; previewOnly?: boolean }> {
   const settings = await getEmailSettings(m.appId, m.companyId);
@@ -318,8 +367,9 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDel
   const html = m.html ? cleanHtml(m.html) : asHtml(m.text ?? "");
   const log = async (status: string, error?: string) =>
     q(
-      `INSERT INTO app_email_log (app_id, company_id, env, user_id, rule_key, recipients, subject, status, error) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [m.appId, m.companyId, m.env, m.userId, m.ruleKey ?? null, [...to, ...cc], subject, status, error?.slice(0, 500) ?? null],
+      `INSERT INTO app_email_log (app_id, company_id, env, user_id, rule_key, recipients, subject, status, error, attachments) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [m.appId, m.companyId, m.env, m.userId, m.ruleKey ?? null, [...to, ...cc], subject, status, error?.slice(0, 500) ?? null,
+        m.attachments?.length ? JSON.stringify(m.attachments.map((a) => ({ name: a.filename, size: a.content.length }))) : null],
     ).catch((e) => console.error("[app-email] log failed", e?.message));
   try {
     const info: any = await transportFor(cfg).sendMail({
@@ -329,6 +379,7 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDel
       subject: previewOnly ? `[Preview] ${subject}` : subject,
       html,
       ...(m.text ? { text: m.text } : {}),
+      ...(m.attachments?.length ? { attachments: m.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })) } : {}),
     });
     // Say what really happened: a dev server may log an email instead of sending it.
     const delivered = Number(info?.zyphosDelivered ?? to.length + cc.length);
@@ -425,7 +476,7 @@ export async function runEmailRules(ev: RuleEvent): Promise<void> {
 
 export async function recentLog(appId: string, companyId: string | null, limit = 30) {
   return q(
-    `SELECT env, rule_key AS "ruleKey", recipients, subject, status, error, created_at AS "createdAt"
+    `SELECT env, rule_key AS "ruleKey", recipients, subject, status, error, attachments, created_at AS "createdAt"
        FROM app_email_log WHERE app_id = $1 AND company_id IS NOT DISTINCT FROM $2 ORDER BY created_at DESC LIMIT $3`,
     [appId, companyId, limit],
   );

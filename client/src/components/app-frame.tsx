@@ -145,6 +145,26 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
     const withAs = (url: string) => (as ? `${url}${url.includes("?") ? "&" : "?"}${as}` : url);
     const col = (c: unknown) => `${base}/records/${encodeURIComponent(String(c))}`;
 
+    // zyphos.email({ attachments }): pages may pass a Blob/File, ArrayBuffer or typed array as
+    // content (they survive postMessage); the server takes base64, so convert them here.
+    async function withEncodedAttachments(m: any): Promise<any> {
+      if (!m || typeof m !== "object" || m.attachments == null) return m;
+      const list = Array.isArray(m.attachments) ? m.attachments : [m.attachments];
+      const toBase64 = (bytes: Uint8Array) => {
+        let s = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+        return btoa(s);
+      };
+      const attachments = await Promise.all(list.map(async (a: any) => {
+        const c = a?.content;
+        if (c instanceof Blob) return { ...a, filename: a.filename ?? (c as File).name, contentType: a.contentType ?? (c.type || undefined), content: toBase64(new Uint8Array(await c.arrayBuffer())) };
+        if (c instanceof ArrayBuffer) return { ...a, content: toBase64(new Uint8Array(c)) };
+        if (ArrayBuffer.isView(c)) return { ...a, content: toBase64(new Uint8Array(c.buffer, c.byteOffset, c.byteLength)) };
+        return a;
+      }));
+      return { ...m, attachments };
+    }
+
     async function run(method: string, args: any[]): Promise<unknown> {
       switch (method) {
         case "me": return http("GET", withAs(`${base}/me`));
@@ -162,7 +182,7 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "data.update": return http("PATCH", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`), args[2] ?? {});
         case "data.remove": return http("DELETE", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`));
         case "agent": return http("POST", withAs(`${base}/agents/${encodeURIComponent(String(args[0]))}/run`), { input: args[1] });
-        case "email": return http("POST", withAs(`${base}/email`), args[0] ?? {});
+        case "email": return http("POST", withAs(`${base}/email`), await withEncodedAttachments(args[0] ?? {}));
         case "integration": return http("POST", withAs(`${base}/integrations/${encodeURIComponent(String(args[0]))}/call`), {
           variables: args[1]?.variables ?? {}, payload: args[1]?.payload,
         });

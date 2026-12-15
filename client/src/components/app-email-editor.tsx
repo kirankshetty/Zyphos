@@ -26,7 +26,7 @@ type EmailInfo = {
   customized: boolean;
   hasDefault: boolean;
   roles: { key: string; name: string }[];
-  log: { env: string; ruleKey: string | null; recipients: string[]; subject: string; status: string; error: string | null; createdAt: string }[];
+  log: { env: string; ruleKey: string | null; recipients: string[]; subject: string; status: string; error: string | null; attachments?: { name: string; size: number }[] | null; createdAt: string }[];
 };
 
 const DEFAULT_ACCOUNT = "__default__";
@@ -222,7 +222,7 @@ export function AppEmailEditor({ appId, appName, collections, companyId }: { app
                     <span className="text-muted-foreground w-32 shrink-0">{new Date(l.createdAt).toLocaleString()}</span>
                     <Badge variant={l.status === "sent" ? "secondary" : l.status === "partly-sent" ? "outline" : "destructive"} className="text-[10px]">{l.status.replace("-", " ")}</Badge>
                     {l.env === "draft" && <Badge variant="outline" className="text-[10px]">preview</Badge>}
-                    <span className="truncate flex-1" title={l.error ?? l.subject}>{l.subject}{l.error ? ` · ${l.error}` : ""}</span>
+                    <span className="truncate flex-1" title={l.error ?? l.subject}>{l.subject}{l.attachments?.length ? ` · 📎 ${l.attachments.map((x: any) => x.name).join(", ")}` : ""}{l.error ? ` · ${l.error}` : ""}</span>
                     <span className="text-muted-foreground shrink-0">{l.ruleKey ? `rule ${l.ruleKey}` : "page"} · {l.recipients.length} recipient{l.recipients.length === 1 ? "" : "s"}</span>
                   </div>
                 ))}
