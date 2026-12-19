@@ -95,6 +95,12 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       open: function (id, o) { return call("files.open", [id, o || {}]); },
       remove: function (id) { return call("files.remove", [id]); }
     },
+    company: {
+      get: function () { return call("company.get"); },
+      update: function (id, f) { return call("company.update", [id, f || {}]); },
+      setLogo: function (id, file) { return call("company.setLogo", [id, file]); },
+      addSubCompany: function (f) { return call("company.addSub", [f || {}]); }
+    },
     guests: {
       invite: function (o) { return call("guests.invite", [o || {}]); },
       list: function () { return call("guests.list"); },
@@ -226,6 +232,15 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
           return null;
         }
         case "files.remove": return http("DELETE", withAs(`${base}/files/${encodeURIComponent(String(args[0]))}`));
+        case "company.get": return http("GET", withAs(`${base}/company`));
+        case "company.update": return http("PATCH", withAs(`${base}/company/${encodeURIComponent(String(args[0]))}`), args[1] ?? {});
+        case "company.setLogo": {
+          const f = args[1];
+          let content = f?.content ?? f, name = f?.name, contentType = f?.contentType;
+          if (f instanceof Blob) { content = toBase64(new Uint8Array(await f.arrayBuffer())); name = (f as File).name ?? "logo.png"; contentType = f.type || undefined; }
+          return http("POST", withAs(`${base}/company/${encodeURIComponent(String(args[0]))}/logo`), { name, content, contentType });
+        }
+        case "company.addSub": return http("POST", withAs(`${base}/company-subs`), args[0] ?? {});
         case "guests.invite": return http("POST", withAs(`${base}/guests`), args[0] ?? {});
         case "guests.list": return http("GET", withAs(`${base}/guests`));
         case "guests.revoke": return http("POST", withAs(`${base}/guests/${encodeURIComponent(String(args[0]))}/revoke`), {});

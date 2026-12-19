@@ -1450,13 +1450,22 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
     });
   });
 
+  // Super-admins manage every company; company users may only read their own company and its
+  // sub-companies (contact details are changed from Custom Apps: server/app-company.ts, or Sub-companies).
+  const isSuperAdminSession = async (req: Request) => !!(req.session.userId && (await storage.getUser(req.session.userId)));
   app.get("/api/companies/:id", requireAdmin, async (req, res) => {
     const c = await storage.getCompany(req.params.id);
     if (!c) return res.status(404).json({ message: "Company not found" });
+    if (!(await isSuperAdminSession(req))) {
+      const pu = await storage.getPlatformUser(req.session.userId!);
+      if (!pu?.companyId || (c.id !== pu.companyId && c.parentCompanyId !== pu.companyId && c.id !== (pu as any).subCompanyId))
+        return res.status(404).json({ message: "Company not found" });
+    }
     res.json(c);
   });
 
   app.post("/api/companies", requireAdmin, upload.single("companyLogo"), async (req, res) => {
+    if (!(await isSuperAdminSession(req))) return res.status(403).json({ message: "Only super-admins create companies" });
     const body = { ...req.body };
     if (req.file) {
       body.companyLogoUrl = `/uploads/${req.file.filename}`;
@@ -1471,6 +1480,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   app.patch("/api/companies/:id", requireAdmin, upload.single("companyLogo"), async (req, res) => {
+    if (!(await isSuperAdminSession(req))) return res.status(403).json({ message: "Only super-admins change companies here" });
     const body = { ...req.body };
     if (req.file) {
       body.companyLogoUrl = `/uploads/${req.file.filename}`;
@@ -1486,6 +1496,7 @@ Keep responses focused, friendly, and under 200 words. Use clear formatting with
   });
 
   app.delete("/api/companies/:id", requireAdmin, async (req, res) => {
+    if (!(await isSuperAdminSession(req))) return res.status(403).json({ message: "Only super-admins delete companies" });
     await storage.deleteCompany(req.params.id);
     res.json({ message: "Deleted" });
   });

@@ -16,6 +16,7 @@ import { runAiModelsMigration } from "./ai-models";
 import { runAppEmailMigration } from "./app-email";
 import { runAppGuestsMigration } from "./app-guests";
 import { runAppFilesMigration } from "./app-files";
+import { runAppCompanyMigration } from "./app-company";
 import { sealStoredSecrets } from "./secret-box";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
@@ -87,6 +88,7 @@ app.use((req, res, next) => {
   await runAppEmailMigration();
   await runAppGuestsMigration();
   await runAppFilesMigration();
+  await runAppCompanyMigration();
   await sealStoredSecrets().catch((err) => console.error("[secrets] encrypting stored credentials failed:", err?.message));
 
   await registerRoutes(httpServer, app);

@@ -19,6 +19,7 @@ import { liveModel, normalizeModel, permsFor, guestPerms, assignedAppRoles, depa
 import { sendAppEmail, runEmailRules, EmailRefused, decodeFile } from "./app-email";
 import { currentGuest, inviteGuest, listGuests, revokeGuest, guestById } from "./app-guests";
 import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles } from "./app-files";
+import { organisationOf, companyProfile, mayEditCompany, updateCompanyDetails, setCompanyLogo, addSubCompany } from "./app-company";
 import crypto from "node:crypto";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
@@ -700,6 +701,56 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!mayDelete) deny("You can't delete this file.");
     await q(`DELETE FROM app_files WHERE id = $1`, [f.id]);
     res.json({ deleted: 1 });
+  }));
+
+  // ─── The company (zyphos.company, server/app-company.ts) ────────────────────
+
+  // { organisation: [top company, ...its sub-companies], current, canEdit }. Guests get only
+  // their company's name and logo.
+  app.get("/api/app-runtime/:appId/:env/company", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    if (!ctx.dataCompanyId) return res.json({ organisation: [], current: null, canEdit: false });
+    const org = await organisationOf(ctx.dataCompanyId);
+    if (!org) return res.json({ organisation: [], current: null, canEdit: false });
+    if (ctx.guest) return res.json({ organisation: [{ id: org.own.id, name: org.own.orgName, logoUrl: org.own.companyLogoUrl ?? null }], current: org.own.id, canEdit: false });
+    const canEdit = ctx.perms.companyAllowed();
+    const list = [org.top, ...org.subs];
+    const out = [];
+    for (const c of list) out.push(companyProfile(c, canEdit && (await mayEditCompany(ctx.dataCompanyId, c.id))));
+    res.json({ organisation: out, current: ctx.dataCompanyId, canEdit, canAddSubCompany: canEdit && !org.own.parentCompanyId });
+  }));
+
+  async function companyEditor(req: Request, res: Response, targetId?: string) {
+    const ctx = await context(req, res);
+    if (!ctx) return null;
+    if (ctx.guest || !ctx.perms.companyAllowed()) deny("Your role can't change the company's details.");
+    if (ctx.env !== "live") throw new Error("The company's details are real Zyphos data: change them from the published app, not the preview.");
+    if (!ctx.dataCompanyId) throw new Error("Open the app as a company user to change company details.");
+    if (targetId && !(await mayEditCompany(ctx.dataCompanyId, targetId))) deny("You can change only your own company and its sub-companies.");
+    return ctx;
+  }
+
+  // Contact details: address, city, state, country, postalCode, gstNumber, email, mobile, contactPerson, website.
+  app.patch("/api/app-runtime/:appId/:env/company/:companyId", runtimeAuth, handle(async (req, res) => {
+    const ctx = await companyEditor(req, res, String(req.params.companyId));
+    if (!ctx) return;
+    res.json(await updateCompanyDetails(String(req.params.companyId), req.body ?? {}, ctx.userId, ctx.appRow.id));
+  }));
+
+  // The logo: { name, content (base64; the bridge converts a File) }, PNG or JPG up to 2 MB.
+  app.post("/api/app-runtime/:appId/:env/company/:companyId/logo", runtimeAuth, handle(async (req, res) => {
+    const ctx = await companyEditor(req, res, String(req.params.companyId));
+    if (!ctx) return;
+    res.json(await setCompanyLogo(String(req.params.companyId), req.body ?? {}, ctx.userId, ctx.appRow.id));
+  }));
+
+  // A sub-company under the user's own company: { name, address?, city?, …, gstNumber?, email?, mobile? }
+  // (missing address fields are taken from the parent).
+  app.post("/api/app-runtime/:appId/:env/company-subs", runtimeAuth, handle(async (req, res) => {
+    const ctx = await companyEditor(req, res);
+    if (!ctx) return;
+    res.json(await addSubCompany(ctx.dataCompanyId!, req.body ?? {}, ctx.userId, ctx.appRow.id));
   }));
 
   // ─── Guests (zyphos.guests, server/app-guests.ts) ──────────────────────────

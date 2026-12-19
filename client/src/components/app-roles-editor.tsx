@@ -20,7 +20,7 @@ export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete
 export type AppRole = { key: string; name: string; description?: string; guest?: boolean };
 export type AppAction = {
   key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
-  email?: boolean; integrations?: string[]; guests?: boolean;
+  email?: boolean; integrations?: string[]; guests?: boolean; company?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -303,6 +303,10 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                           <label className="flex items-center gap-1.5 text-xs">
                             <Checkbox checked={!!a.guests} onCheckedChange={(c) => updAction(i, { guests: c === true })} data-testid={`check-action-guests-${appId}-${a.key}`} />
                             These roles invite guests (candidates); otherwise only administrators
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.company} onCheckedChange={(c) => updAction(i, { company: c === true })} data-testid={`check-action-company-${appId}-${a.key}`} />
+                            These roles edit the company's details in Zyphos (address, GST, contacts, logo, sub-companies); otherwise only administrators
                           </label>
                         </div>
                       </div>
