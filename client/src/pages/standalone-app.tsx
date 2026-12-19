@@ -17,7 +17,7 @@ import { StandaloneSignIn, BrandLogo, type SignInDesign } from "@/components/sta
 
 type Branding = SignInDesign & { appId: string; companyId: string; shortCode: string | null; onDomain: boolean; pathSlug: string };
 type AppPage = { id: string; name: string; slug: string; menuIcon?: string; content: any };
-type Session = { app: { id: string; name: string }; pages: AppPage[]; user: { name: string; email: string } };
+type Session = { app: { id: string; name: string }; pages: AppPage[]; user: { name: string; email: string }; guest?: boolean };
 
 async function getJson(url: string) {
   const res = await fetch(url, { credentials: "include" });
@@ -91,29 +91,49 @@ export default function StandaloneAppPage({ shortCode, appSlug, pageSlug, host }
   useBranding(b);
 
   const isCompanyUser = !!user && !!(user as any)._isPlatformUser;
+  // Guests (candidates) sign in at <app address>/join with an access code (server/app-guests.ts).
+  const guestUrl = b ? `/api/app-guest/session?appId=${encodeURIComponent(b.appId)}` : "";
+  const { data: guestSession, isLoading: gLoading } = useQuery<{ guest: { id: string; name: string; email: string } | null }>({
+    queryKey: [guestUrl], queryFn: () => getJson(guestUrl), enabled: !!b && !user && !authLoading, retry: false,
+  });
+  const guest = guestSession?.guest ?? null;
   const sessionUrl = b ? `/api/app-standalone/${b.appId}/pages` : "";
   const { data: session, isLoading: sLoading, error: sError } = useQuery<Session>({
-    queryKey: [sessionUrl, (user as any)?.id],
+    queryKey: [sessionUrl, (user as any)?.id ?? (guest ? `guest:${guest.id}` : null)],
     queryFn: () => getJson(sessionUrl),
-    enabled: !!b && isCompanyUser,
+    enabled: !!b && (isCompanyUser || !!guest),
     retry: false,
   });
 
   const signOut = async () => {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
-    queryClient.setQueryData(["/api/auth/me"], null);
+    if (guest) {
+      await fetch("/api/app-guest/signout", { method: "POST", credentials: "include" }).catch(() => {});
+      queryClient.setQueryData([guestUrl], { guest: null });
+    } else {
+      await fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
+      queryClient.setQueryData(["/api/auth/me"], null);
+    }
     queryClient.removeQueries({ queryKey: [sessionUrl] });
   };
 
-  if (bLoading || authLoading) {
+  if (bLoading || authLoading || (!user && b && gLoading)) {
     return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
   if (!b || bError) return <Message text="This app isn't available. Check the address, or ask your administrator." />;
-  if (!user) return <StandaloneSignIn d={b} />;
-  if (!isCompanyUser) return <Message b={b} text="You're signed in to Zyphos as a platform administrator. Sign in with a company account to use this app." onSignOut={signOut} />;
+  const appBase = b.onDomain ? "" : `/${shortCode}/${appSlug}`;
+  if (!user && !guest) {
+    if (pageSlug === "join") {
+      return <StandaloneSignIn d={b} joinHref={`${appBase}/`} guest={{
+        appId: b.appId, companyId: b.companyId,
+        onSignedIn: () => { queryClient.invalidateQueries({ queryKey: [guestUrl] }); setLocation(`${appBase}/`); },
+      }} />;
+    }
+    return <StandaloneSignIn d={b} joinHref={`${appBase}/join`} />;
+  }
+  if (user && !isCompanyUser) return <Message b={b} text="You're signed in to Zyphos as a platform administrator. Sign in with a company account to use this app." onSignOut={signOut} />;
   if (sLoading) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   if (sError || !session) return <Message b={b} text={(sError as Error)?.message || "This app isn't available."} onSignOut={signOut} />;
-  if (session.pages.length === 0) return <Message b={b} text="This app has no pages for you yet. Ask your administrator." onSignOut={signOut} />;
+  if (session.pages.length === 0) return <Message b={b} text={session.guest ? "There's nothing for you here yet. Please contact HR." : "This app has no pages for you yet. Ask your administrator."} onSignOut={signOut} />;
 
   const base = b.onDomain ? "" : `/${shortCode}/${appSlug}`;
   const page = session.pages.find((p) => p.slug === pageSlug) ?? session.pages[0];

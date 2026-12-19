@@ -88,6 +88,19 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
     agent: function (a, input) { return call("agent", [a, input]); },
     email: function (m) { return call("email", [m || {}]); },
     integration: function (i, o) { return call("integration", [i, o || {}]); },
+    files: {
+      upload: function (o) { return call("files.upload", [o || {}]); },
+      list: function (o) { return call("files.list", [o || {}]); },
+      get: function (id) { return call("files.get", [id]); },
+      open: function (id, o) { return call("files.open", [id, o || {}]); },
+      remove: function (id) { return call("files.remove", [id]); }
+    },
+    guests: {
+      invite: function (o) { return call("guests.invite", [o || {}]); },
+      list: function () { return call("guests.list"); },
+      revoke: function (id) { return call("guests.revoke", [id]); },
+      resend: function (id, o) { return call("guests.resend", [id, o || {}]); }
+    },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
     standalone: ${standalone ? "true" : "false"},
@@ -105,6 +118,12 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
     var r = e.reason; report("Unhandled promise rejection: " + (r && r.message ? r.message : r));
   });
 })();</script>`;
+}
+
+function toBase64(bytes: Uint8Array) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+  return btoa(s);
 }
 
 async function http(method: string, url: string, body?: unknown) {
@@ -150,11 +169,6 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
     async function withEncodedAttachments(m: any): Promise<any> {
       if (!m || typeof m !== "object" || m.attachments == null) return m;
       const list = Array.isArray(m.attachments) ? m.attachments : [m.attachments];
-      const toBase64 = (bytes: Uint8Array) => {
-        let s = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
-        return btoa(s);
-      };
       const attachments = await Promise.all(list.map(async (a: any) => {
         const c = a?.content;
         if (c instanceof Blob) return { ...a, filename: a.filename ?? (c as File).name, contentType: a.contentType ?? (c.type || undefined), content: toBase64(new Uint8Array(await c.arrayBuffer())) };
@@ -183,6 +197,39 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "data.remove": return http("DELETE", withAs(`${col(args[0])}/${encodeURIComponent(String(args[1]))}`));
         case "agent": return http("POST", withAs(`${base}/agents/${encodeURIComponent(String(args[0]))}/run`), { input: args[1] });
         case "email": return http("POST", withAs(`${base}/email`), await withEncodedAttachments(args[0] ?? {}));
+        case "files.upload": {
+          const o = args[0] ?? {};
+          const f = o.file ?? o.content;
+          let content = f, name = o.name, contentType = o.contentType;
+          if (f instanceof Blob) {
+            content = toBase64(new Uint8Array(await f.arrayBuffer()));
+            name = name ?? (f as File).name;
+            contentType = contentType ?? (f.type || undefined);
+          } else if (f instanceof ArrayBuffer) content = toBase64(new Uint8Array(f));
+          else if (ArrayBuffer.isView(f)) content = toBase64(new Uint8Array(f.buffer, f.byteOffset, f.byteLength));
+          return http("POST", withAs(`${base}/files`), { name, content, contentType, collection: o.collection, recordId: o.recordId, folder: o.folder });
+        }
+        case "files.list": {
+          const o = args[0] ?? {};
+          const qs = new URLSearchParams();
+          for (const k of ["collection", "recordId", "folder"]) if (o[k]) qs.set(k, String(o[k]));
+          return http("GET", withAs(`${base}/files${qs.toString() ? `?${qs}` : ""}`));
+        }
+        case "files.get": {
+          const res = await fetch(withAs(`${base}/files/${encodeURIComponent(String(args[0]))}/content`), { credentials: "include" });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || `Request failed (${res.status})`);
+          return await res.blob();
+        }
+        case "files.open": {
+          const url = withAs(`${base}/files/${encodeURIComponent(String(args[0]))}/content${args[1]?.download ? "?download=1" : ""}`);
+          window.open(url, "_blank", "noopener");
+          return null;
+        }
+        case "files.remove": return http("DELETE", withAs(`${base}/files/${encodeURIComponent(String(args[0]))}`));
+        case "guests.invite": return http("POST", withAs(`${base}/guests`), args[0] ?? {});
+        case "guests.list": return http("GET", withAs(`${base}/guests`));
+        case "guests.revoke": return http("POST", withAs(`${base}/guests/${encodeURIComponent(String(args[0]))}/revoke`), {});
+        case "guests.resend": return http("POST", withAs(`${base}/guests/${encodeURIComponent(String(args[0]))}/resend`), args[1] ?? {});
         case "integration": return http("POST", withAs(`${base}/integrations/${encodeURIComponent(String(args[0]))}/call`), {
           variables: args[1]?.variables ?? {}, payload: args[1]?.payload,
         });

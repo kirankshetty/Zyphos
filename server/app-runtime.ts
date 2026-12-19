@@ -15,8 +15,11 @@ import { pool } from "./db";
 import { storage } from "./storage";
 import { callAgent } from "./orchestration-runner";
 import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
-import { liveModel, normalizeModel, permsFor, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
-import { sendAppEmail, runEmailRules, EmailRefused } from "./app-email";
+import { liveModel, normalizeModel, permsFor, guestPerms, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
+import { sendAppEmail, runEmailRules, EmailRefused, decodeFile } from "./app-email";
+import { currentGuest, inviteGuest, listGuests, revokeGuest, guestById } from "./app-guests";
+import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles } from "./app-files";
+import crypto from "node:crypto";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -172,8 +175,38 @@ export async function collectionSummary(appId: string, env: "draft" | "live") {
 
 export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   const { requireAdmin } = deps;
+  // Zyphos users, or a guest signed in to this very app (server/app-guests.ts).
+  const runtimeAuth = (req: Request, res: Response, next: NextFunction) => {
+    if ((req.session as any)?.userId) return requireAdmin(req, res, next);
+    const g = (req.session as any)?.guest;
+    if (g && g.appId === String(req.params.appId)) return next();
+    return res.status(401).json({ message: "Unauthorized" });
+  };
+
+  /** A guest's context: live app only, their company's data, guest roles capped to their own records. */
+  async function guestContext(req: Request, res: Response) {
+    const appId = String(req.params.appId);
+    const guest = await currentGuest(req, appId);
+    const appRow = guest ? await storage.getCustomApp(appId) : undefined;
+    if (!guest || !appRow || String(req.params.env) !== "live" || !(await appAvailableTo(appRow as any, guest.company_id))) {
+      res.status(401).json({ message: "Your guest access has ended. Sign in again." });
+      return null;
+    }
+    const model = await liveModel(appRow.id, guest.company_id);
+    const perms = guestPerms(model, guest.app_roles ?? []);
+    if (!perms) {
+      res.status(403).json({ message: "This app has no guest access." });
+      return null;
+    }
+    return {
+      userId: `guest:${guest.id}` as string, superAdmin: undefined as Awaited<ReturnType<typeof storage.getUser>>, companyId: guest.company_id as string | null,
+      appRow, dataCompanyId: guest.company_id as string | null, env: "live" as "draft" | "live", model, perms,
+      department: async () => null as string | null, guest,
+    };
+  }
 
   async function context(req: Request, res: Response) {
+    if (!(req.session as any).userId && (req.session as any).guest) return guestContext(req, res);
     const userId = (req.session as any).userId as string;
     const superAdmin = await storage.getUser(userId);
     const companyId = superAdmin ? null : await deps.getSessionCompanyId(req);
@@ -217,14 +250,16 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       full = !model.roles.length || !!superAdmin || (!!companyId && (await isCompanyAdmin(userId)));
       if (!full && companyId) roles = await assignedAppRoles(userId, companyId, appRow.id);
     }
-    const perms: Perms = permsFor(model, roles, full);
+    // Viewing the preview as a guest role shows what a guest gets.
+    const asGuestRole = !!viewAs && model.roles.some((r) => r.key === viewAs && r.guest);
+    const perms: Perms = (asGuestRole && guestPerms(model, [viewAs!])) || permsFor(model, roles, full);
     let dept: string | null | undefined;
     const department = async () => {
       if (dept !== undefined) return dept;
       const email = superAdmin ? superAdmin.email : (await storage.getPlatformUser(userId))?.emailId ?? null;
       return (dept = await departmentOf(email, dataCompanyId));
     };
-    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live", model, perms, department };
+    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live", model, perms, department, guest: null as any };
   }
 
   type Ctx = NonNullable<Awaited<ReturnType<typeof context>>>;
@@ -235,7 +270,12 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (scope === "all") return "";
     const ref = forView ? " OR reference" : "";
     params.push(ctx.userId);
-    const own = `created_by = $${params.length}`;
+    let own = `created_by = $${params.length}`;
+    if (ctx.guest) {
+      // A guest's own records: theirs, and those an invite linked to them (data.guestId).
+      params.push(ctx.guest.id);
+      own = `(${own} OR data->>'guestId' = $${params.length})`;
+    }
     if (scope === "department") {
       const d = await ctx.department();
       if (d) {
@@ -250,6 +290,11 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (reach !== "all") return reach;
     return view === "all" || view === "department" ? view : "own";
   }
+  /** Guests can't link records to guests (data.guestId is set by invites). */
+  function guestSafe(ctx: Ctx, data: Record<string, any>) {
+    if (ctx.guest) delete data.guestId;
+    return data;
+  }
   function deny(message: string): never {
     throw new Denied(message);
   }
@@ -263,6 +308,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
 
   /** The email address of the person using the app (preview emails go to them). */
   async function userEmail(ctx: Ctx): Promise<string | null> {
+    if (ctx.guest) return ctx.guest.email ?? null;
     if (ctx.superAdmin) return ctx.superAdmin.email ?? null;
     return (await storage.getPlatformUser(ctx.userId))?.emailId ?? null;
   }
@@ -293,20 +339,22 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   };
 
   // Who is using the app, and their employee record when there is one (identifiers masked).
-  app.get("/api/app-runtime/:appId/:env/me", requireAdmin, handle(async (req, res) => {
+  app.get("/api/app-runtime/:appId/:env/me", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const companyId = ctx.dataCompanyId;
     const company = companyId ? await storage.getCompany(companyId) : undefined;
     let user: any;
-    if (ctx.superAdmin) {
+    if (ctx.guest) {
+      user = { id: ctx.userId, name: ctx.guest.name ?? "", email: ctx.guest.email, phone: ctx.guest.phone ?? null, isAdmin: false, isGuest: true };
+    } else if (ctx.superAdmin) {
       user = { id: ctx.userId, name: [ctx.superAdmin.firstName, ctx.superAdmin.lastName].filter(Boolean).join(" ") || "Admin", email: ctx.superAdmin.email, isAdmin: true };
     } else {
       const pu = await storage.getPlatformUser(ctx.userId);
       user = { id: ctx.userId, name: pu?.name ?? "", email: pu?.emailId ?? "", designation: pu?.designation ?? "", isAdmin: await isCompanyAdmin(ctx.userId) };
     }
     let employee: any = null;
-    if (user.email && companyId) {
+    if (user.email && companyId && !ctx.guest) {
       const [e] = await q(
         `SELECT employee_id, first_name, last_name, email, phone, department, designation, employment_type, status,
                 join_date, location, grade, avatar_url, pan, bank_account
@@ -327,7 +375,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   }));
 
   // The user's roles and permissions in the app, for zyphos.access / zyphos.can() and page lists.
-  app.get("/api/app-runtime/:appId/:env/access", requireAdmin, handle(async (req, res) => {
+  app.get("/api/app-runtime/:appId/:env/access", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     let pages: string[];
@@ -344,7 +392,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   }));
 
   // List: ?limit=&order=asc|desc&mine=1&where={"status":"Pending"} (equality on fields)
-  app.get("/api/app-runtime/:appId/:env/records/:collection", requireAdmin, handle(async (req, res) => {
+  app.get("/api/app-runtime/:appId/:env/records/:collection", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
@@ -374,7 +422,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     res.json(rows.map(flatten));
   }));
 
-  app.get("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
+  app.get("/api/app-runtime/:appId/:env/records/:collection/:id", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
@@ -390,27 +438,27 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     res.json(flatten(row));
   }));
 
-  app.post("/api/app-runtime/:appId/:env/records/:collection", requireAdmin, handle(async (req, res) => {
+  app.post("/api/app-runtime/:appId/:env/records/:collection", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
     if (!ctx.perms.data(c).create) deny(`Your role can't add ${c}.`);
     const [row] = await q(
       `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by, owner_department) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(cleanData(req.body)), ctx.userId, await ctx.department()],
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(guestSafe(ctx, cleanData(req.body))), ctx.userId, await ctx.department()],
     );
     res.json(flatten(row));
     afterChange(ctx, "created", c, row);
   }));
 
   // Update merges the given fields into the record.
-  app.patch("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
+  app.patch("/api/app-runtime/:appId/:env/records/:collection/:id", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
     const edit = ctx.perms.data(c).edit;
     if (edit === "none") deny(`Your role can't change ${c}.`);
-    const changes = cleanData(req.body);
+    const changes = guestSafe(ctx, cleanData(req.body));
     checkProtected(ctx, c, Object.keys(changes));
     const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), JSON.stringify(changes), ctx.dataCompanyId];
     const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
@@ -428,7 +476,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     afterChange(ctx, "updated", c, updated, before_data);
   }));
 
-  app.delete("/api/app-runtime/:appId/:env/records/:collection/:id", requireAdmin, handle(async (req, res) => {
+  app.delete("/api/app-runtime/:appId/:env/records/:collection/:id", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
@@ -440,12 +488,13 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       `DELETE FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope} RETURNING *`,
       params,
     );
+    if (rows[0]) await deleteRecordFiles(ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, rows[0].id);
     res.json({ deleted: rows.length });
     if (rows[0]) afterChange(ctx, "deleted", c, rows[0]);
   }));
 
   // Run one of the app's own AI agents (only agents attached to the app, by id or name).
-  app.post("/api/app-runtime/:appId/:env/agents/:agent/run", requireAdmin, handle(async (req, res) => {
+  app.post("/api/app-runtime/:appId/:env/agents/:agent/run", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const agentIds: string[] = ctx.env === "draft"
@@ -465,7 +514,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
 
   // Send an email from a page (zyphos.email). Account, limits and allowed recipients come from
   // the app's email settings (server/app-email.ts); in the preview it goes to the builder only.
-  app.post("/api/app-runtime/:appId/:env/email", requireAdmin, handle(async (req, res) => {
+  app.post("/api/app-runtime/:appId/:env/email", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     if (!ctx.perms.emailAllowed()) deny("Your role can't send email from this app.");
@@ -489,7 +538,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
 
   // Call one of the app's integrations (zyphos.integration). The server adds the stored
   // credentials, which never reach the page. Variables fill the integration's {{placeholders}}.
-  app.post("/api/app-runtime/:appId/:env/integrations/:integration/call", requireAdmin, handle(async (req, res) => {
+  app.post("/api/app-runtime/:appId/:env/integrations/:integration/call", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
     const ids: string[] = ctx.env === "draft"
@@ -524,5 +573,195 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const status = typeof result.response.status === "number" ? result.response.status : 0;
     const body = JSON.stringify(result.response.body ?? null).length > 1_000_000 ? { _truncated: true } : result.response.body;
     res.json({ ok: status >= 200 && status < 300, status, body, error: result.response.error || null, durationMs: result.execution_time_ms });
+  }));
+
+  // ─── Files (zyphos.files, server/app-files.ts) ─────────────────────────────
+
+  /** Can this user see (view) or change (edit) this record? Files on a record follow it. */
+  async function recordReach(ctx: Ctx, collection: string, recordId: string, mode: "view" | "edit"): Promise<boolean> {
+    const perm = ctx.perms.data(collection);
+    const scope = mode === "view" ? perm.view : reachScope(perm.edit, perm.view);
+    if (scope === "none") return false;
+    const params: any[] = [ctx.appRow.id, ctx.env, collection, recordId, ctx.dataCompanyId];
+    const where = await scopeSql(ctx, scope, params, mode === "view");
+    const rows = await q(
+      `SELECT 1 FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${where}`, params);
+    return rows.length > 0;
+  }
+  async function fileRow(ctx: Ctx, id: string, withContent = false) {
+    const [f] = await q(
+      `SELECT ${FILE_COLUMNS}${withContent ? ", content" : ""} FROM app_files
+        WHERE id = $1 AND app_id = $2 AND env = $3 AND company_id IS NOT DISTINCT FROM $4`,
+      [id, ctx.appRow.id, ctx.env, ctx.dataCompanyId],
+    );
+    return f ?? null;
+  }
+  async function maySeeFile(ctx: Ctx, f: any) {
+    if (f.recordId) return recordReach(ctx, f.collection, f.recordId, "view");
+    return ctx.perms.full || f.uploadedBy === ctx.userId;
+  }
+  const cleanFolder = (v: unknown) => (v == null || v === "" ? null : String(v).replace(/[\r\n]/g, " ").trim().slice(0, 80) || null);
+
+  // Upload: { name, content (base64 or data URL; the bridge converts a File/Blob), contentType?,
+  // collection?, recordId?, folder? }. On a record: needs the right to change it, or to add
+  // records to its collection and see it.
+  app.post("/api/app-runtime/:appId/:env/files", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const b = req.body ?? {};
+    const file = decodeFile({ name: b.name ?? b.filename, content: b.content, contentType: b.contentType });
+    if (file.content.length > FILE_LIMITS.fileBytes) throw new EmailRefused(`${file.filename} is larger than ${FILE_LIMITS.fileBytes / 1024 / 1024} MB`);
+    let collection: string | null = null, recordId: string | null = null;
+    if (b.recordId || b.collection) {
+      collection = validCollection(String(b.collection || ""));
+      recordId = String(b.recordId || "");
+      if (!recordId) throw new Error("recordId is needed with collection");
+      const ok = (await recordReach(ctx, collection, recordId, "edit"))
+        || (ctx.perms.data(collection).create && (await recordReach(ctx, collection, recordId, "view")));
+      if (!ok) deny(`You can't add files to that ${collection} record.`);
+    }
+    if ((await storedBytes(ctx.appRow.id, ctx.dataCompanyId, ctx.env)) + file.content.length > FILE_LIMITS.appCompanyBytes)
+      throw new Error("This app has no file space left for your company. Ask your administrator.");
+    const [row] = await q(
+      `INSERT INTO app_files (app_id, company_id, env, collection, record_id, folder, name, content_type, size, sha256, content, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${FILE_COLUMNS}`,
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, collection, recordId, cleanFolder(b.folder), file.filename, file.contentType,
+        file.content.length, crypto.createHash("sha256").update(file.content).digest("hex"), file.content, ctx.userId],
+    );
+    res.json(row);
+  }));
+
+  // List: ?collection=&recordId=&folder= . With a collection: files on its records the user may
+  // see (one record with recordId). Without: the user's own files not on a record.
+  app.get("/api/app-runtime/:appId/:env/files", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const params: any[] = [ctx.appRow.id, ctx.env, ctx.dataCompanyId];
+    let where = "";
+    if (req.query.collection) {
+      const c = validCollection(String(req.query.collection));
+      const view = ctx.perms.data(c).view;
+      if (view === "none") deny(`Your role can't see ${c}.`);
+      params.push(c);
+      const ci = params.length;
+      where += ` AND f.collection = $${ci}`;
+      if (req.query.recordId) {
+        params.push(String(req.query.recordId));
+        where += ` AND f.record_id = $${params.length}`;
+      }
+      const sub: any[] = [];
+      const scope = await scopeSql(ctx, view, sub, true);
+      // Renumber the scope's parameters after ours.
+      const shifted = scope.replace(/\$(\d+)/g, (_, n) => `$${Number(n) + params.length}`);
+      params.push(...sub);
+      where += ` AND f.record_id IN (SELECT r.id FROM app_records r WHERE r.app_id = $1 AND r.env = $2 AND r.company_id IS NOT DISTINCT FROM $3
+                   AND r.collection = $${ci}${shifted.replace(/\b(created_by|owner_department|reference|data)\b/g, "r.$1")})`;
+    } else {
+      where += " AND f.record_id IS NULL";
+      if (!ctx.perms.full) {
+        params.push(ctx.userId);
+        where += ` AND f.uploaded_by = $${params.length}`;
+      }
+    }
+    if (req.query.folder) {
+      params.push(String(req.query.folder));
+      where += ` AND f.folder = $${params.length}`;
+    }
+    const rows = await q(
+      `SELECT ${FILE_COLUMNS.replace(/(^|,\s*)(\w+)/g, "$1f.$2")} FROM app_files f
+        WHERE f.app_id = $1 AND f.env = $2 AND f.company_id IS NOT DISTINCT FROM $3${where} ORDER BY f.created_at DESC LIMIT 500`,
+      params,
+    );
+    res.json(rows);
+  }));
+
+  // The file itself: shown in the browser for PDFs and pictures, downloaded otherwise.
+  app.get("/api/app-runtime/:appId/:env/files/:fileId/content", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const f = await fileRow(ctx, String(req.params.fileId), true);
+    if (!f || !(await maySeeFile(ctx, f))) return res.status(404).json({ message: "File not found" });
+    const inline = /^(application\/pdf|image\/(png|jpeg))$/.test(f.contentType) && req.query.download !== "1";
+    res.setHeader("Content-Type", f.contentType);
+    res.setHeader("Content-Length", String(f.size));
+    res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    if (f.contentType.startsWith("image/")) res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    res.end(f.content);
+  }));
+
+  app.delete("/api/app-runtime/:appId/:env/files/:fileId", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const f = await fileRow(ctx, String(req.params.fileId));
+    if (!f || !(await maySeeFile(ctx, f))) return res.status(404).json({ message: "File not found" });
+    const mayDelete = ctx.perms.full || f.uploadedBy === ctx.userId || (f.recordId && (await recordReach(ctx, f.collection, f.recordId, "edit")));
+    if (!mayDelete) deny("You can't delete this file.");
+    await q(`DELETE FROM app_files WHERE id = $1`, [f.id]);
+    res.json({ deleted: 1 });
+  }));
+
+  // ─── Guests (zyphos.guests, server/app-guests.ts) ──────────────────────────
+
+  async function guestManager(req: Request, res: Response) {
+    const ctx = await context(req, res);
+    if (!ctx) return null;
+    if (ctx.guest) deny("Guests can't manage guests.");
+    if (ctx.env !== "live") throw new Error("Guests are invited from the published app (the preview has no guest sign-in). Publish, then invite from the live app.");
+    if (!ctx.dataCompanyId) throw new Error("Open the app as a company user to invite guests.");
+    if (!ctx.perms.guestsAllowed()) deny("Your role can't invite guests.");
+    return ctx;
+  }
+  const origin = (req: Request) => `${req.protocol}://${req.get("host")}`;
+
+  // { email, phone?, name?, roles?: [guest role keys], link?: {collection, id} | [...],
+  //   expiresOn?: "YYYY-MM-DD", subject?, message? ({{name}} {{link}} {{code}} {{expires}} {{company}} {{app}}) }
+  app.post("/api/app-runtime/:appId/:env/guests", runtimeAuth, handle(async (req, res) => {
+    const ctx = await guestManager(req, res);
+    if (!ctx) return;
+    const b = req.body ?? {};
+    const guestRoles = ctx.model.roles.filter((r) => r.guest).map((r) => r.key);
+    if (!guestRoles.length) throw new Error("This app has no guest role. Add one (e.g. Candidate, marked guest) in Roles & permissions.");
+    const roles = (Array.isArray(b.roles) ? b.roles : b.role ? [b.role] : []).map(String).filter((r: string) => guestRoles.includes(r));
+    if ((Array.isArray(b.roles) && b.roles.length && !roles.length)) throw new Error(`Unknown guest role. Guest roles: ${guestRoles.join(", ")}`);
+    const links = (Array.isArray(b.link) ? b.link : b.link ? [b.link] : []).slice(0, 10).map((l: any) => ({ collection: validCollection(String(l?.collection || "")), id: String(l?.id || "") }));
+    for (const l of links) if (!l.id || !(await recordReach(ctx, l.collection, l.id, "edit"))) deny(`You can't link the guest to that ${l.collection} record.`);
+    const out = await inviteGuest({
+      appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId!, invitedBy: ctx.userId, origin: origin(req),
+      email: b.email, phone: b.phone, name: b.name, roles: roles.length ? roles : [guestRoles[0]],
+      expiresOn: b.expiresOn, subject: b.subject, message: b.message,
+    });
+    for (const l of links) {
+      await q(`UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW() WHERE app_id = $1 AND env = 'live' AND collection = $2 AND id = $3 AND company_id = $4`,
+        [ctx.appRow.id, l.collection, l.id, ctx.dataCompanyId, JSON.stringify({ guestId: out.guest.id })]);
+    }
+    res.json(out);
+  }));
+
+  app.get("/api/app-runtime/:appId/:env/guests", runtimeAuth, handle(async (req, res) => {
+    const ctx = await guestManager(req, res);
+    if (!ctx) return;
+    res.json(await listGuests(ctx.appRow.id, ctx.dataCompanyId!));
+  }));
+
+  app.post("/api/app-runtime/:appId/:env/guests/:guestId/revoke", runtimeAuth, handle(async (req, res) => {
+    const ctx = await guestManager(req, res);
+    if (!ctx) return;
+    if (!(await revokeGuest(ctx.appRow.id, ctx.dataCompanyId!, String(req.params.guestId)))) return res.status(404).json({ message: "Guest not found" });
+    res.json({ revoked: true });
+  }));
+
+  // A new access code (the old one stops working), by email again.
+  app.post("/api/app-runtime/:appId/:env/guests/:guestId/resend", runtimeAuth, handle(async (req, res) => {
+    const ctx = await guestManager(req, res);
+    if (!ctx) return;
+    const g = await guestById(ctx.appRow.id, ctx.dataCompanyId!, String(req.params.guestId));
+    if (!g) return res.status(404).json({ message: "Guest not found" });
+    const b = req.body ?? {};
+    res.json(await inviteGuest({
+      appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId!, invitedBy: ctx.userId, origin: origin(req),
+      email: g.email, phone: g.phone, name: g.name, roles: g.app_roles, expiresOn: b.expiresOn, subject: b.subject, message: b.message,
+    }));
   }));
 }

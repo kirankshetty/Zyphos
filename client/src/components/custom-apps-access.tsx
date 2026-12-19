@@ -281,7 +281,7 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
   const update = (i: number, patch: Partial<Assignment>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const hasStandaloneRows = rows.some((r) => r.mode === "standalone");
   const prefix = `${window.location.origin}/${data.company.shortCode ?? "<company>"}/`;
-  const appRoles = app.access.model.roles;
+  const appRoles = app.access.model.roles.filter((r) => !r.guest); // guest roles are for invited guests, not company users
   const cols = appRoles.length ? "md:grid-cols-[1.3fr_1.1fr_1.1fr_1fr_auto_auto]" : "md:grid-cols-[1.3fr_1.2fr_1fr_auto_auto]";
 
   return (

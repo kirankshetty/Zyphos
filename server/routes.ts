@@ -46,6 +46,7 @@ import { createAnthropicClient, resolveClaudeModel, firstTextBlock } from "./ant
 import { appBuilderComplete, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-builder-ai";
 import { registerAppStudioRoutes } from "./app-studio";
 import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin, pagesForAppRoles } from "./app-access";
+import { registerAppGuestRoutes } from "./app-guests";
 import { UPLOADS_DIR } from "./uploads";
 import { createMailTransport } from "./mailer";
 import { createAiClient, AI_STANDARD, AI_ADVANCED, aiCompanyContext, registerAiModelRoutes } from "./ai-models";
@@ -4143,6 +4144,7 @@ Respond ONLY with valid JSON. No markdown, no explanation, no code fences.`;
   });
   // Who can use which Custom App (Access Control → Custom Apps), standalone white-labelled apps
   registerAppAccessRoutes(app, { requireAdmin, getSessionCompanyId, getPlatformUserPermissions });
+  registerAppGuestRoutes(app);
   registerAiModelRoutes(app, { isSuperAdmin: async (req) => !!req.session.userId && !!(await storage.getUser(req.session.userId)) });
 
   app.get("/api/custom-apps", requireAdmin, async (req, res) => {

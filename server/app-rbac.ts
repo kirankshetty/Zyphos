@@ -21,10 +21,15 @@ import { cacheGet, cacheSet, cacheFlushPrefix } from "./cache";
 export type Scope = "none" | "own" | "department" | "all";
 export type Reach = "none" | "own" | "all";
 export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete: Reach };
-export type AppRole = { key: string; name: string; description?: string };
+/** guest: a role for people who aren't Zyphos users (candidates), signed in with an access
+ *  code (server/app-guests.ts). Never the default role; never given to company users. */
+export type AppRole = { key: string; name: string; description?: string; guest?: boolean };
 export type AppAction = {
   key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
   email?: boolean; integrations?: string[];
+  /** Holders may invite, list and revoke guests (zyphos.guests). Without any such action only
+   *  people with full access (company admins) may. */
+  guests?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -81,7 +86,7 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
     const name = String(r?.name || "").trim().slice(0, 60);
     const key = keyOf(r?.key || name);
     if (!name || !key || roles.some((x) => x.key === key)) continue;
-    roles.push({ key, name, ...(r.description ? { description: String(r.description).slice(0, 200) } : {}) });
+    roles.push({ key, name, ...(r.description ? { description: String(r.description).slice(0, 200) } : {}), ...(r.guest === true ? { guest: true } : {}) });
   }
   const roleKeys = new Set(roles.map((r) => r.key));
   const onlyRoles = (list: any) => Array.from(new Set((Array.isArray(list) ? list : []).map((x: any) => keyOf(x)).filter((k: string) => roleKeys.has(k))));
@@ -121,11 +126,12 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
     const integrations = (Array.isArray(a.integrations) ? a.integrations : []).map((x: any) => String(x).trim().slice(0, 100)).filter(Boolean).slice(0, 10);
     actions.push({
       key, name, ...(a.description ? { description: String(a.description).slice(0, 200) } : {}), roles: onlyRoles(a.roles) as string[], fields, agents,
-      ...(a.email === true ? { email: true } : {}), ...(integrations.length ? { integrations } : {}),
+      ...(a.email === true ? { email: true } : {}), ...(integrations.length ? { integrations } : {}), ...(a.guests === true ? { guests: true } : {}),
     });
   }
 
-  const defaultRole = roleKeys.has(keyOf(input.defaultRole)) ? keyOf(input.defaultRole) : roles[0]?.key ?? null;
+  const staffRoles = roles.filter((r) => !r.guest).map((r) => r.key);
+  const defaultRole = staffRoles.includes(keyOf(input.defaultRole)) ? keyOf(input.defaultRole) : staffRoles[0] ?? null;
   return { roles, defaultRole, pages, data, actions };
 }
 
@@ -197,6 +203,7 @@ export type Perms = {
   agentAllowed: (agentName: string) => boolean;
   emailAllowed: () => boolean;
   integrationAllowed: (integration: { id: string; name: string }) => boolean;
+  guestsAllowed: () => boolean;
   summary: () => any;
 };
 
@@ -204,12 +211,14 @@ const rank = <T extends string>(order: T[], v: T) => order.indexOf(v);
 const maxOf = <T extends string>(order: T[], a: T, b: T) => (rank(order, a) >= rank(order, b) ? a : b);
 
 /** Permissions for holders of these app roles (full = no limits). */
-export function permsFor(model: AccessModel, roles: string[] | null, full: boolean): Perms {
+export function permsFor(model: AccessModel, roles: string[] | null, full: boolean, asGuest = false): Perms {
   const hasModel = model.roles.length > 0;
   const isFull = full || !hasModel;
   const known = new Set(model.roles.map((r) => r.key));
-  let held = (roles ?? []).filter((r) => known.has(r));
-  if (!isFull && held.length === 0 && model.defaultRole) held = [model.defaultRole];
+  const guestRoles = new Set(model.roles.filter((r) => r.guest).map((r) => r.key));
+  // Company users never hold guest roles; guests hold only guest roles (guestPerms below).
+  let held = (roles ?? []).filter((r) => known.has(r) && guestRoles.has(r) === asGuest);
+  if (!isFull && !asGuest && held.length === 0 && model.defaultRole) held = [model.defaultRole];
 
   const dataPerm = (collection: string): CollectionPerm => {
     if (isFull) return FULL;
@@ -244,6 +253,7 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
   const emailAllowed = () => guardedBy(model.actions.filter((a) => a.email));
   const integrationAllowed = (i: { id: string; name: string }) =>
     guardedBy(model.actions.filter((a) => (a.integrations ?? []).some((x) => x === i.id || x.toLowerCase() === i.name.toLowerCase())));
+  const guestsAllowed = () => isFull || model.actions.some((a) => a.guests && a.roles.some((r) => held.includes(r)));
   const summary = () => ({
     full: isFull,
     roles: held.map((k) => model.roles.find((r) => r.key === k)).filter(Boolean),
@@ -251,7 +261,35 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
     email: emailAllowed(),
     data: Object.fromEntries(Array.from(new Set([...Object.keys(model.data), "*"])).map((c) => [c, dataPerm(c)])),
   });
-  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, summary };
+  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, guestsAllowed, summary };
+}
+
+/** A guest's permissions: only the model's guest roles they were invited with, never more than
+ *  their own records (plus reference lists), and no agents, integrations, email or invites. */
+export function guestPerms(model: AccessModel, invitedRoles: string[]): Perms | null {
+  const guestRoles = model.roles.filter((r) => r.guest).map((r) => r.key);
+  let roles = invitedRoles.filter((r) => guestRoles.includes(r));
+  if (!roles.length) roles = guestRoles.slice(0, 1);
+  if (!roles.length) return null;
+  const base = permsFor(model, roles, false, true);
+  // Collections the model doesn't mention for a guest role are closed to guests (company users
+  // fall back to "own"): a guest must not add records that staff then see.
+  const configured = (c: string) => roles.some((r) => model.data[c]?.[r] || model.data["*"]?.[r]);
+  const cap = (p: CollectionPerm): CollectionPerm => ({
+    view: p.view === "none" ? "none" : "own", create: p.create,
+    edit: p.edit === "none" ? "none" : "own", delete: p.delete === "none" ? "none" : "own",
+  });
+  const data = (c: string): CollectionPerm => (configured(c) ? cap(base.data(c)) : { view: "none", create: false, edit: "none", delete: "none" });
+  return {
+    ...base, full: false, data,
+    // Guests see only pages that list a guest role (a page with no rule is for staff).
+    canPage: (page: string) => !!model.pages[page]?.some((r) => roles.includes(r)),
+    agentAllowed: () => false, emailAllowed: () => false, integrationAllowed: () => false, guestsAllowed: () => false,
+    summary: () => {
+      const s = base.summary();
+      return { ...s, full: false, guest: true, email: false, data: Object.fromEntries(Object.keys(s.data).map((c) => [c, data(c)])) };
+    },
+  };
 }
 
 /** The department of the employee record with this email in the company (for "department" scope). */

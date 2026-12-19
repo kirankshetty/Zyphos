@@ -23,6 +23,7 @@ import multer from "multer";
 import { pool } from "./db";
 import { storage } from "./storage";
 import { UPLOADS_DIR } from "./uploads";
+import { currentGuest } from "./app-guests";
 import { aiApiLimiter } from "./rate-limit";
 import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
 
@@ -180,7 +181,7 @@ async function publishedPagesById(ids: string[]): Promise<any[]> {
 }
 
 /** The short code people sign in with: a sub-company's users sign in at the parent company's address. */
-async function loginShortCode(companyId: string): Promise<string | null> {
+export async function loginShortCode(companyId: string): Promise<string | null> {
   const company = await storage.getCompany(companyId);
   if (!company) return null;
   if ((company as any).parentCompanyId) {
@@ -725,8 +726,30 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     });
   }));
 
+  // Guests (server/app-guests.ts) reach only this endpoint and the app's runtime.
+  const standaloneAuth = (req: Request, res: Response, next: NextFunction) =>
+    (req.session as any)?.userId || !(req.session as any)?.guest ? requireAdmin(req, res, next) : next();
+  /** A guest's pages: those of their guest roles (pages with no role rule are for staff only). */
+  async function guestPages(g: any) {
+    const appRow = await storage.getCustomApp(g.app_id);
+    const s = appRow ? await standaloneRow(appRow.id, g.company_id) : null;
+    if (!appRow || !s?.enabled || !(await appAvailableTo(appRow as any, g.company_id))) throw new HttpError(403, "This app isn't available.");
+    const model = await liveModel(appRow.id, g.company_id);
+    const roles = (g.app_roles as string[]).filter((r) => model.roles.some((x) => x.key === r && x.guest));
+    const pages = [];
+    for (const id of (appRow.pageIds as string[]) ?? []) {
+      const allowed = model.pages[id];
+      if (!allowed || !allowed.some((r) => roles.includes(r))) continue;
+      const p = await storage.getCustomPage(id);
+      if (p && p.publishStatus === "published") pages.push({ id: p.id, name: p.name, slug: p.slug, menuIcon: p.menuIcon, content: p.content });
+    }
+    return { app: { id: appRow.id, name: s.title || appRow.name }, pages, user: { name: g.name ?? "", email: g.email }, guest: true };
+  }
+
   // The pages a signed-in user may open in the standalone app, with their content.
-  app.get("/api/app-standalone/:appId/pages", requireAdmin, handle(async (req, res) => {
+  app.get("/api/app-standalone/:appId/pages", standaloneAuth, handle(async (req, res) => {
+    const guest = await currentGuest(req, String(req.params.appId));
+    if (guest) return res.json(await guestPages(guest));
     const w = await who(req);
     if (w.superAdmin || !w.companyId) throw new HttpError(403, "Sign in with a company account to use this app.");
     const appRow = await storage.getCustomApp(String(req.params.appId));

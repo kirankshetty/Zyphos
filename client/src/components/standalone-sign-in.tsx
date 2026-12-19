@@ -163,8 +163,93 @@ function SignInForm({ d, preview }: { d: SignInDesign; preview?: boolean }) {
   );
 }
 
-export function StandaloneSignIn({ d, preview }: { d: SignInDesign; preview?: boolean }) {
+/** Guests (candidates) sign in without an account: email or mobile + the access code from their
+ *  invitation, then a one-time code emailed to them (server/app-guests.ts). */
+function GuestSignInForm({ d, guest }: { d: SignInDesign; guest: GuestMode }) {
+  const [login, setLogin] = useState("");
+  const [code, setCode] = useState("");
+  const [otp, setOtp] = useState("");
+  const [sent, setSent] = useState<{ sentTo: string; minutes: number; delivery?: string } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const color = d.primaryColor || DEFAULT_COLOR;
+
+  async function post(url: string, body: any) {
+    const res = await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out?.message || "Something went wrong. Try again.");
+    return out;
+  }
+  async function start(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    try {
+      setSent(await post("/api/app-guest/start", { appId: guest.appId, companyId: guest.companyId, login, code }));
+      setOtp("");
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+  async function verify(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await post("/api/app-guest/verify", { appId: guest.appId, companyId: guest.companyId, login, otp });
+      guest.onSignedIn();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  if (sent) {
+    return (
+      <form onSubmit={verify} className="space-y-4" data-testid="form-guest-otp">
+        <p className="text-sm text-muted-foreground">
+          We've emailed a 6-digit code to <b>{sent.sentTo}</b>. It's valid for {sent.minutes} minutes.
+          {sent.delivery && sent.delivery !== "sent" ? " (This server doesn't deliver email to that address.)" : ""}
+        </p>
+        <div className="space-y-1.5">
+          <Label htmlFor="g-otp">One-time code</Label>
+          <Input id="g-otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={otp}
+            onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))} className="h-11 tracking-[0.4em] text-lg" data-testid="input-guest-otp" />
+        </div>
+        {error && <p className="text-sm text-destructive" data-testid="text-guest-error">{error}</p>}
+        <Button type="submit" className="w-full h-11 text-white text-[15px] hover:opacity-90" style={{ background: color }} disabled={busy || otp.length !== 6} data-testid="button-guest-verify">
+          {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Sign in
+        </Button>
+        <button type="button" className="text-xs text-muted-foreground underline" onClick={() => { setSent(null); setError(""); }} data-testid="button-guest-restart">
+          Didn't get it? Start again
+        </button>
+      </form>
+    );
+  }
+  return (
+    <form onSubmit={start} className="space-y-4" data-testid="form-guest-start">
+      <div className="space-y-1.5">
+        <Label htmlFor="g-login">Email or mobile number</Label>
+        <Input id="g-login" autoComplete="username" required value={login} onChange={(e) => setLogin(e.target.value)} className="h-11" data-testid="input-guest-login" />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="g-code">Access code</Label>
+        <Input id="g-code" autoComplete="off" required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="XXXXX-XXXXX"
+          className="h-11 tracking-widest uppercase" data-testid="input-guest-code" />
+        <p className="text-xs text-muted-foreground">It's in the invitation email you received.</p>
+      </div>
+      {error && <p className="text-sm text-destructive" data-testid="text-guest-error">{error}</p>}
+      <Button type="submit" className="w-full h-11 text-white text-[15px] hover:opacity-90" style={{ background: color }} disabled={busy} data-testid="button-guest-continue">
+        {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Continue
+      </Button>
+    </form>
+  );
+}
+
+export type GuestMode = { appId: string; companyId: string; onSignedIn: () => void };
+
+export function StandaloneSignIn({ d, preview, guest, joinHref }: { d: SignInDesign; preview?: boolean; guest?: GuestMode; joinHref?: string }) {
+  const color = d.primaryColor || DEFAULT_COLOR;
+  const form = guest ? <GuestSignInForm d={d} guest={guest} /> : <SignInForm d={d} preview={preview} />;
+  const intro = guest ? "Sign in with the access code from your invitation." : "Sign in with your work email.";
+  const switchLink = !preview && joinHref
+    ? <a href={joinHref} className="block text-xs text-center text-muted-foreground underline" data-testid={guest ? "link-staff-sign-in" : "link-guest-sign-in"}>
+        {guest ? "Work here? Sign in with your work email" : "Joining us? Sign in with your access code"}
+      </a>
+    : null;
   const headline = d.headline || d.title;
   const sub = d.subheadline;
   const powered = d.poweredBy ? <p className="text-[11px] text-muted-foreground text-center" data-testid={preview ? undefined : "text-powered-by"}>Powered by Zyphos</p> : null;
@@ -177,9 +262,10 @@ export function StandaloneSignIn({ d, preview }: { d: SignInDesign; preview?: bo
           <div className="flex flex-col items-center gap-3 text-center">
             <BrandLogo d={d} size={48} />
             <h1 className="text-2xl font-semibold tracking-tight" data-testid={preview ? undefined : "text-standalone-title"}>{d.title}</h1>
-            <p className="text-sm text-muted-foreground">{sub || "Sign in to continue"}</p>
+            <p className="text-sm text-muted-foreground">{guest ? intro : sub || "Sign in to continue"}</p>
           </div>
-          <div className="rounded-2xl border bg-card p-6 shadow-sm"><SignInForm d={d} preview={preview} /></div>
+          <div className="rounded-2xl border bg-card p-6 shadow-sm">{form}</div>
+          {switchLink}
           {powered}
         </div>
       </div>
@@ -204,9 +290,10 @@ export function StandaloneSignIn({ d, preview }: { d: SignInDesign; preview?: bo
         <div className="w-full max-w-sm space-y-7">
           <div className="space-y-1.5">
             <h2 className="text-2xl font-semibold tracking-tight" data-testid={preview ? undefined : "text-standalone-title"}>{d.title}</h2>
-            <p className="text-sm text-muted-foreground">Sign in with your work email.</p>
+            <p className="text-sm text-muted-foreground">{intro}</p>
           </div>
-          <SignInForm d={d} preview={preview} />
+          {form}
+          {switchLink}
           <div className="pt-4 border-t" style={{ borderColor: `${color}22` }}>{powered}</div>
         </div>
       </main>

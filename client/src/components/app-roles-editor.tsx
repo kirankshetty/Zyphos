@@ -17,10 +17,10 @@ import { ChevronDown, ChevronRight, KeyRound, Loader2, Plus, RotateCcw, Trash2, 
 export type Scope = "none" | "own" | "department" | "all";
 export type Reach = "none" | "own" | "all";
 export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete: Reach };
-export type AppRole = { key: string; name: string; description?: string };
+export type AppRole = { key: string; name: string; description?: string; guest?: boolean };
 export type AppAction = {
   key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
-  email?: boolean; integrations?: string[];
+  email?: boolean; integrations?: string[]; guests?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -172,12 +172,17 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
             ) : (
               <div className="border rounded-md divide-y">
                 {roles.map((r, i) => (
-                  <div key={r.key} className="grid grid-cols-[1fr_1.6fr_auto_auto] gap-2 px-3 py-2 items-center" data-testid={`row-app-role-${appId}-${r.key}`}>
+                  <div key={r.key} className="grid grid-cols-[1fr_1.6fr_auto_auto_auto] gap-2 px-3 py-2 items-center" data-testid={`row-app-role-${appId}-${r.key}`}>
                     <Input className="h-8" value={r.name} onChange={(e) => renameRole(i, e.target.value)} aria-label="Role name" />
                     <Input className="h-8" placeholder="Who has this role" value={r.description ?? ""}
                       onChange={(e) => set({ roles: roles.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })} aria-label="Role description" />
-                    <label className="flex items-center gap-1.5 text-xs whitespace-nowrap" title="The role for people given the app without an app role">
-                      <input type="radio" name={`default-${appId}`} checked={m.defaultRole === r.key} onChange={() => set({ defaultRole: r.key })} />Default
+                    <label className="flex items-center gap-1.5 text-xs whitespace-nowrap"
+                      title="For people who aren't Zyphos users, such as candidates: they sign in at the app's address + /join with an access code and see only their own records">
+                      <Checkbox checked={!!r.guest} data-testid={`check-role-guest-${appId}-${r.key}`}
+                        onCheckedChange={(c) => set({ roles: roles.map((x, j) => (j === i ? { ...x, guest: c === true } : x)), ...(c === true && m.defaultRole === r.key ? { defaultRole: roles.find((x) => !x.guest && x.key !== r.key)?.key ?? null } : {}) })} />Guest
+                    </label>
+                    <label className={`flex items-center gap-1.5 text-xs whitespace-nowrap ${r.guest ? "opacity-40" : ""}`} title="The role for people given the app without an app role">
+                      <input type="radio" name={`default-${appId}`} disabled={!!r.guest} checked={m.defaultRole === r.key} onChange={() => set({ defaultRole: r.key })} />Default
                     </label>
                     <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Remove ${r.name}`}
                       onClick={() => { if (confirm(`Remove the role "${r.name}"? People who have only this role get the default role.`)) removeRole(r.key); }}>
@@ -294,6 +299,10 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                           <label className="flex items-center gap-1.5 text-xs">
                             <Checkbox checked={!!a.email} onCheckedChange={(c) => updAction(i, { email: c === true })} data-testid={`check-action-email-${appId}-${a.key}`} />
                             Only these roles send email from pages
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.guests} onCheckedChange={(c) => updAction(i, { guests: c === true })} data-testid={`check-action-guests-${appId}-${a.key}`} />
+                            These roles invite guests (candidates); otherwise only administrators
                           </label>
                         </div>
                       </div>

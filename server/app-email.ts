@@ -264,6 +264,9 @@ export type SendInput = {
   html?: string;
   ruleKey?: string | null;
   attachments?: Attachment[];
+  /** A notice to an app guest (invite, sign-in code): sent to their own address, so the
+   *  company-only rule and the hourly page limit don't apply. */
+  guestNotice?: boolean;
 };
 
 export class EmailRefused extends Error {}
@@ -284,6 +287,29 @@ const ATTACHMENT_TYPES: Record<string, { mime: string; magic?: (b: Buffer) => bo
   txt: { mime: "text/plain", magic: (b) => !b.subarray(0, 4096).includes(0) },
 };
 
+/** Check and decode one file a page sent (attachment or zyphos.files upload). Throws EmailRefused. */
+export function decodeFile(a: any, label = "The file"): Attachment {
+  const filename = String(a?.filename ?? a?.name ?? "").split(/[\\/]/).pop()!.replace(/[\r\n"<>:*?|]/g, "").trim().slice(0, 120);
+  if (!filename) throw new EmailRefused(`${label} needs a filename`);
+  const ext = filename.toLowerCase().split(".").pop() ?? "";
+  const type = filename.includes(".") ? ATTACHMENT_TYPES[ext] : undefined;
+  if (!type) throw new EmailRefused(`${filename}: only ${Object.keys(ATTACHMENT_TYPES).join(", ")} files are allowed`);
+  let raw = String(a?.content ?? "");
+  const dataUrl = raw.match(/^data:([^;,]*)(;[^,]*)?,/);
+  if (dataUrl) {
+    if (!/;base64/.test(dataUrl[2] ?? "")) throw new EmailRefused(`${filename}: a data URL must be base64`);
+    raw = raw.slice(dataUrl[0].length);
+  }
+  const declared = String(a?.contentType ?? dataUrl?.[1] ?? "").toLowerCase().split(";")[0].trim();
+  if (declared && declared !== type.mime && declared !== "application/octet-stream")
+    throw new EmailRefused(`${filename}: the file type (${declared}) does not match its name`);
+  if (!/^[A-Za-z0-9+/=\s_-]*$/.test(raw)) throw new EmailRefused(`${filename}: content must be base64`);
+  const content = Buffer.from(raw, "base64");
+  if (!content.length) throw new EmailRefused(`${filename} is empty`);
+  if (type.magic && !type.magic(content)) throw new EmailRefused(`${filename} is not a real .${ext} file`);
+  return { filename, content, contentType: type.mime };
+}
+
 /** Check and decode the attachments a page sent. Throws EmailRefused with a reason. */
 export function parseAttachments(input: unknown): Attachment[] {
   if (input == null) return [];
@@ -291,27 +317,10 @@ export function parseAttachments(input: unknown): Attachment[] {
   if (list.length > ATTACHMENT_LIMITS.files) throw new EmailRefused(`At most ${ATTACHMENT_LIMITS.files} attachments per email`);
   let total = 0;
   return list.map((a: any, n) => {
-    const filename = String(a?.filename ?? a?.name ?? "").split(/[\\/]/).pop()!.replace(/[\r\n"<>:*?|]/g, "").trim().slice(0, 120);
-    if (!filename) throw new EmailRefused(`Attachment ${n + 1} needs a filename`);
-    const ext = filename.toLowerCase().split(".").pop() ?? "";
-    const type = filename.includes(".") ? ATTACHMENT_TYPES[ext] : undefined;
-    if (!type) throw new EmailRefused(`${filename}: only ${Object.keys(ATTACHMENT_TYPES).join(", ")} files can be attached`);
-    let raw = String(a?.content ?? "");
-    const dataUrl = raw.match(/^data:([^;,]*)(;[^,]*)?,/);
-    if (dataUrl) {
-      if (!/;base64/.test(dataUrl[2] ?? "")) throw new EmailRefused(`${filename}: a data URL must be base64`);
-      raw = raw.slice(dataUrl[0].length);
-    }
-    const declared = String(a?.contentType ?? dataUrl?.[1] ?? "").toLowerCase().split(";")[0].trim();
-    if (declared && declared !== type.mime && declared !== "application/octet-stream")
-      throw new EmailRefused(`${filename}: the file type (${declared}) does not match its name`);
-    if (!/^[A-Za-z0-9+/=\s_-]*$/.test(raw)) throw new EmailRefused(`${filename}: content must be base64`);
-    const content = Buffer.from(raw, "base64");
-    if (!content.length) throw new EmailRefused(`${filename} is empty`);
-    if (type.magic && !type.magic(content)) throw new EmailRefused(`${filename} is not a real .${ext} file`);
-    total += content.length;
+    const file = decodeFile(a, `Attachment ${n + 1}`);
+    total += file.content.length;
     if (total > ATTACHMENT_LIMITS.totalBytes) throw new EmailRefused(`Attachments may total at most ${ATTACHMENT_LIMITS.totalBytes / 1024 / 1024} MB per email`);
-    return { filename, content, contentType: type.mime };
+    return file;
   });
 }
 
@@ -326,7 +335,7 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDel
   if (!to.length) throw new EmailRefused("An email needs at least one recipient");
   if (to.length + cc.length > 20) throw new EmailRefused("At most 20 recipients per email");
 
-  if (m.userId && !m.ruleKey) {
+  if (m.userId && !m.ruleKey && !m.guestNotice) {
     const [{ n }] = await q(
       `SELECT COUNT(*)::int AS n FROM app_email_log WHERE user_id = $1 AND app_id = $2 AND env = $3 AND rule_key IS NULL AND status = 'sent' AND created_at > NOW() - INTERVAL '1 hour'`,
       [m.userId, m.appId, m.env],
@@ -348,7 +357,7 @@ export async function sendAppEmail(m: SendInput): Promise<{ sent: number; notDel
       cc = [];
       previewNote = "preview: sent to the builder";
     }
-  } else if (!settings.allowExternal) {
+  } else if (!settings.allowExternal && !m.guestNotice) {
     const all = [...to, ...cc];
     const inside = await internalAddresses(m.companyId, all);
     const outside = all.filter((e) => !inside.has(e) && !(deliveryMode === "allowlist" && isAllowedRecipient(e)));
@@ -424,6 +433,10 @@ function matches(rule: EmailRule, ev: RuleEvent) {
 
 async function emailOfUser(userId: string | null): Promise<string | null> {
   if (!userId) return null;
+  if (userId.startsWith("guest:")) {
+    const [g] = await q(`SELECT email FROM app_guests WHERE id = $1 AND status <> 'revoked'`, [userId.slice(6)]).catch(() => []);
+    return g?.email ?? null;
+  }
   const pu = await storage.getPlatformUser(userId);
   if (pu?.emailId) return pu.emailId;
   return (await storage.getUser(userId))?.email ?? null;

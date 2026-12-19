@@ -14,6 +14,8 @@ import { runAppAccessMigration } from "./app-access";
 import { runAppRbacMigration } from "./app-rbac";
 import { runAiModelsMigration } from "./ai-models";
 import { runAppEmailMigration } from "./app-email";
+import { runAppGuestsMigration } from "./app-guests";
+import { runAppFilesMigration } from "./app-files";
 import { sealStoredSecrets } from "./secret-box";
 import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
 
@@ -51,6 +53,7 @@ const SENSITIVE_PATHS = [
   "/api/attendance",
   "/api/leave-requests",
   "/api/auth",
+  "/api/app-guest",
   "/api/dashboard/stats",
 ];
 
@@ -82,6 +85,8 @@ app.use((req, res, next) => {
   await runAppRbacMigration();
   await runAiModelsMigration();
   await runAppEmailMigration();
+  await runAppGuestsMigration();
+  await runAppFilesMigration();
   await sealStoredSecrets().catch((err) => console.error("[secrets] encrypting stored credentials failed:", err?.message));
 
   await registerRoutes(httpServer, app);
