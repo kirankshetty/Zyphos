@@ -18,7 +18,7 @@ import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
 import { liveModel, normalizeModel, permsFor, guestPerms, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
 import { sendAppEmail, runEmailRules, EmailRefused, decodeFile } from "./app-email";
 import { currentGuest, inviteGuest, listGuests, revokeGuest, guestById } from "./app-guests";
-import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles } from "./app-files";
+import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles, storeFileContent, readFileContent, deleteFileById } from "./app-files";
 import { organisationOf, companyProfile, mayEditCompany, updateCompanyDetails, setCompanyLogo, addSubCompany } from "./app-company";
 import crypto from "node:crypto";
 
@@ -591,7 +591,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   }
   async function fileRow(ctx: Ctx, id: string, withContent = false) {
     const [f] = await q(
-      `SELECT ${FILE_COLUMNS}${withContent ? ", content" : ""} FROM app_files
+      `SELECT ${FILE_COLUMNS}${withContent ? `, content, storage_key AS "storageKey"` : ""} FROM app_files
         WHERE id = $1 AND app_id = $2 AND env = $3 AND company_id IS NOT DISTINCT FROM $4`,
       [id, ctx.appRow.id, ctx.env, ctx.dataCompanyId],
     );
@@ -623,11 +623,13 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     if ((await storedBytes(ctx.appRow.id, ctx.dataCompanyId, ctx.env)) + file.content.length > FILE_LIMITS.appCompanyBytes)
       throw new Error("This app has no file space left for your company. Ask your administrator.");
+    const id = crypto.randomUUID();
+    const stored = await storeFileContent({ id, app_id: ctx.appRow.id, company_id: ctx.dataCompanyId, env: ctx.env }, file.content);
     const [row] = await q(
-      `INSERT INTO app_files (app_id, company_id, env, collection, record_id, folder, name, content_type, size, sha256, content, uploaded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${FILE_COLUMNS}`,
-      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, collection, recordId, cleanFolder(b.folder), file.filename, file.contentType,
-        file.content.length, crypto.createHash("sha256").update(file.content).digest("hex"), file.content, ctx.userId],
+      `INSERT INTO app_files (id, app_id, company_id, env, collection, record_id, folder, name, content_type, size, sha256, content, storage_key, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${FILE_COLUMNS}`,
+      [id, ctx.appRow.id, ctx.dataCompanyId, ctx.env, collection, recordId, cleanFolder(b.folder), file.filename, file.contentType,
+        file.content.length, crypto.createHash("sha256").update(file.content).digest("hex"), stored.content, stored.storageKey, ctx.userId],
     );
     res.json(row);
   }));
@@ -689,7 +691,9 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "private, no-store");
     if (f.contentType.startsWith("image/")) res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
-    res.end(f.content);
+    const bytes = await readFileContent(f);
+    if (!bytes) return res.status(404).json({ message: "File not found" });
+    res.end(bytes);
   }));
 
   app.delete("/api/app-runtime/:appId/:env/files/:fileId", runtimeAuth, handle(async (req, res) => {
@@ -699,7 +703,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!f || !(await maySeeFile(ctx, f))) return res.status(404).json({ message: "File not found" });
     const mayDelete = ctx.perms.full || f.uploadedBy === ctx.userId || (f.recordId && (await recordReach(ctx, f.collection, f.recordId, "edit")));
     if (!mayDelete) deny("You can't delete this file.");
-    await q(`DELETE FROM app_files WHERE id = $1`, [f.id]);
+    await deleteFileById(f.id);
     res.json({ deleted: 1 });
   }));
 

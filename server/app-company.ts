@@ -12,7 +12,7 @@ import path from "path";
 import crypto from "crypto";
 import { pool } from "./db";
 import { storage } from "./storage";
-import { UPLOADS_DIR } from "./uploads";
+import { UPLOADS_DIR, pushUpload } from "./uploads";
 import { insertCompanySchema } from "@shared/schema";
 import { decodeFile, EmailRefused } from "./app-email";
 
@@ -115,6 +115,7 @@ export async function setCompanyLogo(companyId: string, file: unknown, by: strin
   fs.mkdirSync(dir, { recursive: true });
   const name = `${companyId}-${crypto.randomBytes(6).toString("hex")}.${f.contentType === "image/png" ? "png" : "jpg"}`;
   fs.writeFileSync(path.join(dir, name), f.content);
+  await pushUpload(path.join(dir, name));
   const url = `/uploads/company-logos/${name}`;
   await storage.updateCompany(companyId, { companyLogoUrl: url } as any);
   await q(`INSERT INTO company_change_log (company_id, changed_by, app_id, changes) VALUES ($1, $2, $3, $4)`,

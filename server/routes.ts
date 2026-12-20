@@ -47,7 +47,7 @@ import { appBuilderComplete, isAiQuotaError, AI_QUOTA_MESSAGE } from "./app-buil
 import { registerAppStudioRoutes } from "./app-studio";
 import { registerAppAccessRoutes, blockStudioPageEdit, grantsFor, isCompanyAdmin, pagesForAppRoles } from "./app-access";
 import { registerAppGuestRoutes } from "./app-guests";
-import { UPLOADS_DIR } from "./uploads";
+import { UPLOADS_DIR, readUpload, pushUpload } from "./uploads";
 import { createMailTransport } from "./mailer";
 import { createAiClient, AI_STANDARD, AI_ADVANCED, aiCompanyContext, registerAiModelRoutes } from "./ai-models";
 import { pickEmailConfig, transportFor } from "./app-email";
@@ -8376,8 +8376,8 @@ Rules:
               : empData;
 
             // Read the actual uploaded template file to get exact headers and sheet structure
-            const templateFilePath = path.join(UPLOADS_DIR, path.basename(templateRecord.fileUrl));
-            const templateBuffer = fs.readFileSync(templateFilePath);
+            const templateBuffer = await readUpload(path.basename(templateRecord.fileUrl));
+            if (!templateBuffer) throw new Error("The template file is missing");
             const templateWb = XLSX.read(templateBuffer, { type: "buffer" });
             const templateSheetName = templateWb.SheetNames[0];
             const templateWs = templateWb.Sheets[templateSheetName];
@@ -8460,6 +8460,7 @@ Rules:
             const outputPath = path.join(UPLOADS_DIR, fileName);
             const outBuffer = await wb.xlsx.writeBuffer();
             fs.writeFileSync(outputPath, Buffer.from(outBuffer as ArrayBuffer));
+            await pushUpload(outputPath);
 
             results.push({
               ...action,

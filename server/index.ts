@@ -18,7 +18,9 @@ import { runAppGuestsMigration } from "./app-guests";
 import { runAppFilesMigration } from "./app-files";
 import { runAppCompanyMigration } from "./app-company";
 import { sealStoredSecrets } from "./secret-box";
-import { UPLOADS_DIR, ensureUploadsDir } from "./uploads";
+import { UPLOADS_DIR, ensureUploadsDir, serveUploadFromBucket, pushUploadsAfterRequest, syncUploads } from "./uploads";
+import { moveStoredFiles } from "./app-files";
+import { storageSummary } from "./file-store";
 
 const app = express();
 const httpServer = createServer(app);
@@ -42,7 +44,18 @@ app.use(express.urlencoded({ extended: false }));
 // Uploaded and generated files (logos, templates, reports). Served from UPLOADS_DIR,
 // not the build output, so files saved after a deploy are reachable immediately.
 ensureUploadsDir();
-app.use("/uploads", express.static(UPLOADS_DIR, { fallthrough: false }));
+// With FILE_STORAGE=s3 (server/file-store.ts) uploads live, encrypted, in the bucket: served from
+// there first, and files that requests save to disk are moved there afterwards.
+app.use("/uploads", serveUploadFromBucket);
+app.use(pushUploadsAfterRequest);
+// Custom App pages run in a sandboxed frame (origin "null"): let them read uploaded images (company logos
+// for letters and PDFs). Images only; these files are already served without sign-in.
+app.use("/uploads", express.static(UPLOADS_DIR, {
+  fallthrough: false,
+  setHeaders: (res, filePath) => {
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(filePath)) res.setHeader("Access-Control-Allow-Origin", "*");
+  },
+}));
 
 // General API rate limit: 300 req / min per IP (req 4, 10)
 app.use(generalApiLimiter);
@@ -88,6 +101,10 @@ app.use((req, res, next) => {
   await runAppEmailMigration();
   await runAppGuestsMigration();
   await runAppFilesMigration();
+  console.log(`[files] storage: ${storageSummary()}`);
+  // Earlier files into the bucket (or encrypted in place); in the background, logged on failure.
+  // FILE_MIGRATION=off skips it (e.g. a local server on a database that an older server still reads).
+  if (String(process.env.FILE_MIGRATION ?? "").toLowerCase() !== "off") void moveStoredFiles().then(syncUploads).catch((e) => console.error("[files] moving stored files failed:", e?.message));
   await runAppCompanyMigration();
   await sealStoredSecrets().catch((err) => console.error("[secrets] encrypting stored credentials failed:", err?.message));
 

@@ -22,7 +22,7 @@ import crypto from "crypto";
 import multer from "multer";
 import { pool } from "./db";
 import { storage } from "./storage";
-import { UPLOADS_DIR } from "./uploads";
+import { UPLOADS_DIR, pushUpload } from "./uploads";
 import { currentGuest } from "./app-guests";
 import { aiApiLimiter } from "./rate-limit";
 import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
@@ -274,6 +274,7 @@ function saveHeroImage(appId: string, companyId: string, buf: Buffer, ext: strin
   fs.mkdirSync(dir, { recursive: true });
   const name = `${appId.slice(0, 8)}-${companyId.slice(0, 8)}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`;
   fs.writeFileSync(path.join(dir, name), buf);
+  void pushUpload(path.join(dir, name));
   return `${HERO_URL_PREFIX}/${name}`;
 }
 
