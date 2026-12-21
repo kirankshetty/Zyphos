@@ -21,6 +21,7 @@ import { createAnthropicClient } from "./anthropic-client";
 import { copyReferenceRecordsForApp } from "./app-access";
 import { normalizeModel, publishDraftModel } from "./app-rbac";
 import { normalizeRules, publishDraftRules } from "./app-email";
+import { saveDraft, listHandbooks, appFacts, HANDBOOK_FORMAT } from "./handbooks";
 import { APP_BUILDER_MODEL, isAiQuotaError, aiErrorMessage } from "./app-builder-ai";
 import {
   SHARED_FILES, type SharedFile, composeDocument, runAppRuntimeMigration, registerAppRuntimeRoutes,
@@ -552,6 +553,16 @@ const TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: "write_handbook",
+    description: "Write or rewrite the handbook of one process of this app (Onboarding, Leave, Payroll …): Markdown that explains the process to people step by step, with a ```process block (YAML) per step that Zyphos reads to guide, route, analyse, decide and execute the process without AI (handbook mode, when AI is down or switched off). Write one when a process is finished and works. Each save is a draft for administrators to approve in Access Control; the preview already follows drafts. The result lists problems: fix every error. Format:\n" + HANDBOOK_FORMAT,
+    input_schema: { type: "object", properties: { markdown: { type: "string" } }, required: ["markdown"] },
+  },
+  {
+    name: "read_handbook",
+    description: "Read this app's handbooks: without key, the list (key, title, version, status); with key, the latest version's Markdown and problems.",
+    input_schema: { type: "object", properties: { key: { type: "string" } } },
+  },
+  {
     name: "write_app_doc",
     description: "Create or update a document in this app's section of the company playbook (for example Overview, Data model, Runbook: <task>). Company-level documents are read-only for you.",
     input_schema: {
@@ -580,6 +591,8 @@ const STEP_LABELS: Record<string, (i: any) => string> = {
   set_email_rules: (i) => `Set ${Array.isArray(i.rules) ? i.rules.length : 0} email rule(s)`,
   detach: (i) => `Stopped using a ${i.kind}`,
   write_app_doc: (i) => `Playbook: ${i.title}`,
+  write_handbook: (i) => `Handbook: ${(/title:\s*(.+)/.exec(String(i.markdown ?? "")) ?? [])[1] ?? "draft"}`,
+  read_handbook: (i) => `Read handbook${i.key ? ` ${i.key}` : "s"}`,
   set_access: (i) => `Set roles: ${(Array.isArray(i.roles) ? i.roles : []).map((r: any) => r?.name).filter(Boolean).join(", ")}`,
 };
 
@@ -814,6 +827,26 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       return { result: { saved: rules, ...(dropped > 0 ? { note: `${dropped} rule(s) were dropped: each needs a name, a valid collection, a subject and at least one valid recipient (roles must exist in set_access).` } : {}) } };
     }
 
+    case "write_handbook": {
+      const roles = normalizeModel(draft.access).roles.map((r) => r.key);
+      const facts = await appFacts(app.id, roles, Object.keys(normalizeModel(draft.access).data));
+      for (const p of draft.pages) facts.pages.add(p.key);
+      try {
+        const row = await saveDraft(app.id, "", String(input.markdown ?? ""), ctx.userId, facts);
+        const errors = row.issues.filter((i) => i.level === "error");
+        return { result: { saved: `${row.title} handbook, draft v${row.version}, ${row.spec.steps.length} steps`, problems: row.issues, note: errors.length ? "Fix the errors and write it again: a handbook with errors can't be approved." : "An administrator approves it in Access Control → Custom Apps → Handbooks." } };
+      } catch (e: any) {
+        return { result: `Not saved: ${e.message}`, isError: true };
+      }
+    }
+
+    case "read_handbook": {
+      const rows = (await listHandbooks(app.id, "")).filter((r) => r.company_id === "");
+      if (!input.key) return { result: rows.map((r) => ({ key: r.key, title: r.title, version: r.version, status: r.status })) };
+      const h = rows.find((r) => r.key === String(input.key));
+      return h ? { result: { key: h.key, version: h.version, status: h.status, markdown: h.markdown, problems: h.issues } } : { result: "No handbook with that key", isError: true };
+    }
+
     case "write_app_doc":
       await upsertAppDoc(app.companyId ?? null, app.id, String(input.title), String(input.kind), String(input.body), ctx.userId);
       return { result: "saved to the playbook" };
@@ -889,6 +922,7 @@ HOW TO WORK
 - Design: clear hierarchy, generous whitespace, a deliberate palette with one accent used with purpose, cards with subtle borders, status badges, stat tiles and charts where they help, numbers and dates formatted for the locale, accessible labels and contrast, visible focus states, icons next to text. Make it feel designed, not generic.
 - Reuse what the company has: check list_building_blocks before creating agents, workflows or integrations, and attach ones that fit. Use agents for real AI work (drafting, summarising, answering policy questions).
 - Follow the company playbook below: its policies, terminology and approval rules override your own assumptions. If it conflicts with the request, say so and ask.
+- Handbooks: when a process of the app is complete and works end to end (e.g. Onboarding: offer → acceptance → documents → confirm joining), write its handbook with write_handbook, built from the pages' real logic: the same collections, fields, states, roles and rules. For each step: a short explanation for people with one simple worked example, then the \`\`\`process block. Conditions must match what the page checks; actions must do what the page does (same fields, same code pattern). Zyphos follows the approved handbook when AI is off, so it must be complete and exact. Pages can call zyphos.handbook.list(), .search(q), .track(key, recordId) and .run(key, step, recordId, inputs).
 - Keep the app's playbook current: after building something new, write or update an "Overview" document (purpose, pages, who uses it) and a "Data model" document (collections and their fields) with write_app_doc. A change log is kept automatically.
 - For a broad request ("build an employee self-service portal") make sensible choices and build; mention them at the end. Ask one short question only when the answer changes what you'd build and you can't reasonably choose.
 - Finish with 2-4 plain sentences on what changed and what the user could ask for next. No code or JSON in your reply.
@@ -923,6 +957,7 @@ function progressLabel(tool: string, input: any, chars: number): string {
     case "edit_code": return `Editing ${String(input?.target ?? "").replace(/^page:/, "page ").replace(/^shared:/, "")}${kb}`;
     case "seed_records": return `Preparing ${input?.collection ?? "sample"} data${kb}`;
     case "write_app_doc": return `Writing playbook: ${input?.title ?? ""}`;
+    case "write_handbook": return "Writing a handbook";
     default: return "Working…";
   }
 }

@@ -25,6 +25,7 @@ import { storage } from "./storage";
 import { UPLOADS_DIR, pushUpload } from "./uploads";
 import { currentGuest } from "./app-guests";
 import { aiApiLimiter } from "./rate-limit";
+import { listHandbooks, saveDraft, approveHandbook, archiveHandbook, getMode, setMode, appFacts, parseHandbook, validateHandbook, aiDown, HANDBOOK_FORMAT, type Mode } from "./handbooks";
 import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
 
 type Deps = {
@@ -499,6 +500,64 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const appRow = await appForCompany(String(req.params.appId), m.companyId);
     await deleteCompanyModel(appRow.id, m.companyId);
     res.json({ reset: true });
+  }));
+
+  // Handbooks (server/handbooks.ts): the approved playbooks the app follows, and handbook mode.
+  async function handbookFacts(appId: string, companyId: string) {
+    const model = await liveModel(appId, companyId);
+    return appFacts(appId, model.roles.map((r) => r.key), Object.keys(model.data));
+  }
+  app.get("/api/app-access/apps/:appId/handbooks", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const rows = await listHandbooks(appRow.id, m.companyId);
+    res.json({
+      mode: await getMode(appRow.id, m.companyId), ai: aiDown(), format: HANDBOOK_FORMAT,
+      canEditAppDefault: m.superAdmin || appRow.companyId === m.companyId,
+      handbooks: rows.map((r) => ({ id: r.id, key: r.key, title: r.title, version: r.version, status: r.status, scope: r.company_id ? "company" : "app",
+        markdown: r.markdown, issues: r.issues, steps: r.spec?.steps?.length ?? 0, createdAt: r.created_at, approvedAt: r.approved_at })),
+    });
+  }));
+  // Save a draft. scope "app" (the app's own handbook, for every company) needs the app's owner or a super-admin.
+  app.post("/api/app-access/apps/:appId/handbooks", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.body?.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner edits its own handbooks; save a copy for your company instead");
+    try {
+      const row = await saveDraft(appRow.id, scope, String(req.body?.markdown ?? ""), m.userId, await handbookFacts(appRow.id, m.companyId));
+      res.json({ id: row.id, key: row.key, version: row.version, issues: row.issues });
+    } catch (err: any) { throw new HttpError(400, err.message); }
+  }));
+  // Check without saving.
+  app.post("/api/app-access/apps/:appId/handbooks/check", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const { spec, issues } = parseHandbook(String(req.body?.markdown ?? ""));
+    const all = spec ? [...issues, ...validateHandbook(spec, await handbookFacts(appRow.id, m.companyId))] : issues;
+    res.json({ key: spec?.key ?? null, title: spec?.title ?? null, steps: spec?.steps.map((s) => ({ id: s.id, name: s.name, who: s.who, from: s.from, to: s.to })) ?? [], states: spec?.states ?? [], issues: all });
+  }));
+  app.post("/api/app-access/apps/:appId/handbooks/:id/approve", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.body?.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner approves its own handbooks");
+    try { const row = await approveHandbook(String(req.params.id), appRow.id, scope, m.userId, await handbookFacts(appRow.id, m.companyId)); res.json({ id: row.id, version: row.version, status: row.status }); }
+    catch (err: any) { throw new HttpError(400, err.message); }
+  }));
+  app.post("/api/app-access/apps/:appId/handbooks/:id/archive", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.body?.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner archives its own handbooks");
+    try { await archiveHandbook(String(req.params.id), appRow.id, scope); res.json({ archived: true }); }
+    catch (err: any) { throw new HttpError(404, err.message); }
+  }));
+  app.put("/api/app-access/apps/:appId/handbooks/mode", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    try { await setMode(appRow.id, m.companyId, String(req.body?.mode) as Mode, m.userId); res.json({ mode: await getMode(appRow.id, m.companyId) }); }
+    catch (err: any) { throw new HttpError(400, err.message); }
   }));
 
   // Email from the app (server/app-email.ts): sender account and limits, email rules, recent sends.

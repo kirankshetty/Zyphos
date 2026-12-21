@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
+import { HandbookPanel } from "@/components/handbook-panel";
 
 // Runs a page that Claude wrote in App Studio (see server/app-runtime.ts).
 //
@@ -106,6 +107,12 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       list: function () { return call("guests.list"); },
       revoke: function (id) { return call("guests.revoke", [id]); },
       resend: function (id, o) { return call("guests.resend", [id, o || {}]); }
+    },
+    handbook: {
+      list: function () { return call("handbook.list"); },
+      search: function (q) { return call("handbook.search", [String(q || "")]); },
+      track: function (key, recordId) { return call("handbook.track", [key, recordId || ""]); },
+      run: function (key, step, recordId, inputs) { return call("handbook.run", [key, step, recordId || "", inputs || {}]); }
     },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
@@ -248,6 +255,10 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "integration": return http("POST", withAs(`${base}/integrations/${encodeURIComponent(String(args[0]))}/call`), {
           variables: args[1]?.variables ?? {}, payload: args[1]?.payload,
         });
+        case "handbook.list": return http("GET", withAs(`${base}/handbook`));
+        case "handbook.search": return http("GET", withAs(`${base}/handbook/search?q=${encodeURIComponent(String(args[0] ?? ""))}`));
+        case "handbook.track": return http("GET", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/track${args[1] ? `?recordId=${encodeURIComponent(String(args[1]))}` : ""}`));
+        case "handbook.run": return http("POST", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/steps/${encodeURIComponent(String(args[1]))}/run`), { recordId: args[2] || undefined, inputs: args[3] ?? {} });
         case "navigate": {
           const p: Record<string, string> = {};
           for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);
@@ -292,6 +303,7 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
 
   if (!access) return <div className={className ?? "w-full h-full bg-white"} data-testid="app-frame-loading" />;
   return (
+    <>
     <iframe
       ref={ref}
       srcDoc={srcDoc}
@@ -300,5 +312,7 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
       className={className ?? "w-full h-full border-0 bg-white"}
       data-testid="app-frame"
     />
+    <HandbookPanel appId={appId} env={env} viewAs={viewAs ?? undefined} />
+    </>
   );
 }

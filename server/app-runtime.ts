@@ -21,6 +21,7 @@ import { currentGuest, inviteGuest, listGuests, revokeGuest, guestById } from ".
 import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles, storeFileContent, readFileContent, deleteFileById } from "./app-files";
 import { organisationOf, companyProfile, mayEditCompany, updateCompanyDetails, setCompanyLogo, addSubCompany } from "./app-company";
 import crypto from "node:crypto";
+import { activeHandbooks, getMode, handbookActive, aiDown, searchHandbooks, answerFromHandbooks, checkConditions, fill, compute, nextCode, logRun, recordRuns, markAiFailure, markAiSuccess, type CountFn, type Vars, type Step, type AskField } from "./handbooks";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -509,8 +510,22 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const input = req.body?.input;
     const prompt = typeof input === "string" ? input : JSON.stringify(input ?? {});
     if (prompt.length > 50_000) return res.status(400).json({ message: "Input too large" });
-    const { output, durationMs } = await callAgent(agent, prompt);
-    res.json({ output, durationMs, agent: agent.name });
+    // Handbook mode (server/handbooks.ts): no AI, or AI failing in "auto": answer from the handbooks.
+    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId);
+    const fromHandbooks = async () => {
+      const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+      return answerFromHandbooks(books.map((b) => ({ key: b.key, title: b.title, spec: b.spec })), prompt);
+    };
+    if (handbookActive(mode)) return res.json({ output: await fromHandbooks(), durationMs: 0, agent: agent.name, fallback: "handbook" });
+    try {
+      const { output, durationMs } = await callAgent(agent, prompt);
+      markAiSuccess();
+      res.json({ output, durationMs, agent: agent.name });
+    } catch (err: any) {
+      markAiFailure(err);
+      if (mode === "auto") return res.json({ output: await fromHandbooks(), durationMs: 0, agent: agent.name, fallback: "handbook" });
+      throw err;
+    }
   }));
 
   // Send an email from a page (zyphos.email). Account, limits and allowed recipients come from
@@ -707,6 +722,292 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     res.json({ deleted: 1 });
   }));
 
+  const origin = (req: Request) => `${req.protocol}://${req.get("host")}`;
+
+  // ─── Handbooks: the GRADE engine (server/handbooks.ts) ─────────────────────
+  // Guide, route, analyse, decide and execute a process from its approved handbook, without AI,
+  // with the user's own permissions (zyphos.handbook in pages, and the Handbook panel).
+  const today = () => new Date().toISOString().slice(0, 10);
+  async function handbookVars(ctx: Ctx, record: any, inputs: any = {}) {
+    let name = "", email: string | null = null;
+    if (ctx.guest) { name = ctx.guest.name ?? ""; email = ctx.guest.email ?? null; }
+    else if (ctx.superAdmin) { name = `${ctx.superAdmin.firstName ?? ""} ${ctx.superAdmin.lastName ?? ""}`.trim(); email = ctx.superAdmin.email ?? null; }
+    else { const p = await storage.getPlatformUser(ctx.userId); name = p?.name ?? ""; email = p?.emailId ?? null; }
+    return { record: record ?? {}, inputs, user: { id: ctx.userId, name, email, roles: ctx.perms.roles }, company: { id: ctx.dataCompanyId }, today: today(), now: new Date().toISOString() } as Vars;
+  }
+  /** A step runs in one transaction: its writes go through tx.q, and email rules, emails and invitations wait for the commit. */
+  type Tx = { q: (sql: string, params?: any[]) => Promise<any[]>; after: (() => void)[] };
+  /** Records of a collection the user may see (data plus id). */
+  async function visibleRecords(ctx: Ctx, c: string, limit = 2000, tx?: Tx) {
+    const view = ctx.perms.data(c).view;
+    if (view === "none") return null;
+    const params: any[] = [ctx.appRow.id, ctx.env, c, ctx.dataCompanyId];
+    const where = await scopeSql(ctx, view, params, true);
+    params.push(limit);
+    const rows = await (tx?.q ?? q)(`SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND company_id IS NOT DISTINCT FROM $4${where} ORDER BY created_at DESC LIMIT $${params.length}`, params);
+    return rows.map(flatten);
+  }
+  async function visibleRecord(ctx: Ctx, c: string, id: string) {
+    const view = ctx.perms.data(c).view;
+    if (view === "none") return null;
+    const params: any[] = [ctx.appRow.id, ctx.env, c, id, ctx.dataCompanyId];
+    const scope = await scopeSql(ctx, view, params, true);
+    const [row] = await q(`SELECT * FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $5${scope}`, params);
+    return row ? flatten(row) : null;
+  }
+  const countFor = (ctx: Ctx, tx?: Tx): CountFn => async (c, match) => {
+    const rows = await visibleRecords(ctx, validCollection(c), 2000, tx);
+    return rows ? rows.filter((r: any) => match(r)).length : null;
+  };
+  async function createAs(ctx: Ctx, c: string, data: Record<string, any>, tx?: Tx) {
+    if (!ctx.perms.data(c).create) deny(`Your role can't add ${c}.`);
+    const [row] = await (tx?.q ?? q)(
+      `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by, owner_department) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(guestSafe(ctx, cleanData(data))), ctx.userId, await ctx.department()],
+    );
+    if (tx) tx.after.push(() => afterChange(ctx, "created", c, row)); else afterChange(ctx, "created", c, row);
+    return flatten(row);
+  }
+  async function updateAs(ctx: Ctx, c: string, id: string, changes: Record<string, any>, tx?: Tx) {
+    const edit = ctx.perms.data(c).edit;
+    if (edit === "none") deny(`Your role can't change ${c}.`);
+    const clean = guestSafe(ctx, cleanData(changes));
+    checkProtected(ctx, c, Object.keys(clean));
+    const params: any[] = [ctx.appRow.id, ctx.env, c, id, JSON.stringify(clean), ctx.dataCompanyId];
+    const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
+    const [row] = await (tx?.q ?? q)(
+      `WITH old AS (SELECT data FROM app_records WHERE id = $4)
+       UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
+        WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope}
+        RETURNING app_records.*, (SELECT data FROM old) AS before_data`, params);
+    if (!row) deny(`You can't change that ${c} record.`);
+    const { before_data, ...updated } = row;
+    if (tx) tx.after.push(() => afterChange(ctx, "updated", c, updated, before_data)); else afterChange(ctx, "updated", c, updated, before_data);
+    return flatten(updated);
+  }
+  async function handbookFor(ctx: Ctx, key: string) {
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    const hb = books.find((b) => b.key === key);
+    if (!hb) throw new Error(`No approved handbook "${key}" for this app`);
+    return hb;
+  }
+  const mayDo = (ctx: Ctx, s: Step) => ctx.perms.full || !s.who.length || s.who.some((r) => ctx.perms.roles.includes(r));
+  const stepInfo = (ctx: Ctx, s: Step) => ({ id: s.id, name: s.name, who: s.who, mine: mayDo(ctx, s), record: s.record, page: s.page, from: s.from, to: s.to, starts: s.starts, next: s.next, ask: s.ask, actions: s.do.length, text: s.text, ifFails: s.ifFails });
+  async function askOptions(ctx: Ctx, a: AskField, vars: Vars) {
+    if (a.options?.length) return a.options.map((o) => ({ value: o, label: o }));
+    if (!a.optionsFrom) return undefined;
+    const rows = (await visibleRecords(ctx, validCollection(a.optionsFrom.collection), 500)) ?? [];
+    const where = fill(a.optionsFrom.where ?? {}, vars);
+    return rows.filter((r: any) => Object.entries(where).every(([k, v]) => String(r[k] ?? "") === String(v)))
+      .map((r: any) => ({ value: String(r[a.optionsFrom!.value] ?? ""), label: String(r[a.optionsFrom!.label ?? a.optionsFrom!.value] ?? r[a.optionsFrom!.value] ?? "") }))
+      .filter((o) => o.value);
+  }
+
+  // Guide: the handbooks the app follows, their steps (who, mine), and the mode.
+  app.get("/api/app-runtime/:appId/:env/handbook", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId);
+    const books = ctx.guest ? [] : await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    res.json({
+      mode, active: handbookActive(mode), ai: aiDown(),
+      handbooks: books.map((b) => ({ key: b.key, title: b.title, version: b.version, status: b.status, record: b.spec.record, label: b.spec.label, states: b.spec.states, stateField: b.spec.stateField, summary: b.spec.summary, steps: b.spec.steps.map((s) => stepInfo(ctx, s)), sections: b.spec.sections.map((s) => ({ heading: s.heading, step: s.step })) })),
+    });
+  }));
+
+  app.get("/api/app-runtime/:appId/:env/handbook/search", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    if (ctx.guest) return res.json([]);
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    res.json(searchHandbooks(books.map((b) => ({ key: b.key, title: b.title, spec: b.spec })), String(req.query.q ?? ""), 5));
+  }));
+
+  // Route + analyse + decide: one record's state, each step's checks, what is next and for whom.
+  // Without recordId: the process's records with their state.
+  app.get("/api/app-runtime/:appId/:env/handbook/:key/track", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    if (ctx.guest) deny("Handbooks are for staff.");
+    const hb = await handbookFor(ctx, String(req.params.key));
+    const spec = hb.spec;
+    const recordId = String(req.query.recordId ?? "");
+    if (!recordId) {
+      const rows = (await visibleRecords(ctx, validCollection(spec.record), 300)) ?? [];
+      return res.json({ handbook: hb.key, records: rows.map((r: any) => ({ id: r.id, label: String(r[spec.label] ?? r.name ?? r.id), state: r[spec.stateField] ?? null })), starts: spec.steps.filter((s) => s.starts).map((s) => stepInfo(ctx, s)) });
+    }
+    const record = await visibleRecord(ctx, validCollection(spec.record), recordId);
+    if (!record) return res.status(404).json({ message: "Record not found" });
+    const state = record[spec.stateField] ?? null;
+    const vars = await handbookVars(ctx, record);
+    const steps = [];
+    for (const s of spec.steps.filter((x) => x.record === spec.record && !x.starts)) {
+      const applies = !s.from.length || s.from.includes(String(state));
+      const checks = applies ? await checkConditions(s.when, vars, countFor(ctx)) : [];
+      const ready = applies && checks.every((c) => c.ok === true);
+      const ask = [];
+      for (const a of s.ask) ask.push({ ...a, default: a.default != null ? fill(a.default, vars) : undefined, choices: await askOptions(ctx, a, vars) });
+      steps.push({ ...stepInfo(ctx, s), ask, applies, ready, checks, blockedBy: checks.filter((c) => c.ok !== true).map((c) => c.detail) });
+    }
+    const next = steps.filter((s) => s.ready);
+    res.json({
+      handbook: hb.key, version: hb.version, record: { id: record.id, label: String(record[spec.label] ?? record.id), state }, states: spec.states,
+      decision: next.length
+        ? { status: "ready", steps: next.map((s) => ({ id: s.id, name: s.name, who: s.who, mine: s.mine })), message: `Next: ${next.map((s) => s.name + (s.mine ? "" : ` (by ${s.who.join(" or ")})`)).join(" or ")}` }
+        : { status: steps.some((s) => s.applies) ? "blocked" : "done", steps: [], message: steps.some((s) => s.applies) ? "Waiting: the next steps' conditions aren't met yet." : `Nothing more to do in state "${state}".` },
+      steps, history: await recordRuns(ctx.appRow.id, ctx.dataCompanyId, ctx.env, record.id),
+    });
+  }));
+
+  // Execute: checks who, state, conditions and inputs again, then runs the step's actions in order.
+  app.post("/api/app-runtime/:appId/:env/handbook/:key/steps/:step/run", runtimeAuth, handle(async (req, res) => {
+    const ctx = await context(req, res);
+    if (!ctx) return;
+    if (ctx.guest) deny("Handbooks are for staff.");
+    const hb = await handbookFor(ctx, String(req.params.key));
+    const spec = hb.spec;
+    const step = spec.steps.find((s) => s.id === String(req.params.step));
+    if (!step) return res.status(404).json({ message: "No such step in the handbook" });
+    if (!mayDo(ctx, step)) deny(`"${step.name}" is done by ${step.who.join(" or ")}.`);
+    const c = validCollection(step.record);
+    const recordId = req.body?.recordId ? String(req.body.recordId) : "";
+    let record: any = null;
+    if (!step.starts) {
+      if (!recordId) throw new Error("recordId is needed for this step");
+      record = await visibleRecord(ctx, c, recordId);
+      if (!record) return res.status(404).json({ message: "Record not found" });
+      const state = String(record[spec.stateField] ?? "");
+      if (c === spec.record && step.from.length && !step.from.includes(state)) throw new Error(`"${step.name}" applies when the state is ${step.from.join(" or ")}; it is ${state || "empty"}.`);
+    }
+    const raw = req.body?.inputs && typeof req.body.inputs === "object" ? req.body.inputs : {};
+    let vars = await handbookVars(ctx, record ?? {});
+    const inputs: Record<string, any> = {};
+    for (const a of step.ask) {
+      let v = raw[a.field];
+      if ((v == null || v === "") && a.default != null) v = fill(a.default, vars);
+      if (v == null || v === "") { if (a.required) throw new Error(`${a.label} is required`); continue; }
+      v = String(v).trim();
+      if (a.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${a.label} must be a date (YYYY-MM-DD)`);
+      if (a.type === "number") { if (Number.isNaN(Number(v))) throw new Error(`${a.label} must be a number`); v = Number(v); }
+      if (a.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) throw new Error(`${a.label} must be an email address`);
+      if (a.type === "choice") { const opts = await askOptions(ctx, a, vars); if (opts && !opts.some((o) => o.value === v)) throw new Error(`${a.label}: choose one of ${opts.map((o) => o.label).join(", ")}`); }
+      inputs[a.field] = v;
+    }
+    vars = { ...vars, inputs };
+    const checks = await checkConditions(step.when, vars, countFor(ctx));
+    const failing = checks.filter((x) => x.ok !== true);
+    if (failing.length) return res.status(409).json({ message: `Not yet: ${failing.map((f) => f.detail).join("; ")}`, checks });
+    const done: any[] = [];
+    const notes: string[] = [];
+    const warnings: string[] = [];
+    const log = (ok: boolean, result: any) => logRun({ appId: ctx.appRow.id, companyId: ctx.dataCompanyId, env: ctx.env, handbook: hb, step: step.id, collection: c, recordId: record?.id ?? null, userId: ctx.userId, inputs, result, ok });
+    // All of the step's changes in one transaction: if any action fails, nothing is kept.
+    // Emails and invitations are sent after the commit (they can't be taken back).
+    const client = await pool.connect();
+    const tx: Tx = { q: async (sql, params = []) => (await client.query(sql, params)).rows, after: [] };
+    const sends: { label: string; run: () => Promise<any> }[] = [];
+    const where = (col: string, w: Record<string, any>, limit: number, cols = "*") =>
+      tx.q(`SELECT ${cols} FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND company_id IS NOT DISTINCT FROM $4 AND data @> $5::jsonb ORDER BY updated_at DESC NULLS LAST LIMIT ${limit}`, [ctx.appRow.id, ctx.env, col, ctx.dataCompanyId, JSON.stringify(w)]);
+    try {
+      await client.query("BEGIN");
+      for (const a of step.do) {
+        if (a.if) {
+          const [chk] = await checkConditions([a.if], vars, countFor(ctx, tx));
+          if (chk.ok !== true) { done.push({ action: a.kind, skipped: `if ${a.if}: ${chk.detail}` }); continue; }
+        }
+        if (a.kind === "set") {
+          for (const [k, v] of Object.entries(a.values)) vars[k] = compute(v, vars);
+          done.push({ action: "set", names: Object.keys(a.values) });
+        } else if (a.kind === "upsert") {
+          const col = validCollection(a.collection);
+          const w = fill(a.where, vars);
+          const [row] = await where(col, w, 1, "id");
+          const data = compute(a.data, vars);
+          const out = row ? await updateAs(ctx, col, row.id, data, tx) : await createAs(ctx, col, { ...w, ...data }, tx);
+          done.push({ action: row ? "update" : "create", collection: col, id: out.id });
+        } else if (a.kind === "lookup") {
+          const [row] = await where(validCollection(a.collection), fill(a.where, vars), 1);
+          vars[a.as] = row ? flatten(row) : {};
+          done.push({ action: "lookup", collection: a.collection, found: !!row });
+        } else if (a.kind === "code") {
+          const col = validCollection(a.collection);
+          // One code at a time per app, collection and field, so two people never get the same code.
+          await tx.q(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`hbcode:${ctx.appRow.id}:${ctx.env}:${ctx.dataCompanyId}:${col}:${a.field}`]);
+          const rows = await tx.q(`SELECT data->>$5 AS v FROM app_records WHERE app_id = $1 AND env = $2 AND collection = $3 AND company_id IS NOT DISTINCT FROM $4`, [ctx.appRow.id, ctx.env, col, ctx.dataCompanyId, a.field]);
+          const pattern = String(fill(a.pattern, vars) || "{ENT}-{SEQ4}");
+          const { code, seq } = nextCode(pattern, String(fill(a.ent ?? "", vars) ?? ""), rows.map((r) => r.v).filter(Boolean), { dept: a.dept ? String(fill(a.dept, vars)) : "", start: Number(fill(a.start ?? "", vars)) || 1 });
+          vars[a.as] = code;
+          vars[`${a.as}_next`] = seq + 1;
+          done.push({ action: "code", code });
+        } else if (a.kind === "create") {
+          const col = validCollection(a.collection);
+          const row = await createAs(ctx, col, compute(a.data, vars), tx);
+          if (a.as) vars[a.as] = row;
+          if (step.starts && col === c && !record) { record = row; vars.record = row; }
+          done.push({ action: "create", collection: col, id: row.id });
+        } else if (a.kind === "update") {
+          const col = validCollection(a.collection ?? c);
+          const data = compute(a.data, vars);
+          if (a.where) {
+            const rows = await where(col, fill(a.where, vars), 500, "id");
+            for (const r of rows) await updateAs(ctx, col, r.id, data, tx);
+            done.push({ action: "update", collection: col, count: rows.length, fields: Object.keys(a.data) });
+            continue;
+          }
+          const id = a.id ? String(fill(a.id, vars)) : record?.id;
+          if (!id) throw new Error("update: no record to change");
+          const row = await updateAs(ctx, col, id, data, tx);
+          if (col === c && id === record?.id) { record = row; vars.record = row; }
+          done.push({ action: "update", collection: col, id, fields: Object.keys(a.data) });
+        } else if (a.kind === "email") {
+          if (!ctx.perms.emailAllowed()) deny("Your role can't send email from this app.");
+          const to = String(fill(a.to, vars)).split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+          const subject = String(fill(a.subject, vars)), text = String(fill(a.text, vars));
+          sends.push({ label: `email to ${to.join(", ")}`, run: async () => {
+            const r = await sendAppEmail({ appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, userId: ctx.userId,
+              previewTo: ctx.env === "draft" ? await userEmail(ctx) : null, to, subject, text });
+            return { action: "email", to, status: r.status };
+          } });
+        } else if (a.kind === "invite") {
+          if (ctx.env !== "live") { done.push({ action: "invite", skipped: "guests are invited from the published app" }); continue; }
+          if (!ctx.perms.guestsAllowed()) deny("Your role can't invite guests.");
+          const guestRoles = ctx.model.roles.filter((r) => r.guest).map((r) => r.key);
+          if (!guestRoles.length) throw new Error("This app has no guest role to invite with");
+          const roles = a.roles.filter((r) => guestRoles.includes(r));
+          const m = { email: String(fill(a.email, vars)), name: a.name ? String(fill(a.name, vars)) : undefined, phone: a.mobile ? String(fill(a.mobile, vars)) || undefined : undefined };
+          const linkId = record?.id;
+          sends.push({ label: `portal invitation to ${m.email}`, run: async () => {
+            const out = await inviteGuest({ appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId!, invitedBy: ctx.userId, origin: origin(req), ...m,
+              roles: roles.length ? roles : guestRoles.slice(0, 1), expiresOn: a.days ? new Date(Date.now() + a.days * 86400_000).toISOString().slice(0, 10) : undefined } as any);
+            if (linkId) await updateAs(ctx, c, linkId, { guestId: out.guest.id });
+            return { action: "invite", guest: out.guest.id };
+          } });
+        } else if (a.kind === "note") {
+          notes.push(String(fill(a.text, vars)));
+        }
+      }
+      if (step.to && record?.id) {
+        record = await updateAs(ctx, c, record.id, { [spec.stateField]: step.to }, tx);
+        done.push({ action: "state", to: step.to });
+      }
+      await client.query("COMMIT");
+    } catch (err: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+      await log(false, { done, error: err?.message, rolledBack: true });
+      if (err instanceof Denied) throw err;
+      return res.status(400).json({ message: `${err?.message ?? err}. Nothing was changed.`, done, ifFails: step.ifFails });
+    }
+    client.release();
+    for (const f of tx.after) f();
+    for (const snd of sends) {
+      try { done.push(await snd.run()); }
+      catch (err: any) { warnings.push(`The ${snd.label} failed: ${err?.message ?? err}`); }
+    }
+    await log(true, { done, notes, warnings });
+    res.json({ ok: true, step: step.id, record: record ? { id: record.id, state: record[spec.stateField] ?? null } : null, done, notes, warnings, next: step.next });
+  }));
+
   // ─── The company (zyphos.company, server/app-company.ts) ────────────────────
 
   // { organisation: [top company, ...its sub-companies], current, canEdit }. Guests get only
@@ -768,7 +1069,6 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!ctx.perms.guestsAllowed()) deny("Your role can't invite guests.");
     return ctx;
   }
-  const origin = (req: Request) => `${req.protocol}://${req.get("host")}`;
 
   // { email, phone?, name?, roles?: [guest role keys], link?: {collection, id} | [...],
   //   expiresOn?: "YYYY-MM-DD", subject?, message? ({{name}} {{link}} {{code}} {{expires}} {{company}} {{app}}) }
