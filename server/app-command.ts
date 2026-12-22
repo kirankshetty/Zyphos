@@ -808,7 +808,7 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
       const cost = payer ? await aiTokenCost(usage.input, usage.output, "advanced") : 0;
       if (cost > 0) await deductCredits(payer!, cost, `Command Centre — ${ctx.appRow.name}: "${text.slice(0, 60)}${text.length > 60 ? "…" : ""}" (${tokens} AI tokens)`, out.id ?? out.logId);
       await q(`UPDATE app_command_log SET tokens = $2, cost = $3 WHERE id = $1`, [out.id ?? out.logId, tokens, cost]);
-      out.usage = { tokens, cost };
+      if (cost > 0) out.usage = { tokens, cost };
     }
     delete out.logId;
     if (warnings.length) out.warnings = warnings;

@@ -28,7 +28,7 @@ type Props = {
 };
 
 /** The user's roles and permissions in the app (server/app-rbac.ts). */
-export type AppAccess = { full: boolean; roles: { key: string; name: string }[]; actions: string[]; pages: string[]; appRoles: { key: string; name: string }[] };
+export type AppAccess = { full: boolean; roles: { key: string; name: string }[]; actions: string[]; pages: string[]; appRoles: { key: string; name: string }[]; command?: boolean };
 
 export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: string | null) {
   return useQuery<AppAccess>({
@@ -41,7 +41,7 @@ export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: stri
 function bridgeScript(params: Record<string, string>, allowedPages: string[] | undefined, standalone: boolean, access: AppAccess): string {
   const p = JSON.stringify(params).replace(/</g, "\\u003c");
   const allowed = JSON.stringify(allowedPages ?? null).replace(/</g, "\\u003c");
-  const acc = JSON.stringify({ full: access.full, roles: access.roles, actions: access.actions }).replace(/</g, "\\u003c");
+  const acc = JSON.stringify({ full: access.full, roles: access.roles, actions: access.actions, command: !!access.command }).replace(/</g, "\\u003c");
   return `<script>(function () {
   var seq = 0, pending = {};
   function call(method, args) {
