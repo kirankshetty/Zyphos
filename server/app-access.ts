@@ -26,6 +26,7 @@ import { UPLOADS_DIR, pushUpload } from "./uploads";
 import { currentGuest } from "./app-guests";
 import { aiApiLimiter } from "./rate-limit";
 import { listHandbooks, saveDraft, approveHandbook, archiveHandbook, getMode, setMode, appFacts, parseHandbook, validateHandbook, aiDown, HANDBOOK_FORMAT, type Mode } from "./handbooks";
+import { getCommandSettings, saveCommandSettings, resetCommandSettings, listReports, saveReport, deleteReport, commandStats, REPORT_FORMAT } from "./app-command";
 import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
 
 type Deps = {
@@ -558,6 +559,49 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const appRow = await appForCompany(String(req.params.appId), m.companyId);
     try { await setMode(appRow.id, m.companyId, String(req.body?.mode) as Mode, m.userId); res.json({ mode: await getMode(appRow.id, m.companyId) }); }
     catch (err: any) { throw new HttpError(400, err.message); }
+  }));
+
+  // The Command Centre (server/app-command.ts): on/off, for which app roles, instructions, saved reports.
+  app.get("/api/app-access/apps/:appId/command", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const model = await liveModel(appRow.id, m.companyId);
+    const own = (await q(`SELECT company_id FROM app_command_settings WHERE app_id = $1 AND company_id = $2`, [appRow.id, m.companyId])).length > 0;
+    res.json({
+      settings: await getCommandSettings(appRow.id, m.companyId), companyCopy: own,
+      canEditAppDefault: m.superAdmin || appRow.companyId === m.companyId,
+      // Who may use it: the app's RBAC, actions marked command (Roles & permissions).
+      actions: model.actions.filter((a) => a.command).map((a) => ({ key: a.key, name: a.name, roles: a.roles.map((k) => model.roles.find((r) => r.key === k)?.name ?? k) })),
+      hasRoles: model.roles.length > 0,
+      reports: (await listReports(appRow.id, m.companyId)).map((r) => ({ id: r.id, key: r.key, name: r.name, scope: r.company_id ? "company" : "app", spec: r.spec, updatedAt: r.updated_at })),
+      stats: await commandStats(appRow.id, m.companyId), reportFormat: REPORT_FORMAT,
+    });
+  }));
+  // scope "app": the app's own setting for every company (owner or super-admin); else this company's.
+  app.put("/api/app-access/apps/:appId/command", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.body?.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner changes its own setting; save one for your company instead");
+    if (req.body?.reset) await resetCommandSettings(appRow.id, m.companyId);
+    else await saveCommandSettings(appRow.id, scope, { enabled: !!req.body?.enabled, instructions: String(req.body?.instructions ?? "") }, m.userId);
+    res.json({ settings: await getCommandSettings(appRow.id, m.companyId) });
+  }));
+  app.post("/api/app-access/apps/:appId/command/reports", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.body?.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner edits its own reports; save a copy for your company instead");
+    try { const r = await saveReport(appRow.id, scope, req.body?.spec, m.userId); res.json({ id: r.id, key: r.key }); }
+    catch (err: any) { throw new HttpError(400, err.message); }
+  }));
+  app.delete("/api/app-access/apps/:appId/command/reports/:id", requireAdmin, handle(async (req, res) => {
+    const m = await managedCompany(req);
+    const appRow = await appForCompany(String(req.params.appId), m.companyId);
+    const scope = req.query.scope === "app" ? "" : m.companyId;
+    if (scope === "" && !(m.superAdmin || appRow.companyId === m.companyId)) throw new HttpError(403, "Only the app's owner deletes its own reports");
+    try { await deleteReport(appRow.id, scope, String(req.params.id)); res.json({ ok: true }); }
+    catch (err: any) { throw new HttpError(404, err.message); }
   }));
 
   // Email from the app (server/app-email.ts): sender account and limits, email rules, recent sends.

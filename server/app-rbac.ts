@@ -33,6 +33,9 @@ export type AppAction = {
   /** Holders may change the company's details in Zyphos (zyphos.company). Without any such
    *  action only people with full access (company admins) may. */
   company?: boolean;
+  /** Holders may use the Command Centre (zyphos.command, server/app-command.ts). Without any
+   *  such action only people with full access (company admins) may. */
+  command?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -130,6 +133,7 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
     actions.push({
       key, name, ...(a.description ? { description: String(a.description).slice(0, 200) } : {}), roles: onlyRoles(a.roles) as string[], fields, agents,
       ...(a.email === true ? { email: true } : {}), ...(integrations.length ? { integrations } : {}), ...(a.guests === true ? { guests: true } : {}), ...(a.company === true ? { company: true } : {}),
+      ...(a.command === true ? { command: true } : {}),
     });
   }
 
@@ -208,6 +212,7 @@ export type Perms = {
   integrationAllowed: (integration: { id: string; name: string }) => boolean;
   guestsAllowed: () => boolean;
   companyAllowed: () => boolean;
+  commandAllowed: () => boolean;
   summary: () => any;
 };
 
@@ -259,15 +264,17 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
     guardedBy(model.actions.filter((a) => (a.integrations ?? []).some((x) => x === i.id || x.toLowerCase() === i.name.toLowerCase())));
   const guestsAllowed = () => isFull || model.actions.some((a) => a.guests && a.roles.some((r) => held.includes(r)));
   const companyAllowed = () => isFull || model.actions.some((a) => a.company && a.roles.some((r) => held.includes(r)));
+  const commandAllowed = () => isFull || model.actions.some((a) => a.command && a.roles.some((r) => held.includes(r)));
   const summary = () => ({
     full: isFull,
     roles: held.map((k) => model.roles.find((r) => r.key === k)).filter(Boolean),
     actions: isFull ? model.actions.map((a) => a.key) : model.actions.filter((a) => a.roles.some((r) => held.includes(r))).map((a) => a.key),
     email: emailAllowed(),
     company: companyAllowed(),
+    command: commandAllowed(),
     data: Object.fromEntries(Array.from(new Set([...Object.keys(model.data), "*"])).map((c) => [c, dataPerm(c)])),
   });
-  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, guestsAllowed, companyAllowed, summary };
+  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, guestsAllowed, companyAllowed, commandAllowed, summary };
 }
 
 /** A guest's permissions: only the model's guest roles they were invited with, never more than
@@ -290,10 +297,10 @@ export function guestPerms(model: AccessModel, invitedRoles: string[]): Perms | 
     ...base, full: false, data,
     // Guests see only pages that list a guest role (a page with no rule is for staff).
     canPage: (page: string) => !!model.pages[page]?.some((r) => roles.includes(r)),
-    agentAllowed: () => false, emailAllowed: () => false, integrationAllowed: () => false, guestsAllowed: () => false, companyAllowed: () => false,
+    agentAllowed: () => false, emailAllowed: () => false, integrationAllowed: () => false, guestsAllowed: () => false, companyAllowed: () => false, commandAllowed: () => false,
     summary: () => {
       const s = base.summary();
-      return { ...s, full: false, guest: true, email: false, data: Object.fromEntries(Object.keys(s.data).map((c) => [c, data(c)])) };
+      return { ...s, full: false, guest: true, email: false, command: false, data: Object.fromEntries(Object.keys(s.data).map((c) => [c, data(c)])) };
     },
   };
 }

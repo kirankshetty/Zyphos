@@ -17,6 +17,7 @@ import { runAppEmailMigration } from "./app-email";
 import { runAppGuestsMigration } from "./app-guests";
 import { runAppFilesMigration } from "./app-files";
 import { runHandbookMigration } from "./handbooks";
+import { runAppCommandMigration } from "./app-command";
 import { runAppCompanyMigration } from "./app-company";
 import { sealStoredSecrets } from "./secret-box";
 import { UPLOADS_DIR, ensureUploadsDir, serveUploadFromBucket, pushUploadsAfterRequest, syncUploads } from "./uploads";
@@ -103,6 +104,7 @@ app.use((req, res, next) => {
   await runAppGuestsMigration();
   await runAppFilesMigration();
   await runHandbookMigration();
+  await runAppCommandMigration();
   console.log(`[files] storage: ${storageSummary()}`);
   // Earlier files into the bucket (or encrypted in place); in the background, logged on failure.
   // FILE_MIGRATION=off skips it (e.g. a local server on a database that an older server still reads).

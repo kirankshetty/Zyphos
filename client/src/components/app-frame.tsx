@@ -114,6 +114,17 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       track: function (key, recordId) { return call("handbook.track", [key, recordId || ""]); },
       run: function (key, step, recordId, inputs) { return call("handbook.run", [key, step, recordId || "", inputs || {}]); }
     },
+    command: {
+      info: function () { return call("command.info"); },
+      ask: function (text, o) { return call("command.ask", [String(text || ""), o || {}]); },
+      run: function (id) { return call("command.run", [id]); },
+      cancel: function (id) { return call("command.cancel", [id]); },
+      undo: function (id) { return call("command.undo", [id]); },
+      report: function (r) { return call("command.report", [r || {}]); },
+      download: function (r, format) { return call("command.download", [r || {}, format || "xlsx"]); },
+      saveReport: function (spec) { return call("command.saveReport", [spec || {}]); },
+      history: function () { return call("command.history"); }
+    },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
     standalone: ${standalone ? "true" : "false"},
@@ -259,6 +270,25 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "handbook.search": return http("GET", withAs(`${base}/handbook/search?q=${encodeURIComponent(String(args[0] ?? ""))}`));
         case "handbook.track": return http("GET", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/track${args[1] ? `?recordId=${encodeURIComponent(String(args[1]))}` : ""}`));
         case "handbook.run": return http("POST", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/steps/${encodeURIComponent(String(args[1]))}/run`), { recordId: args[2] || undefined, inputs: args[3] ?? {} });
+        case "command.info": return http("GET", withAs(`${base}/command`));
+        case "command.ask": return http("POST", withAs(`${base}/command`), { text: args[0], history: Array.isArray(args[1]?.history) ? args[1].history : [] });
+        case "command.run": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/run`), {});
+        case "command.cancel": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/cancel`), {});
+        case "command.undo": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/undo`), {});
+        case "command.report": return http("POST", withAs(`${base}/command/report`), args[0] ?? {});
+        case "command.saveReport": return http("POST", withAs(`${base}/command/reports`), { spec: args[0] ?? {} });
+        case "command.history": return http("GET", withAs(`${base}/command/history`));
+        case "command.download": {
+          // The file is fetched and saved here, by the Zyphos page, with the user's session.
+          const format = args[1] === "csv" ? "csv" : "xlsx";
+          const res = await fetch(withAs(`${base}/command/report`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(args[0] ?? {}), format }) });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || `Request failed (${res.status})`);
+          const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `report.${format}`;
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+          return { name };
+        }
         case "navigate": {
           const p: Record<string, string> = {};
           for (const [k, v] of Object.entries(args[1] ?? {})) p[k] = String(v);

@@ -10,6 +10,7 @@ import multer from "multer";
 import path from "path";
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { storage } from "./storage";
+import { deductCredits, checkCreditLimit } from "./credits";
 import { seedDatabase } from "./seed";
 import { registerToken, generateToken, isRelayActive, openRelaySocket, getRelayScript, getServerIp } from "./relay";
 import { cacheGet, cacheSet, cacheDel } from "./cache";
@@ -422,34 +423,6 @@ async function getParentCompanyId(req: Request): Promise<string | null> {
   const pu = await storage.getPlatformUser(req.session.userId);
   if (!pu) return null;
   return pu.companyId || null;
-}
-
-async function deductCredits(companyId: string, amount: number, description: string, referenceId?: string) {
-  try {
-    await storage.createAccountTransaction({
-      companyId,
-      type: "debit",
-      description,
-      amount: amount.toFixed(2),
-      currency: "USD",
-      referenceId: referenceId || null,
-      status: "completed",
-    });
-  } catch (e) {
-    console.error("Failed to deduct credits:", e);
-  }
-}
-
-async function checkCreditLimit(companyId: string): Promise<{ balance: number; limit: number; isOverLimit: boolean }> {
-  const [transactions, company] = await Promise.all([
-    storage.getAccountTransactions(companyId),
-    storage.getCompany(companyId),
-  ]);
-  const totalCredited = transactions.filter((t: any) => t.type === "credit").reduce((sum: number, t: any) => sum + parseFloat(t.amount || "0"), 0);
-  const totalDebited = transactions.filter((t: any) => t.type === "debit").reduce((sum: number, t: any) => sum + Math.abs(parseFloat(t.amount || "0")), 0);
-  const balance = totalCredited - totalDebited;
-  const limit = parseFloat(company?.creditLimit || "-100");
-  return { balance, limit, isOverLimit: balance < limit };
 }
 
 async function ensureSeedCredits(companyId: string) {

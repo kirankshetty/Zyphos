@@ -85,7 +85,7 @@ export async function runHandbookMigration(): Promise<void> {
 // ─── The format ──────────────────────────────────────────────────────────────
 
 export type AskField = {
-  field: string; label: string; type: "text" | "textarea" | "date" | "number" | "email" | "choice";
+  field: string; label: string; type: "text" | "textarea" | "date" | "month" | "number" | "email" | "choice";
   required: boolean; default?: string; options?: string[];
   optionsFrom?: { collection: string; value: string; label?: string; where?: Record<string, any> };
   help?: string;
@@ -99,11 +99,14 @@ export type Action = { if?: string } & (
   | { kind: "code"; collection: string; field: string; pattern: string; ent?: string; dept?: string; start?: string; as: string }
   | { kind: "email"; to: string; subject: string; text: string }
   | { kind: "invite"; email: string; name?: string; mobile?: string; roles: string[]; days?: number; link?: Record<string, any> }
-  | { kind: "note"; text: string });
+  | { kind: "note"; text: string }
+  | { kind: "stop"; text: string });
 export type Step = {
   id: string; name: string; who: string[]; record: string; page?: string; from: string[]; to?: string;
   when: string[]; ask: AskField[]; do: Action[]; next: string[]; ifFails?: string; starts: boolean;
   text: string; heading: string;
+  /** Phrases that run the step from the Command Centre without AI: "add {code} of {amount} for {employee} [for {month}]". */
+  say: string[];
 };
 export type HandbookSpec = {
   key: string; title: string; summary?: string; record: string; stateField: string; states: string[];
@@ -148,15 +151,21 @@ Each step:
     - set: { probationEnd: { date: "{{inputs.joinDate}}", addMonths: "{{record.probationMonths}}", addDays: -1 }, firstName: { word: "{{record.candidateName}}", index: 0 } }
       # also { rest: X } { lower: X } { upper: X } { number: X } { first: [a, b] } { join: [a, b], with: " " } { if: "cond", then: X, else: Y }
     - note: "Send the appointment letter from the Onboarding page."
+    - stop: "Payroll for {{inputs.month}} is locked"      # with if: ends the step, nothing is kept
   to: Joined                      # the state afterwards
   next: [start-plan]
   if-fails: "What to do when it can't be done."
+  say:                            # optional: phrases that run the step from the Command Centre, also without AI
+    - "add {code} of {amount} for {employee} [for {month}]"   # {field} = an ask field, [ … ] optional
+Ask types: text, textarea, date, month (YYYY-MM), number, email, choice. options-from label may be a template: "{{firstName}} {{lastName}}".
+In a said phrase, "all" (or "everyone", "all employees") for a choice runs the step once for every option.
+{{month}} is the current month (YYYY-MM).
 Conditions read the record's fields (payGroupCode), or record.x, inputs.x, user.x, company.id, today, and names set by earlier actions (settings.code).
 Operators: = != > >= < <= exists missing in contains. Values: words, numbers, "quoted", [lists], {{templates}}.`;
 
 const slug = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).map((x) => String(x).trim()).filter(Boolean);
-const ASK_TYPES = new Set(["text", "textarea", "date", "number", "email", "choice"]);
+const ASK_TYPES = new Set(["text", "textarea", "date", "month", "number", "email", "choice"]);
 
 /** Reads a handbook's Markdown into its spec, with the problems found while reading. */
 export function parseHandbook(markdown: string): { spec: HandbookSpec | null; issues: Issue[] } {
@@ -237,14 +246,15 @@ export function parseHandbook(markdown: string): { spec: HandbookSpec | null; is
       else if (kind === "email" && v?.to && v?.subject) actions.push({ ...cond, kind, to: String(v.to), subject: String(v.subject), text: String(v.text ?? "") });
       else if (kind === "invite" && v?.email) actions.push({ ...cond, kind, email: String(v.email), name: v.name ? String(v.name) : undefined, mobile: v.mobile ? String(v.mobile) : undefined, roles: list(v.roles), days: Number(v.days) || undefined, link: v.link && typeof v.link === "object" ? v.link : undefined });
       else if (kind === "note") actions.push({ ...cond, kind, text: String(v ?? "") });
-      else issues.push({ level: "error", where: at, message: `Unknown or incomplete action "${kind || JSON.stringify(a)}" (use update, upsert, create, lookup, set, code, email, invite or note)` });
+      else if (kind === "stop" && v && (typeof v !== "object" || v.text)) actions.push({ ...cond, kind, text: String(typeof v === "object" ? v.text : v) });
+      else issues.push({ level: "error", where: at, message: `Unknown or incomplete action "${kind || JSON.stringify(a)}" (use update, upsert, create, lookup, set, code, email, invite, note or stop)` });
     }
     const text = h.line >= 0 ? sectionText(h.line, b.start) : "";
     steps.push({
       id: slug(doc.step), name: String(doc.name ?? h.text ?? doc.step), who: list(doc.who), record: String(doc.record ?? ""),
       page: doc.page ? String(doc.page) : undefined, from: list(doc.from), to: doc.to != null ? String(doc.to) : undefined,
       when: list(doc.when), ask, do: actions, next: list(doc.next).map(slug), ifFails: doc["if-fails"] ? String(doc["if-fails"]) : undefined,
-      starts: doc.starts === true, text, heading: h.text,
+      starts: doc.starts === true, text, heading: h.text, say: list(doc.say),
     });
   }
   if (!header) {
@@ -371,7 +381,7 @@ export function parseCondition(src: string): Cond {
   return { kind: "cmp", ...parseSimple(s) };
 }
 const empty = (v: any) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
-function compare(actual: any, op: string, expected: any): boolean {
+export function compare(actual: any, op: string, expected: any): boolean {
   const num = (x: any) => (typeof x === "number" ? x : Number(x));
   switch (op) {
     case "exists": return !empty(actual);
@@ -455,6 +465,8 @@ export function validateHandbook(spec: HandbookSpec, app: AppFacts): Issue[] {
       if (a.type === "choice" && !a.options?.length && !a.optionsFrom) err(w, `ask ${a.field}: a choice needs options or options-from`);
     }
     for (const a of s.do) if ("collection" in a && a.collection) knownCollection(a.collection, w);
+    for (const p of s.say) for (const m of Array.from(p.matchAll(/\{(\w+)\}/g))) if (m[1] !== "record" && !s.ask.some((a) => a.field === m[1])) err(w, `say: "{${m[1]}}" isn't one of the step's ask fields ({record} names the record)`);
+    if (s.say.length && !s.starts && s.record === spec.record && !s.say.some((p) => /\{record\}/.test(p))) warn(w, "say: a step on an existing record needs {record} in its phrase (the record's name)");
     if (s.starts && s.do.every((a) => !(a.kind === "create" && a.collection === s.record)) && !s.do.some((a) => a.kind === "create")) warn(w, "starts: true but the step creates no record");
     if (!s.do.length && !s.to) warn(w, "the step changes nothing (guidance only): fine if people do it on a page");
   }
@@ -555,6 +567,8 @@ export async function activeHandbooks(appId: string, companyId: string | null, e
     [appId, companyId ?? ""],
   );
   const seen = new Set<string>();
+  // Handbooks saved before steps had say: get an empty list.
+  for (const r of rows) for (const st of r.spec?.steps ?? []) st.say ??= [];
   return rows.filter((r) => (seen.has(r.key) ? false : (seen.add(r.key), true)));
 }
 
@@ -625,3 +639,60 @@ export function aiDown(): { down: boolean; since?: string; error?: string } {
   return down ? { down, since: new Date(lastAiFailure).toISOString(), error: lastAiError } : { down: false };
 }
 export const handbookActive = (mode: Mode) => mode === "on" || (mode === "auto" && aiDown().down);
+
+// ─── Said phrases (the Command Centre without AI) ────────────────────────────
+
+/** Matches a phrase such as "add {code} of {amount} for {employee} [for {month}]" against what was typed.
+ *  Words match case-insensitively; {x} takes one or more words; [ … ] is optional. The values, or null. */
+export function matchSay(pattern: string, text: string): Record<string, string> | null {
+  const names: string[] = [];
+  const toRe = (p: string): string => {
+    let out = "";
+    for (let i = 0; i < p.length; i++) {
+      const ch = p[i];
+      if (ch === "[") {
+        let depth = 1, j = i + 1;
+        while (j < p.length && depth) { if (p[j] === "[") depth++; else if (p[j] === "]") depth--; j++; }
+        // The space before an optional part belongs to it: "for {employee} [for {month}]".
+        const lead = /\\s\+$/.test(out) ? (out = out.slice(0, -3), "\\s+") : "";
+        out += `(?:${lead}${toRe(p.slice(i + 1, j - 1).trim())})?`;
+        i = j - 1;
+      } else if (ch === "{") {
+        const j = p.indexOf("}", i);
+        names.push(p.slice(i + 1, j));
+        out += "(.+?)";
+        i = j;
+      } else if (/\s/.test(ch)) {
+        out += "\\s+";
+        while (i + 1 < p.length && /\s/.test(p[i + 1])) i++;
+      } else out += ch.replace(/[.*+?^${}()|\\]/g, "\\$&");
+    }
+    return out;
+  };
+  const re = new RegExp(`^\\s*(?:please\\s+)?${toRe(pattern.trim())}\\s*[.!]?\\s*$`, "i");
+  const m = re.exec(String(text ?? "").replace(/\s+/g, " "));
+  if (!m) return null;
+  const out: Record<string, string> = {};
+  names.forEach((n, i) => { if (m[i + 1] != null && m[i + 1].trim()) out[n] = m[i + 1].trim(); });
+  return out;
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+/** "December", "dec 2026", "2026-12", "12/2026", "this month", "last month" → YYYY-MM (or "" when it isn't a month). */
+export function readMonth(text: string, now = new Date()): string {
+  const t = String(text ?? "").trim().toLowerCase();
+  const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}`;
+  let m = /^(\d{4})-(\d{1,2})$/.exec(t);
+  if (m) return ym(Number(m[1]), Number(m[2]));
+  m = /^(\d{1,2})[/-](\d{4})$/.exec(t);
+  if (m) return ym(Number(m[2]), Number(m[1]));
+  if (/^this month$|^current month$/.test(t)) return ym(now.getFullYear(), now.getMonth() + 1);
+  if (/^(last|previous) month$/.test(t)) { const d = new Date(now.getFullYear(), now.getMonth() - 1, 1); return ym(d.getFullYear(), d.getMonth() + 1); }
+  if (/^next month$/.test(t)) { const d = new Date(now.getFullYear(), now.getMonth() + 1, 1); return ym(d.getFullYear(), d.getMonth() + 1); }
+  m = /^([a-z]{3,9})\.?,?\s*(\d{4})?$/.exec(t);
+  if (m) {
+    const i = MONTHS.findIndex((x) => x.startsWith(m![1]) && m![1].length >= 3);
+    if (i >= 0) return ym(m[2] ? Number(m[2]) : now.getFullYear(), i + 1);
+  }
+  return "";
+}

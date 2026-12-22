@@ -20,7 +20,7 @@ export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete
 export type AppRole = { key: string; name: string; description?: string; guest?: boolean };
 export type AppAction = {
   key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
-  email?: boolean; integrations?: string[]; guests?: boolean; company?: boolean;
+  email?: boolean; integrations?: string[]; guests?: boolean; company?: boolean; command?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -307,6 +307,10 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                           <label className="flex items-center gap-1.5 text-xs">
                             <Checkbox checked={!!a.company} onCheckedChange={(c) => updAction(i, { company: c === true })} data-testid={`check-action-company-${appId}-${a.key}`} />
                             These roles edit the company's details in Zyphos (address, GST, contacts, logo, sub-companies); otherwise only administrators
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.command} onCheckedChange={(c) => updAction(i, { command: c === true })} data-testid={`check-action-command-${appId}-${a.key}`} />
+                            These roles use the Command Centre (instructions in plain words, reports); otherwise only administrators
                           </label>
                         </div>
                       </div>
