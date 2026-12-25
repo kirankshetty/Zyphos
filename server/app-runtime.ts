@@ -207,7 +207,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     return {
       userId: `guest:${guest.id}` as string, superAdmin: undefined as Awaited<ReturnType<typeof storage.getUser>>, companyId: guest.company_id as string | null,
       appRow, dataCompanyId: guest.company_id as string | null, unit: null as string | null, canSwitch: false, env: "live" as "draft" | "live", model, perms,
-      department: async () => null as string | null, guest,
+      department: async () => null as string | null, email: async () => (guest.email ?? null) as string | null, guest,
     };
   }
 
@@ -284,13 +284,17 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     // A sub-company starts with the app's starting lists (leave types, holidays …) in its own data.
     if (env === "live" && dataCompanyId && (unit || (await parentCompanyOf(dataCompanyId)))) await starterLists(appRow.id, dataCompanyId);
+    let mail: string | null | undefined;
+    const email = async (): Promise<string | null> => {
+      if (mail !== undefined) return mail;
+      return (mail = superAdmin ? superAdmin.email ?? null : (await storage.getPlatformUser(userId))?.emailId ?? null);
+    };
     let dept: string | null | undefined;
     const department = async () => {
       if (dept !== undefined) return dept;
-      const email = superAdmin ? superAdmin.email : (await storage.getPlatformUser(userId))?.emailId ?? null;
-      return (dept = await departmentOf(email, dataCompanyId));
+      return (dept = await departmentOf(await email(), dataCompanyId));
     };
-    return { userId, superAdmin, companyId, appRow, dataCompanyId, unit, canSwitch, env: env as "draft" | "live", model, perms, department, guest: null as any };
+    return { userId, superAdmin, companyId, appRow, dataCompanyId, unit, canSwitch, env: env as "draft" | "live", model, perms, department, email, guest: null as any };
   }
   /** Copies the app's starting lists into a sub-company's empty collections, once in a while. */
   async function starterLists(appId: string, companyId: string) {
@@ -303,7 +307,9 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   type Ctx = NonNullable<Awaited<ReturnType<typeof context>>>;
   class Denied extends Error {}
   /** SQL condition limiting records to what the user may reach ("own", "department", "all").
-   *  Seeing (forView) also includes the collection's reference records (leave types, holidays …). */
+   *  Seeing (forView) also includes the collection's reference records (leave types, holidays …)
+   *  and the records about the user (data.personEmail is their email, e.g. a payslip HR wrote);
+   *  "own" changes and deletes reach only records the user created. */
   async function scopeSql(ctx: Ctx, scope: string, params: any[], forView = false): Promise<string> {
     if (scope === "all") return "";
     const ref = forView ? " OR reference" : "";
@@ -313,6 +319,12 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       // A guest's own records: theirs, and those an invite linked to them (data.guestId).
       params.push(ctx.guest.id);
       own = `(${own} OR data->>'guestId' = $${params.length})`;
+    } else if (forView) {
+      const mine = await ctx.email();
+      if (mine) {
+        params.push(mine.trim().toLowerCase());
+        own = `(${own} OR LOWER(data->>'personEmail') = $${params.length})`;
+      }
     }
     if (scope === "department") {
       const d = await ctx.department();
@@ -327,6 +339,16 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   function reachScope(reach: string, view: string): string {
     if (reach !== "all") return reach;
     return view === "all" || view === "department" ? view : "own";
+  }
+  /** The department of the person a record is about (data.personEmail, looked up in the
+   *  employees of the company being worked in); null when the data names nobody. */
+  async function personDepartment(ctx: Ctx, data: Record<string, any>): Promise<string | null> {
+    if (ctx.guest || typeof data.personEmail !== "string" || !data.personEmail.trim()) return null;
+    return departmentOf(data.personEmail.trim(), ctx.dataCompanyId);
+  }
+  /** A new record belongs to the department of the person it is about, else of its creator. */
+  async function ownerDepartment(ctx: Ctx, data: Record<string, any>): Promise<string | null> {
+    return (await personDepartment(ctx, data)) ?? ctx.department();
   }
   /** Guests can't link records to guests (data.guestId is set by invites). */
   function guestSafe(ctx: Ctx, data: Record<string, any>) {
@@ -354,14 +376,17 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   /** Email rules (server/app-email.ts) run after the response, so a slow mail server never
    *  holds up the page. */
   function afterChange(ctx: Ctx, event: "created" | "updated" | "deleted", collection: string, row: any, before?: any) {
-    setImmediate(async () => {
-      const draftRules = ctx.env === "draft" ? (await deps.latestDraft(ctx.appRow.id))?.emailRules : undefined;
-      if (ctx.env === "draft" && !(Array.isArray(draftRules) && draftRules.length)) return;
-      await runEmailRules({
-        appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, event, collection,
-        record: { ...(row?.data ?? {}), id: row?.id }, before: before ?? null, createdBy: row?.created_by ?? null,
-        actorUserId: ctx.userId, previewTo: ctx.env === "draft" ? await userEmail(ctx) : null, draftRules,
-      });
+    // Runs after the response: an error here must never reach the process (it would crash it).
+    setImmediate(() => {
+      void (async () => {
+        const draftRules = ctx.env === "draft" ? (await deps.latestDraft(ctx.appRow.id))?.emailRules : undefined;
+        if (ctx.env === "draft" && !(Array.isArray(draftRules) && draftRules.length)) return;
+        await runEmailRules({
+          appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, env: ctx.env, event, collection,
+          record: { ...(row?.data ?? {}), id: row?.id }, before: before ?? null, createdBy: row?.created_by ?? null,
+          actorUserId: ctx.userId, previewTo: ctx.env === "draft" ? await userEmail(ctx) : null, draftRules,
+        });
+      })().catch((err) => console.error(`[app-email] rules after a ${event} in ${collection} failed:`, err?.message));
     });
   }
 
@@ -482,9 +507,10 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (!ctx) return;
     const c = validCollection(String(req.params.collection));
     if (!ctx.perms.data(c).create) deny(`Your role can't add ${c}.`);
+    const data = guestSafe(ctx, cleanData(req.body));
     const [row] = await q(
       `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by, owner_department) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(guestSafe(ctx, cleanData(req.body))), ctx.userId, await ctx.department()],
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(data), ctx.userId, await ownerDepartment(ctx, data)],
     );
     res.json(flatten(row));
     afterChange(ctx, "created", c, row);
@@ -499,12 +525,13 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (edit === "none") deny(`Your role can't change ${c}.`);
     const changes = guestSafe(ctx, cleanData(req.body));
     checkProtected(ctx, c, Object.keys(changes));
-    const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), JSON.stringify(changes), ctx.dataCompanyId];
+    const params: any[] = [ctx.appRow.id, ctx.env, c, String(req.params.id), JSON.stringify(changes), ctx.dataCompanyId, await personDepartment(ctx, changes)];
     const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
     // The record before the change too, so rules can tell "changed to approved".
+    // Naming the person it is about (personEmail) moves it to their department.
     const [row] = await q(
       `WITH old AS (SELECT data FROM app_records WHERE id = $4)
-       UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
+       UPDATE app_records SET data = data || $5::jsonb, owner_department = COALESCE($7, owner_department), updated_at = NOW()
         WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope}
         RETURNING app_records.*, (SELECT data FROM old) AS before_data`,
       params,
@@ -798,9 +825,10 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   };
   async function createAs(ctx: Ctx, c: string, data: Record<string, any>, tx?: Tx) {
     if (!ctx.perms.data(c).create) deny(`Your role can't add ${c}.`);
+    const clean = guestSafe(ctx, cleanData(data));
     const [row] = await (tx?.q ?? q)(
       `INSERT INTO app_records (app_id, company_id, env, collection, data, created_by, owner_department) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(guestSafe(ctx, cleanData(data))), ctx.userId, await ctx.department()],
+      [ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, JSON.stringify(clean), ctx.userId, await ownerDepartment(ctx, clean)],
     );
     if (tx) tx.after.push(() => afterChange(ctx, "created", c, row)); else afterChange(ctx, "created", c, row);
     return flatten(row);
@@ -810,11 +838,11 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     if (edit === "none") deny(`Your role can't change ${c}.`);
     const clean = guestSafe(ctx, cleanData(changes));
     checkProtected(ctx, c, Object.keys(clean));
-    const params: any[] = [ctx.appRow.id, ctx.env, c, id, JSON.stringify(clean), ctx.dataCompanyId];
+    const params: any[] = [ctx.appRow.id, ctx.env, c, id, JSON.stringify(clean), ctx.dataCompanyId, await personDepartment(ctx, clean)];
     const scope = await scopeSql(ctx, reachScope(edit, ctx.perms.data(c).view), params);
     const [row] = await (tx?.q ?? q)(
       `WITH old AS (SELECT data FROM app_records WHERE id = $4)
-       UPDATE app_records SET data = data || $5::jsonb, updated_at = NOW()
+       UPDATE app_records SET data = data || $5::jsonb, owner_department = COALESCE($7, owner_department), updated_at = NOW()
         WHERE app_id = $1 AND env = $2 AND collection = $3 AND id = $4 AND company_id IS NOT DISTINCT FROM $6${scope}
         RETURNING app_records.*, (SELECT data FROM old) AS before_data`, params);
     if (!row) deny(`You can't change that ${c} record.`);
