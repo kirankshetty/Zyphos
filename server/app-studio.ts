@@ -12,7 +12,7 @@
 //
 // All tables here are created by raw SQL at startup, so writes use pool queries
 // (Drizzle writes on raw-SQL tables silently no-op; see CLAUDE.md).
-import { AI_STANDARD } from "./ai-models";
+import { AI_STANDARD, AI_ADVANCED } from "./ai-models";
 import type { Express, Request, Response, NextFunction } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { pool } from "./db";
@@ -499,14 +499,14 @@ const TOOLS: Anthropic.Tool[] = [
     description: "Create a new AI agent for this app (only when no existing agent fits) and attach it. Agents run on OpenAI when executed.",
     input_schema: {
       type: "object",
-      properties: { name: { type: "string", description: "PascalCase name ending in _Agent" }, description: { type: "string" }, systemPrompt: { type: "string" } },
+      properties: { name: { type: "string", description: "PascalCase name ending in _Agent" }, description: { type: "string" }, systemPrompt: { type: "string" }, tier: { type: "string", enum: ["standard", "advanced"], description: "Model tier: standard (everyday tasks, the default) or advanced (calculations, compliance, long structured answers)" }, precise: { type: "boolean", description: "true for exact, repeatable answers (calculations, JSON): low temperature" }, maxTokens: { type: "number", description: "Longest reply in tokens, 512-16000 (default 2048)" } },
       required: ["name", "description", "systemPrompt"],
     },
   },
   {
     name: "update_agent",
-    description: "Change the description or system prompt of an agent this app created.",
-    input_schema: { type: "object", properties: { agentId: { type: "string" }, description: { type: "string" }, systemPrompt: { type: "string" } }, required: ["agentId"] },
+    description: "Change the description, system prompt, model tier, precision or reply length of an agent this app created.",
+    input_schema: { type: "object", properties: { agentId: { type: "string" }, description: { type: "string" }, systemPrompt: { type: "string" }, tier: { type: "string", enum: ["standard", "advanced"], description: "Model tier: standard (everyday tasks, the default) or advanced (calculations, compliance, long structured answers)" }, precise: { type: "boolean", description: "true for exact, repeatable answers (calculations, JSON): low temperature" }, maxTokens: { type: "number", description: "Longest reply in tokens, 512-16000 (default 2048)" } }, required: ["agentId"] },
   },
   {
     name: "create_workflow",
@@ -762,8 +762,8 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       const agent = await storage.createAiAgent({
         name: agentName.endsWith("_Agent") ? agentName : `${agentName}_Agent`,
         module: app.slug, description: String(input.description ?? ""),
-        systemPrompt: String(input.systemPrompt ?? ""), model: AI_STANDARD, tools: [],
-        temperature: "0.70", maxTokens: 2048, isActive: true,
+        systemPrompt: String(input.systemPrompt ?? ""), tools: [], isActive: true,
+        model: AI_STANDARD, temperature: "0.70", maxTokens: 2048, ...agentSettings(input),
       } as any);
       draft.agentIds.push(agent.id);
       (ctx.createdAgentIds ??= []).push(agent.id);
@@ -780,6 +780,7 @@ async function runTool(name: string, input: any, ctx: TurnCtx): Promise<{ result
       await storage.updateAiAgent(agent.id, {
         ...(input.description ? { description: String(input.description) } : {}),
         ...(input.systemPrompt ? { systemPrompt: String(input.systemPrompt) } : {}),
+        ...agentSettings(input),
       } as any);
       ctx.changed = true;
       return { result: "ok" };
@@ -962,6 +963,16 @@ const runningTurns = new Map<string, RunningTurn>();
 // The draft Claude is changing right now, per app, so the preview can show each page as
 // soon as it is saved, before the turn ends and the checkpoint is written.
 const wipDrafts = new Map<string, Draft>();
+
+/** Model tier, temperature and reply length an agent tool call asks for (only what it gives). */
+function agentSettings(input: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (input.tier === "advanced" || input.tier === "standard") out.model = input.tier === "advanced" ? AI_ADVANCED : AI_STANDARD;
+  if (typeof input.precise === "boolean") out.temperature = input.precise ? "0.10" : "0.70";
+  const n = Number(input.maxTokens);
+  if (Number.isFinite(n) && n > 0) out.maxTokens = Math.round(Math.min(16000, Math.max(512, n)));
+  return out;
+}
 
 function pageContent(app: any, draft: Draft, p: DraftPage) {
   return p.kind === "html" ? { kind: "html", appId: app.id, pageKey: p.key, document: composeDocument(draft, p.key) } : p.content;

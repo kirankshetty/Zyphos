@@ -673,7 +673,12 @@ export function aiDown(): { down: boolean; since?: string; error?: string } {
   const down = lastAiFailure > lastAiSuccess && Date.now() - lastAiFailure < 15 * 60_000;
   return down ? { down, since: new Date(lastAiFailure).toISOString(), error: lastAiError } : { down: false };
 }
-export const handbookActive = (mode: Mode) => mode === "on" || (mode === "auto" && aiDown().down);
+/** In "auto", calls go to the handbooks for a minute after a failure, then try AI again: a
+ *  success ends the outage, another failure starts the next minute. Without the retry, one
+ *  error (or credit topped up later) would keep every agent on handbooks for 15 minutes. */
+const AI_RETRY_MS = 60_000;
+export const handbookActive = (mode: Mode) =>
+  mode === "on" || (mode === "auto" && aiDown().down && Date.now() - lastAiFailure < AI_RETRY_MS);
 
 // ─── Said phrases (the Command Centre without AI) ────────────────────────────
 
