@@ -14,15 +14,18 @@ import type { Express, Request, Response, NextFunction } from "express";
 import { pool } from "./db";
 import { storage } from "./storage";
 import { callAgent } from "./orchestration-runner";
-import { appAvailableTo, userMayUseApp, isCompanyAdmin } from "./app-access";
-import { liveModel, normalizeModel, permsFor, guestPerms, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
+import { appAvailableTo, userMayUseApp, isCompanyAdmin, copyReferenceRecordsToLive } from "./app-access";
+import { parentCompanyOf } from "./company-tree";
+import { cacheGet, cacheSet } from "./cache";
+import { liveModel, normalizeModel, saveModel, deleteCompanyModel, getModels, permsFor, guestPerms, assignedAppRoles, departmentOf, EMPTY_MODEL, type AccessModel, type Perms } from "./app-rbac";
 import { sendAppEmail, runEmailRules, EmailRefused, decodeFile } from "./app-email";
 import { currentGuest, inviteGuest, listGuests, revokeGuest, guestById } from "./app-guests";
 import { FILE_LIMITS, FILE_COLUMNS, storedBytes, deleteRecordFiles, storeFileContent, readFileContent, deleteFileById } from "./app-files";
 import { organisationOf, companyProfile, mayEditCompany, updateCompanyDetails, setCompanyLogo, addSubCompany } from "./app-company";
 import crypto from "node:crypto";
-import { activeHandbooks, getMode, handbookActive, aiDown, searchHandbooks, answerFromHandbooks, checkConditions, fill, compute, nextCode, logRun, recordRuns, markAiFailure, markAiSuccess, type CountFn, type Vars, type Step, type AskField, type HandbookRow } from "./handbooks";
+import { activeHandbooks, getMode, companyUnits, findUnit, handbookActive, aiDown, searchHandbooks, answerFromHandbooks, checkConditions, fill, compute, nextCode, logRun, recordRuns, markAiFailure, markAiSuccess, type CountFn, type Vars, type Step, type AskField, type HandbookRow } from "./handbooks";
 import { registerAppCommandRoutes, type RuntimeKit } from "./app-command";
+import { listUsers, createUser, updateUser, resendInvite, signInUrl, UsersForbidden, type UsersScope, type UserManager } from "./app-users";
 
 export type SharedFile = "head.html" | "styles.css" | "shell.html" | "app.js";
 export const SHARED_FILES: SharedFile[] = ["head.html", "styles.css", "shell.html", "app.js"];
@@ -203,7 +206,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     return {
       userId: `guest:${guest.id}` as string, superAdmin: undefined as Awaited<ReturnType<typeof storage.getUser>>, companyId: guest.company_id as string | null,
-      appRow, dataCompanyId: guest.company_id as string | null, env: "live" as "draft" | "live", model, perms,
+      appRow, dataCompanyId: guest.company_id as string | null, unit: null as string | null, canSwitch: false, env: "live" as "draft" | "live", model, perms,
       department: async () => null as string | null, guest,
     };
   }
@@ -255,14 +258,46 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     // Viewing the preview as a guest role shows what a guest gets.
     const asGuestRole = !!viewAs && model.roles.some((r) => r.key === viewAs && r.guest);
-    const perms: Perms = (asGuestRole && guestPerms(model, [viewAs!])) || permsFor(model, roles, full);
+    let perms: Perms = (asGuestRole && guestPerms(model, [viewAs!])) || permsFor(model, roles, full);
+    // Working in a sub-company (?unit=, by id or short code; zyphos.scope): a company's users whose
+    // app role may switch (an action with switchCompany, or full access) then see and change only
+    // that sub-company's data, under its roles copy, handbooks and settings. Sub-company users stay
+    // in their own sub-company. The preview has one set of sample data, so it ignores it.
+    const canSwitch = env === "live" && !!companyId && !superAdmin && dataCompanyId === companyId
+      && perms.switchAllowed() && !(await parentCompanyOf(companyId));
+    let unit: string | null = null;
+    const ref = env === "live" && typeof req.query.unit === "string" ? req.query.unit : "";
+    if (ref && ref !== dataCompanyId) {
+      const u = await findUnit(companyId, ref);
+      if (!u) {
+        res.status(400).json({ message: "That isn't one of your company's sub-companies." });
+        return null;
+      }
+      if (!canSwitch) {
+        res.status(403).json({ message: "Your role in this app can't switch to a sub-company." });
+        return null;
+      }
+      unit = dataCompanyId = u.id;
+      model = await liveModel(appRow.id, u.id);
+      if (!full && companyId) roles = (await assignedAppRoles(userId, u.id, appRow.id)) ?? roles;
+      perms = permsFor(model, roles, full);
+    }
+    // A sub-company starts with the app's starting lists (leave types, holidays …) in its own data.
+    if (env === "live" && dataCompanyId && (unit || (await parentCompanyOf(dataCompanyId)))) await starterLists(appRow.id, dataCompanyId);
     let dept: string | null | undefined;
     const department = async () => {
       if (dept !== undefined) return dept;
       const email = superAdmin ? superAdmin.email : (await storage.getPlatformUser(userId))?.emailId ?? null;
       return (dept = await departmentOf(email, dataCompanyId));
     };
-    return { userId, superAdmin, companyId, appRow, dataCompanyId, env: env as "draft" | "live", model, perms, department, guest: null as any };
+    return { userId, superAdmin, companyId, appRow, dataCompanyId, unit, canSwitch, env: env as "draft" | "live", model, perms, department, guest: null as any };
+  }
+  /** Copies the app's starting lists into a sub-company's empty collections, once in a while. */
+  async function starterLists(appId: string, companyId: string) {
+    const key = `appstarter:${appId}:${companyId}`;
+    if (await cacheGet(key)) return;
+    await copyReferenceRecordsToLive(appId, companyId).catch(() => {});
+    await cacheSet(key, 1, 600_000);
   }
 
   type Ctx = NonNullable<Awaited<ReturnType<typeof context>>>;
@@ -335,7 +370,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       await fn(req, res);
     } catch (err: any) {
       if (res.headersSent) return;
-      if (err instanceof Denied) return res.status(403).json({ message: err.message });
+      if (err instanceof Denied || err instanceof UsersForbidden) return res.status(403).json({ message: err.message });
       if (err instanceof EmailRefused) return res.status(400).json({ message: err.message });
       res.status(400).json({ message: err?.message || String(err) });
     }
@@ -391,7 +426,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
       pages = Object.entries((state?.page_map ?? {}) as Record<string, string>)
         .filter(([, id]) => live.has(id) && ctx.perms.canPage(id)).map(([key]) => key);
     }
-    res.json({ ...ctx.perms.summary(), appRoles: ctx.model.roles, pages });
+    // switchCompany: may this person switch to a sub-company (judged in their own company).
+    res.json({ ...ctx.perms.summary(), switchCompany: !!ctx.canSwitch, unit: ctx.unit, appRoles: ctx.model.roles, pages });
   }));
 
   // List: ?limit=&order=asc|desc&mine=1&where={"status":"Pending"} (equality on fields)
@@ -512,9 +548,9 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const prompt = typeof input === "string" ? input : JSON.stringify(input ?? {});
     if (prompt.length > 50_000) return res.status(400).json({ message: "Input too large" });
     // Handbook mode (server/handbooks.ts): no AI, or AI failing in "auto": answer from the handbooks.
-    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId);
+    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId, ctx.unit);
     const fromHandbooks = async () => {
-      const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+      const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.unit);
       return answerFromHandbooks(books.map((b) => ({ key: b.key, title: b.title, spec: b.spec })), prompt);
     };
     if (handbookActive(mode)) return res.json({ output: await fromHandbooks(), durationMs: 0, agent: agent.name, fallback: "handbook" });
@@ -796,11 +832,15 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     tx.after.push(() => { deleteRecordFiles(ctx.appRow.id, ctx.dataCompanyId, ctx.env, c, row.id).catch(() => {}); afterChange(ctx, "deleted", c, row); });
     return row;
   }
-  async function handbookFor(ctx: Ctx, key: string) {
-    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+  async function handbookFor(ctx: Ctx, key: string, unit: string | null = ctx.unit) {
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, unit);
     const hb = books.find((b) => b.key === key);
     if (!hb) throw new Error(`No approved handbook "${key}" for this app`);
     return hb;
+  }
+  /** The handbook a step runs under: the working company's (a sub-company's own copy, else its company's, else the app's). */
+  async function handbookForStep(ctx: Ctx, key: string, _stepId?: string, _recordId?: string, _inputs?: Record<string, any>, _tx?: Tx, _memo?: Map<string, any[]>) {
+    return { hb: await handbookFor(ctx, key), unit: ctx.unit };
   }
   const mayDo = (ctx: Ctx, s: Step) => ctx.perms.full || !s.who.length || s.who.some((r) => ctx.perms.roles.includes(r));
   const stepInfo = (ctx: Ctx, s: Step) => ({ id: s.id, name: s.name, who: s.who, mine: mayDo(ctx, s), record: s.record, page: s.page, from: s.from, to: s.to, starts: s.starts, next: s.next, ask: s.ask, actions: s.do.length, text: s.text, ifFails: s.ifFails });
@@ -823,10 +863,12 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
   app.get("/api/app-runtime/:appId/:env/handbook", runtimeAuth, handle(async (req, res) => {
     const ctx = await context(req, res);
     if (!ctx) return;
-    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId);
-    const books = ctx.guest ? [] : await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId, ctx.unit);
+    const books = ctx.guest ? [] : await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.unit);
     res.json({
       mode, active: handbookActive(mode), ai: aiDown(),
+      // Sub-companies the person may switch to (zyphos.scope); none for those who can't.
+      units: ctx.canSwitch ? await companyUnits(ctx.companyId) : [], unit: ctx.unit,
       handbooks: books.map((b) => ({ key: b.key, title: b.title, version: b.version, status: b.status, record: b.spec.record, label: b.spec.label, states: b.spec.states, stateField: b.spec.stateField, summary: b.spec.summary, steps: b.spec.steps.map((s) => stepInfo(ctx, s)), sections: b.spec.sections.map((s) => ({ heading: s.heading, step: s.step })) })),
     });
   }));
@@ -835,7 +877,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await context(req, res);
     if (!ctx) return;
     if (ctx.guest) return res.json([]);
-    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.unit);
     res.json(searchHandbooks(books.map((b) => ({ key: b.key, title: b.title, spec: b.spec })), String(req.query.q ?? ""), 5));
   }));
 
@@ -845,8 +887,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await context(req, res);
     if (!ctx) return;
     if (ctx.guest) deny("Handbooks are for staff.");
-    const hb = await handbookFor(ctx, String(req.params.key));
-    const spec = hb.spec;
+    let hb = await handbookFor(ctx, String(req.params.key));
+    let spec = hb.spec;
     const recordId = String(req.query.recordId ?? "");
     if (!recordId) {
       const rows = (await visibleRecords(ctx, validCollection(spec.record), 300)) ?? [];
@@ -867,7 +909,8 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     }
     const next = steps.filter((s) => s.ready);
     res.json({
-      handbook: hb.key, version: hb.version, record: { id: record.id, label: String(record[spec.label] ?? record.id), state }, states: spec.states,
+      handbook: hb.key, version: hb.version, scope: hb.company_id ? (hb.company_id === ctx.dataCompanyId && ctx.unit ? "sub-company" : "company") : "app", unit: ctx.unit,
+      record: { id: record.id, label: String(record[spec.label] ?? record.id), state }, states: spec.states,
       decision: next.length
         ? { status: "ready", steps: next.map((s) => ({ id: s.id, name: s.name, who: s.who, mine: s.mine })), message: `Next: ${next.map((s) => s.name + (s.mine ? "" : ` (by ${s.who.join(" or ")})`)).join(" or ")}` }
         : { status: steps.some((s) => s.applies) ? "blocked" : "done", steps: [], message: steps.some((s) => s.applies) ? "Waiting: the next steps' conditions aren't met yet." : `Nothing more to do in state "${state}".` },
@@ -1036,10 +1079,13 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await context(req, res);
     if (!ctx) return;
     if (ctx.guest) deny("Handbooks are for staff.");
-    const hb = await handbookFor(ctx, String(req.params.key));
+    const recordId = req.body?.recordId ? String(req.body.recordId) : "";
+    const rawInputs = req.body?.inputs && typeof req.body.inputs === "object" ? req.body.inputs : {};
+    const { hb, unit } = await handbookForStep(ctx, String(req.params.key), String(req.params.step), recordId, rawInputs);
+    ctx.unit = unit;
     let p: Prepared;
     try {
-      p = await prepareStep(ctx, hb, String(req.params.step), req.body?.recordId ? String(req.body.recordId) : "", req.body?.inputs && typeof req.body.inputs === "object" ? req.body.inputs : {});
+      p = await prepareStep(ctx, hb, String(req.params.step), recordId, rawInputs);
     } catch (err: any) {
       if (err instanceof StepError) return res.status(err.status).json({ message: err.message, ...err.extra });
       throw err;
@@ -1071,6 +1117,7 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     inTransaction: inTransaction as any, runSends, prepareStep: prepareStep as any, execStep: execStep as any,
     isStepError: (e: unknown): e is { status: number; message: string } => e instanceof StepError,
     handbookVars: handbookVars as any, askOptions: askOptions as any, mayDo: mayDo as any, validCollection, flatten,
+    handbookForStep: handbookForStep as any, companyUnits,
   };
   registerAppCommandRoutes(app, kit);
 
@@ -1122,6 +1169,105 @@ export function registerAppRuntimeRoutes(app: Express, deps: Deps) {
     const ctx = await companyEditor(req, res);
     if (!ctx) return;
     res.json(await addSubCompany(ctx.dataCompanyId!, req.body ?? {}, ctx.userId, ctx.appRow.id));
+  }));
+
+  // ─── Users and roles (zyphos.users, zyphos.roles; server/app-users.ts) ──────
+  // The company's administrators (and roles with an action marked `users`) manage the users of
+  // the company or sub-company they work in, from the live app; administrators also edit its
+  // roles & permissions. Real Zyphos accounts: never from the preview.
+
+  async function userManager(req: Request, res: Response): Promise<{ ctx: Ctx; scope: UsersScope; by: UserManager } | null> {
+    const ctx = await context(req, res);
+    if (!ctx) return null;
+    if (ctx.guest) deny("Guests can't manage users.");
+    if (ctx.env !== "live") throw new Error("Users are real Zyphos accounts: manage them from the published app, not the preview.");
+    if (!ctx.dataCompanyId || ctx.superAdmin) throw new Error("Open the app as one of the company's users to manage its users.");
+    if (!ctx.perms.usersAllowed()) deny("Your role can't manage users.");
+    return {
+      ctx,
+      scope: { appId: ctx.appRow.id, appName: ctx.appRow.name, companyId: ctx.dataCompanyId, model: ctx.model, origin: origin(req) },
+      by: { userId: ctx.userId, full: ctx.perms.full, roles: ctx.perms.roles },
+    };
+  }
+
+  app.get("/api/app-runtime/:appId/:env/users", runtimeAuth, handle(async (req, res) => {
+    const m = await userManager(req, res);
+    if (!m) return;
+    const roles = m.ctx.model.roles.filter((r) => !r.guest).map((r) => ({ key: r.key, name: r.name, description: r.description ?? "", canGive: m.by.full || m.by.roles.includes(r.key) }));
+    res.json({
+      users: await listUsers(m.scope), roles, defaultRole: m.ctx.model.defaultRole,
+      canMakeAdmin: m.by.full, signIn: await signInUrl(m.scope.appId, m.scope.companyId, m.scope.origin),
+    });
+  }));
+
+  app.post("/api/app-runtime/:appId/:env/users", runtimeAuth, handle(async (req, res) => {
+    const m = await userManager(req, res);
+    if (!m) return;
+    res.json(await createUser(m.scope, m.by, req.body ?? {}));
+  }));
+
+  app.patch("/api/app-runtime/:appId/:env/users/:userId", runtimeAuth, handle(async (req, res) => {
+    const m = await userManager(req, res);
+    if (!m) return;
+    res.json(await updateUser(m.scope, m.by, String(req.params.userId), req.body ?? {}));
+  }));
+
+  app.post("/api/app-runtime/:appId/:env/users/:userId/invite", runtimeAuth, handle(async (req, res) => {
+    const m = await userManager(req, res);
+    if (!m) return;
+    res.json(await resendInvite(m.scope, m.by, String(req.params.userId)));
+  }));
+
+  // Roles & permissions of the working company (its own copy, else what it follows), pages by key.
+  async function roleEditor(req: Request, res: Response) {
+    const ctx = await context(req, res);
+    if (!ctx) return null;
+    if (ctx.guest || !ctx.perms.full) deny("Only administrators can change roles & permissions.");
+    if (ctx.env !== "live") throw new Error("The preview's roles come from App Studio: change the company's roles in the published app.");
+    if (!ctx.dataCompanyId || ctx.superAdmin) throw new Error("Open the app as one of the company's users to change its roles.");
+    const [state] = await q(`SELECT page_map FROM app_builder_state WHERE app_id = $1`, [ctx.appRow.id]);
+    const live = new Set((ctx.appRow.pageIds as string[]) ?? []);
+    const keyToId: Record<string, string> = {};
+    for (const [k, id] of Object.entries((state?.page_map ?? {}) as Record<string, string>)) if (live.has(id)) keyToId[k] = id;
+    const idToKey = Object.fromEntries(Object.entries(keyToId).map(([k, id]) => [id, k]));
+    return { ctx, keyToId, idToKey };
+  }
+  const pagesByKey = (m: AccessModel, idToKey: Record<string, string>): AccessModel =>
+    ({ ...m, pages: Object.fromEntries(Object.entries(m.pages ?? {}).filter(([id]) => idToKey[id]).map(([id, r]) => [idToKey[id], r])) });
+
+  app.get("/api/app-runtime/:appId/:env/roles", runtimeAuth, handle(async (req, res) => {
+    const e = await roleEditor(req, res);
+    if (!e) return;
+    const { companyModel, defaultModel } = await getModels(e.ctx.appRow.id, e.ctx.dataCompanyId);
+    res.json({
+      model: pagesByKey(e.ctx.model, e.idToKey),
+      own: !!companyModel,
+      follows: companyModel ? null : (e.ctx.unit || (await parentCompanyOf(e.ctx.dataCompanyId!))) && defaultModel ? "company" : "app",
+      pages: Object.keys(e.keyToId),
+    });
+  }));
+
+  app.put("/api/app-runtime/:appId/:env/roles", runtimeAuth, handle(async (req, res) => {
+    const e = await roleEditor(req, res);
+    if (!e) return;
+    const input = req.body?.model ?? req.body ?? {};
+    const pages: Record<string, unknown> = {};
+    for (const [k, r] of Object.entries(input.pages && typeof input.pages === "object" ? input.pages : {})) {
+      if (!e.keyToId[k]) throw new Error(`Unknown page: ${k}`);
+      pages[e.keyToId[k]] = r;
+    }
+    const model = normalizeModel({ ...input, pages }, Object.values(e.keyToId));
+    if (!model.roles.some((r) => !r.guest)) throw new Error("Keep at least one role for the company's users.");
+    await saveModel(e.ctx.appRow.id, e.ctx.dataCompanyId!, model, e.ctx.userId);
+    res.json({ model: pagesByKey(model, e.idToKey), own: true });
+  }));
+
+  app.delete("/api/app-runtime/:appId/:env/roles", runtimeAuth, handle(async (req, res) => {
+    const e = await roleEditor(req, res);
+    if (!e) return;
+    await deleteCompanyModel(e.ctx.appRow.id, e.ctx.dataCompanyId!);
+    const model = await liveModel(e.ctx.appRow.id, e.ctx.dataCompanyId);
+    res.json({ model: pagesByKey(model, e.idToKey), own: false });
   }));
 
   // ─── Guests (zyphos.guests, server/app-guests.ts) ──────────────────────────

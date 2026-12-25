@@ -25,7 +25,7 @@ import { storage } from "./storage";
 import { UPLOADS_DIR, pushUpload } from "./uploads";
 import { currentGuest } from "./app-guests";
 import { aiApiLimiter } from "./rate-limit";
-import { listHandbooks, saveDraft, approveHandbook, archiveHandbook, getMode, setMode, appFacts, parseHandbook, validateHandbook, aiDown, HANDBOOK_FORMAT, type Mode } from "./handbooks";
+import { listHandbooks, saveDraft, approveHandbook, archiveHandbook, getMode, setMode, ownMode, clearMode, scopeChain, parentCompanyOf, companyUnits, appFacts, parseHandbook, validateHandbook, aiDown, HANDBOOK_FORMAT, type Mode } from "./handbooks";
 import { getCommandSettings, saveCommandSettings, resetCommandSettings, listReports, saveReport, deleteReport, commandStats, REPORT_FORMAT } from "./app-command";
 import { getEmailSettings, saveEmailSettings, getRuleSets, normalizeRules, saveRules, deleteCompanyRules, recentLog, pickEmailConfig } from "./app-email";
 
@@ -118,7 +118,10 @@ export async function appAvailableTo(app: { id: string; companyId: string | null
   if (!companyId) return false;
   if ((app.companyId ?? null) === companyId) return true;
   // Any app can be installed in another company (platform apps and other companies' apps).
-  return isInstalled(app.id, companyId);
+  if (await isInstalled(app.id, companyId)) return true;
+  // A sub-company has the apps of its company.
+  const parent = await parentCompanyOf(companyId);
+  return !!parent && ((app.companyId ?? null) === parent || (await isInstalled(app.id, parent)));
 }
 
 type Grant = { pageIds: Set<string> | "all"; embedded: boolean; standalone: boolean; appOnly: boolean; standalonePages: Set<string> | "all" };
@@ -131,13 +134,15 @@ function addPages(into: Set<string> | "all", pageIds: string[] | null): Set<stri
 
 /** What one user has of each app in their company, from their own and their roles' assignments. */
 export async function grantsFor(userId: string, companyId: string): Promise<Map<string, Grant>> {
+  // In a sub-company, its company's assignments count too (e.g. a role given the app at company level).
+  const parent = await parentCompanyOf(companyId);
   const rows = await q(
     `SELECT a.app_id, a.page_ids, a.mode, a.app_only FROM app_assignments a
-      WHERE a.company_id = $1 AND (
+      WHERE a.company_id = ANY($1) AND (
         (a.target_type = 'user' AND a.target_id = $2) OR
         (a.target_type = 'role' AND a.target_id IN (
           SELECT ur.role_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $2 AND r.status = 'active')))`,
-    [companyId, userId],
+    [[companyId, ...(parent ? [parent] : [])], userId],
   );
   const grants = new Map<string, Grant>();
   for (const r of rows) {
@@ -162,9 +167,11 @@ export async function userMayUseApp(userId: string, companyId: string, appId: st
 }
 
 async function appsOfCompany(companyId: string): Promise<any[]> {
-  const own = await storage.getCustomApps(companyId);
+  // A sub-company has its company's apps as well as any of its own.
+  const parent = await parentCompanyOf(companyId);
+  const own = [...(await storage.getCustomApps(companyId)), ...(parent ? await storage.getCustomApps(parent) : [])];
   const installed = await q(
-    `SELECT i.app_id FROM app_installs i WHERE i.company_id = $1`, [companyId],
+    `SELECT i.app_id FROM app_installs i WHERE i.company_id = ANY($1)`, [[companyId, ...(parent ? [parent] : [])]],
   );
   const ownIds = new Set(own.map((a) => a.id));
   const shared = (await Promise.all(installed.filter((r) => !ownIds.has(r.app_id)).map((r) => storage.getCustomApp(r.app_id))))
@@ -337,6 +344,12 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       return { ...w, companyId };
     }
     if (!w.companyAdmin || !w.companyId) throw new HttpError(403, "Only company administrators can manage Custom Apps");
+    // A company's administrators also manage its sub-companies (companyId = the sub-company).
+    const asked = String(req.query.companyId || req.body?.companyId || "");
+    if (asked && asked !== w.companyId) {
+      if ((await parentCompanyOf(asked)) !== w.companyId) throw new HttpError(403, "That isn't your company or one of its sub-companies");
+      return { ...w, companyId: asked };
+    }
     return { ...w, companyId: w.companyId };
   }
 
@@ -350,6 +363,9 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
   app.get("/api/app-access/company", requireAdmin, handle(async (req, res) => {
     const m = await managedCompany(req);
     const apps = await appsOfCompany(m.companyId);
+    // The company's sub-companies, each managed on its own (companyId = the sub-company).
+    const topId = (await parentCompanyOf(m.companyId)) ?? m.companyId;
+    const subCompanies = await companyUnits(topId);
     const assignments = await q(
       `SELECT id, app_id AS "appId", target_type AS "targetType", target_id AS "targetId", page_ids AS "pageIds", mode, app_only AS "appOnly",
               COALESCE(app_roles, '{}') AS "appRoles"
@@ -358,8 +374,9 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const studioApps = new Set((await q(`SELECT app_id FROM app_builder_state`)).map((r) => r.app_id));
     const shortCode = await loginShortCode(m.companyId);
     const company = await storage.getCompany(m.companyId);
+    const parentCo = await parentCompanyOf(m.companyId);
     const roles = await q(
-      `SELECT id, name FROM roles WHERE status = 'active' AND (company_id = $1 OR company_id IS NULL) ORDER BY name`, [m.companyId]);
+      `SELECT id, name FROM roles WHERE status = 'active' AND (company_id = ANY($1) OR company_id IS NULL) ORDER BY name`, [[m.companyId, ...(parentCo ? [parentCo] : [])]]);
     const users = await q(
       `SELECT id, name, email_id AS "emailId" FROM platform_users
         WHERE status = 'active' AND (company_id = $1 OR sub_company_id = $1) ORDER BY name`, [m.companyId]);
@@ -406,8 +423,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
       });
     }
     res.json({
-      company: { id: m.companyId, name: company?.orgName, shortCode, logoUrl: company?.companyLogoUrl ?? null },
-      canInstall: m.superAdmin, canSetDomain: m.superAdmin,
+      company: { id: m.companyId, name: company?.orgName, shortCode, logoUrl: company?.companyLogoUrl ?? null, parentId: topId === m.companyId ? null : topId },
+      subCompanies, canInstall: m.superAdmin && topId === m.companyId, canSetDomain: m.superAdmin,
       apps: out, installable, roles, users,
     });
   }));
@@ -444,7 +461,8 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
     const list = Array.isArray(req.body?.assignments) ? req.body.assignments : null;
     if (!list || list.length > 500) throw new HttpError(400, "assignments must be a list");
     const appPages = new Set<string>((appRow.pageIds as string[]) ?? []);
-    const roleIds = new Set((await q(`SELECT id FROM roles WHERE company_id = $1 OR company_id IS NULL`, [m.companyId])).map((r) => r.id));
+    const parentCo = await parentCompanyOf(m.companyId);
+    const roleIds = new Set((await q(`SELECT id FROM roles WHERE company_id = ANY($1) OR company_id IS NULL`, [[m.companyId, ...(parentCo ? [parentCo] : [])]])).map((r) => r.id));
     const userIds = new Set((await q(`SELECT id FROM platform_users WHERE company_id = $1 OR sub_company_id = $1`, [m.companyId])).map((r) => r.id));
     const roleKeys = new Set((await liveModel(appRow.id, m.companyId)).roles.map((r) => r.key));
     const seen = new Set<string>();
@@ -511,11 +529,14 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
   app.get("/api/app-access/apps/:appId/handbooks", requireAdmin, handle(async (req, res) => {
     const m = await managedCompany(req);
     const appRow = await appForCompany(String(req.params.appId), m.companyId);
-    const rows = await listHandbooks(appRow.id, m.companyId);
+    // A sub-company sees its own copies, its company's (which it follows) and the app's.
+    const parent = await parentCompanyOf(m.companyId);
+    const rows = await listHandbooks(appRow.id, await scopeChain(m.companyId));
+    const scopeOf = (c: string) => (c === "" ? "app" : c === m.companyId ? (parent ? "sub-company" : "company") : "company");
     res.json({
-      mode: await getMode(appRow.id, m.companyId), ai: aiDown(), format: HANDBOOK_FORMAT,
-      canEditAppDefault: m.superAdmin || appRow.companyId === m.companyId,
-      handbooks: rows.map((r) => ({ id: r.id, key: r.key, title: r.title, version: r.version, status: r.status, scope: r.company_id ? "company" : "app",
+      mode: await getMode(appRow.id, m.companyId), ownMode: await ownMode(appRow.id, m.companyId), ai: aiDown(), format: HANDBOOK_FORMAT,
+      canEditAppDefault: m.superAdmin || appRow.companyId === m.companyId, subCompany: !!parent,
+      handbooks: rows.map((r) => ({ id: r.id, key: r.key, title: r.title, version: r.version, status: r.status, scope: scopeOf(r.company_id),
         markdown: r.markdown, issues: r.issues, steps: r.spec?.steps?.length ?? 0, createdAt: r.created_at, approvedAt: r.approved_at })),
     });
   }));
@@ -557,7 +578,12 @@ export function registerAppAccessRoutes(app: Express, d: Deps) {
   app.put("/api/app-access/apps/:appId/handbooks/mode", requireAdmin, handle(async (req, res) => {
     const m = await managedCompany(req);
     const appRow = await appForCompany(String(req.params.appId), m.companyId);
-    try { await setMode(appRow.id, m.companyId, String(req.body?.mode) as Mode, m.userId); res.json({ mode: await getMode(appRow.id, m.companyId) }); }
+    // "inherit": a sub-company follows its company's mode again.
+    try {
+      if (req.body?.mode === "inherit") await clearMode(appRow.id, m.companyId);
+      else await setMode(appRow.id, m.companyId, String(req.body?.mode) as Mode, m.userId);
+      res.json({ mode: await getMode(appRow.id, m.companyId), ownMode: await ownMode(appRow.id, m.companyId) });
+    }
     catch (err: any) { throw new HttpError(400, err.message); }
   }));
 

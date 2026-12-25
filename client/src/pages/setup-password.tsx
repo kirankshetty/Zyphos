@@ -13,7 +13,7 @@ export default function SetupPasswordPage() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const [pageState, setPageState] = useState<PageState>("loading");
-  const [userInfo, setUserInfo] = useState<{ name: string; email: string } | null>(null);
+  const [userInfo, setUserInfo] = useState<{ name: string; email: string; app?: string; next?: string | null } | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -133,11 +133,15 @@ export default function SetupPasswordPage() {
               </CardHeader>
               <CardContent className="pb-8 text-center space-y-4">
                 <p className="text-sm text-zinc-400">
-                  Your password has been set successfully. You can now log in to Zyphos with your email and new password.
+                  Your password has been set successfully. You can now sign in to {userInfo?.app || "Zyphos"} with your email and new password.
                 </p>
                 <Button
                   className="bg-primary hover:bg-primary/90 w-full"
-                  onClick={() => navigate("/super-admin")}
+                  onClick={() => {
+                    const next = userInfo?.next;
+                    if (next && /^https?:\/\//.test(next)) window.location.href = next;
+                    else navigate(next || "/super-admin");
+                  }}
                   data-testid="button-go-to-login"
                 >
                   Go to Login

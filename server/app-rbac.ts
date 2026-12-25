@@ -15,6 +15,7 @@
 // company copy, which wins over the default (a platform app can differ per company).
 // Company admins and super-admins have full access; App Studio's preview can "view as" a role.
 // Tables are raw SQL (created at startup), so write with pool queries.
+import { parentCompanyOf } from "./company-tree";
 import { pool } from "./db";
 import { cacheGet, cacheSet, cacheFlushPrefix } from "./cache";
 
@@ -36,6 +37,12 @@ export type AppAction = {
   /** Holders may use the Command Centre (zyphos.command, server/app-command.ts). Without any
    *  such action only people with full access (company admins) may. */
   command?: boolean;
+  /** Holders may switch into the company's sub-companies and work in their data (zyphos.scope).
+   *  Company admins always may; sub-company users never leave their own. */
+  switchCompany?: boolean;
+  /** Holders may add the company's users, give them the app and its roles (only roles they hold
+   *  themselves), change and deactivate them (zyphos.users). Company admins always may. */
+  users?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -134,6 +141,8 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
       key, name, ...(a.description ? { description: String(a.description).slice(0, 200) } : {}), roles: onlyRoles(a.roles) as string[], fields, agents,
       ...(a.email === true ? { email: true } : {}), ...(integrations.length ? { integrations } : {}), ...(a.guests === true ? { guests: true } : {}), ...(a.company === true ? { company: true } : {}),
       ...(a.command === true ? { command: true } : {}),
+      ...(a.switchCompany === true ? { switchCompany: true } : {}),
+      ...(a.users === true ? { users: true } : {}),
     });
   }
 
@@ -142,12 +151,16 @@ export function normalizeModel(input: any, pageKeys?: string[]): AccessModel {
   return { roles, defaultRole, pages, data, actions };
 }
 
+/** companyModel: the company's own copy; defaultModel: what it falls back to, which for a
+ *  sub-company is its parent company's copy if it has one, else the app's default. */
 export async function getModels(appId: string, companyId: string | null) {
-  const rows = await q(`SELECT company_id, model, updated_at FROM app_access_models WHERE app_id = $1 AND company_id IN ('', $2)`, [appId, companyId ?? ""]);
+  const parent = companyId ? await parentCompanyOf(companyId) : null;
+  const rows = await q(`SELECT company_id, model, updated_at FROM app_access_models WHERE app_id = $1 AND company_id IN ('', $2, $3)`, [appId, companyId ?? "", parent ?? ""]);
   const def = rows.find((r) => r.company_id === "");
   const own = companyId ? rows.find((r) => r.company_id === companyId) : undefined;
+  const up = parent ? rows.find((r) => r.company_id === parent) : undefined;
   return {
-    defaultModel: def ? (def.model as AccessModel) : null,
+    defaultModel: up ? (up.model as AccessModel) : def ? (def.model as AccessModel) : null,
     companyModel: own ? (own.model as AccessModel) : null,
   };
 }
@@ -187,14 +200,16 @@ export async function publishDraftModel(appId: string, draftAccess: any, pageMap
 }
 
 /** The app roles a company user holds, from their own and their Zyphos roles' assignments. */
+/** The app roles given to a user in a company; a sub-company also honours its company's assignments. */
 export async function assignedAppRoles(userId: string, companyId: string, appId: string): Promise<string[] | null> {
+  const parent = await parentCompanyOf(companyId);
   const rows = await q(
     `SELECT a.app_roles FROM app_assignments a
-      WHERE a.company_id = $1 AND a.app_id = $3 AND (
+      WHERE a.company_id = ANY($1) AND a.app_id = $3 AND (
         (a.target_type = 'user' AND a.target_id = $2) OR
         (a.target_type = 'role' AND a.target_id IN (
           SELECT ur.role_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $2 AND r.status = 'active')))`,
-    [companyId, userId, appId],
+    [[companyId, ...(parent ? [parent] : [])], userId, appId],
   );
   if (rows.length === 0) return null;
   return Array.from(new Set(rows.flatMap((r) => (r.app_roles as string[] | null) ?? [])));
@@ -213,6 +228,8 @@ export type Perms = {
   guestsAllowed: () => boolean;
   companyAllowed: () => boolean;
   commandAllowed: () => boolean;
+  switchAllowed: () => boolean;
+  usersAllowed: () => boolean;
   summary: () => any;
 };
 
@@ -265,6 +282,8 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
   const guestsAllowed = () => isFull || model.actions.some((a) => a.guests && a.roles.some((r) => held.includes(r)));
   const companyAllowed = () => isFull || model.actions.some((a) => a.company && a.roles.some((r) => held.includes(r)));
   const commandAllowed = () => isFull || model.actions.some((a) => a.command && a.roles.some((r) => held.includes(r)));
+  const switchAllowed = () => isFull || model.actions.some((a) => a.switchCompany && a.roles.some((r) => held.includes(r)));
+  const usersAllowed = () => isFull || model.actions.some((a) => a.users && a.roles.some((r) => held.includes(r)));
   const summary = () => ({
     full: isFull,
     roles: held.map((k) => model.roles.find((r) => r.key === k)).filter(Boolean),
@@ -272,9 +291,11 @@ export function permsFor(model: AccessModel, roles: string[] | null, full: boole
     email: emailAllowed(),
     company: companyAllowed(),
     command: commandAllowed(),
+    switchCompany: switchAllowed(),
+    users: usersAllowed(),
     data: Object.fromEntries(Array.from(new Set([...Object.keys(model.data), "*"])).map((c) => [c, dataPerm(c)])),
   });
-  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, guestsAllowed, companyAllowed, commandAllowed, summary };
+  return { full: isFull, roles: held, data: dataPerm, can, canPage, protectedBy, agentAllowed, emailAllowed, integrationAllowed, guestsAllowed, companyAllowed, commandAllowed, switchAllowed, usersAllowed, summary };
 }
 
 /** A guest's permissions: only the model's guest roles they were invited with, never more than
@@ -297,10 +318,10 @@ export function guestPerms(model: AccessModel, invitedRoles: string[]): Perms | 
     ...base, full: false, data,
     // Guests see only pages that list a guest role (a page with no rule is for staff).
     canPage: (page: string) => !!model.pages[page]?.some((r) => roles.includes(r)),
-    agentAllowed: () => false, emailAllowed: () => false, integrationAllowed: () => false, guestsAllowed: () => false, companyAllowed: () => false, commandAllowed: () => false,
+    agentAllowed: () => false, emailAllowed: () => false, integrationAllowed: () => false, guestsAllowed: () => false, companyAllowed: () => false, commandAllowed: () => false, switchAllowed: () => false, usersAllowed: () => false,
     summary: () => {
       const s = base.summary();
-      return { ...s, full: false, guest: true, email: false, command: false, data: Object.fromEntries(Object.keys(s.data).map((c) => [c, data(c)])) };
+      return { ...s, full: false, guest: true, email: false, command: false, switchCompany: false, users: false, data: Object.fromEntries(Object.keys(s.data).map((c) => [c, data(c)])) };
     },
   };
 }

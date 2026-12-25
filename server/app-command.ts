@@ -19,6 +19,7 @@
 // Who: per app and company (app_command_settings, a company's row wins over the app's own),
 // switched on for chosen app roles; full-access users (company admins) too when it is on.
 // Guests never. Tables are raw SQL (runAppCommandMigration).
+import { parentCompanyOf } from "./company-tree";
 import type { Express, Request, Response, NextFunction } from "express";
 import { pool } from "./db";
 import { createAiClient, AI_ADVANCED } from "./ai-models";
@@ -82,12 +83,26 @@ export async function runAppCommandMigration(): Promise<void> {
 
 /** The company's switch (on unless turned off) and instructions for the AI. Who may use it is the
  *  app's RBAC: an action with command: true (server/app-rbac.ts), or full access. */
-export type CommandSettings = { enabled: boolean; instructions: string; scope: "company" | "app" | "none" };
+export type CommandSettings = { enabled: boolean; instructions: string; inherited: string; combined: string; scope: "company" | "app" | "inherited" | "none"; subCompany: boolean };
+/** The Command Centre setting in force. A company's copy wins over the app's. A sub-company
+ *  inherits its company's AI instructions (else the app's) and adds its own: instructions is what
+ *  it edits, inherited what it gets from above, combined what the AI is told. */
 export async function getCommandSettings(appId: string, companyId: string | null): Promise<CommandSettings> {
-  const rows = await q(`SELECT * FROM app_command_settings WHERE app_id = $1 AND company_id IN ('', $2) ORDER BY (company_id <> '') DESC LIMIT 1`, [appId, companyId ?? ""]);
-  const r = rows[0];
-  if (!r) return { enabled: true, instructions: "", scope: "none" };
-  return { enabled: !!r.enabled, instructions: r.instructions ?? "", scope: r.company_id ? "company" : "app" };
+  const parent = companyId ? await parentCompanyOf(companyId) : null;
+  const rows = await q(`SELECT * FROM app_command_settings WHERE app_id = $1 AND company_id IN ('', $2, $3)`, [appId, companyId ?? "", parent ?? ""]);
+  const own = companyId ? rows.find((r: any) => r.company_id === companyId) : undefined;
+  const def = rows.find((r: any) => r.company_id === "");
+  const above = parent ? rows.find((r: any) => r.company_id === parent) ?? def : def;
+  const enabled = own ? !!own.enabled : above ? !!above.enabled : true;
+  if (!parent) {
+    const r = own ?? def;
+    const text = r?.instructions ?? "";
+    return { enabled, instructions: text, inherited: "", combined: text, scope: own ? "company" : def ? "app" : "none", subCompany: false };
+  }
+  const inherited = above?.instructions ?? "";
+  const mine = own?.instructions ?? "";
+  const combined = [inherited && `The company's instructions:\n${inherited}`, mine && `This sub-company's own instructions (they win where they differ):\n${mine}`].filter(Boolean).join("\n\n");
+  return { enabled, instructions: mine, inherited, combined, scope: own ? "company" : above ? "inherited" : "none", subCompany: true };
 }
 export async function saveCommandSettings(appId: string, companyId: string, s: { enabled: boolean; instructions: string }, userId: string) {
   await q(`INSERT INTO app_command_settings (app_id, company_id, enabled, instructions, updated_by) VALUES ($1, $2, $3, $4, $5)
@@ -307,7 +322,7 @@ type Action =
   | { kind: "create"; collection: string; data: Record<string, any>; label: string }
   | { kind: "update"; collection: string; id: string; set: Record<string, any>; label: string }
   | { kind: "delete"; collection: string; id: string; label: string }
-  | { kind: "step"; handbook: string; step: string; recordId: string; inputs: Record<string, any>; label: string };
+  | { kind: "step"; handbook: string; step: string; recordId: string; inputs: Record<string, any>; label: string; unit?: string | null };
 type Group = { title: string; kind: Action["kind"]; collection: string; count: number; columns: string[]; sample: any[][]; skipped: { label: string; reason: string }[]; note?: string };
 
 const MAX_ACTIONS = 1000;
@@ -334,6 +349,9 @@ export type RuntimeKit = {
   mayDo: (ctx: any, s: Step) => boolean;
   validCollection: (name: string) => string;
   flatten: (row: any) => any;
+  /** The handbook a step runs under (the record's or chosen employee's sub-company, else ctx.unit). */
+  handbookForStep: (ctx: any, key: string, stepId: string, recordId: string, inputs: Record<string, any>, tx?: any, memo?: Map<string, any[]>) => Promise<{ hb: HandbookRow; unit: string | null }>;
+  companyUnits: (companyId: string | null) => Promise<{ id: string; name: string; code: string }[]>;
 };
 
 function cleanOps(raw: any): Op[] {
@@ -423,13 +441,21 @@ Rules:
 - If the request is unclear or risky, ask in "reply" with no ops.
 - Conditions: field op value, ops = != > >= < <= in contains exists missing; text compares ignore case.`;
 
+/** The sub-company the person is working in: instructions about "all" mean its records only. */
+async function unitLine(kit: RuntimeKit, ctx: any) {
+  const u = (await kit.companyUnits(ctx.companyId)).find((x) => x.id === ctx.unit);
+  if (!u) return "";
+  return `The person is working in the sub-company "${u.name}" (code ${u.code || "none"}): every record you can see and change is this sub-company's.`;
+}
+
 async function planWithAi(kit: RuntimeKit, ctx: any, text: string, history: { role: string; text: string }[], settings: CommandSettings, books: HandbookRow[], reports: ReportRow[], usage: { input: number; output: number }) {
   const catalog = await catalogFor(kit, ctx);
   const user = await kit.handbookVars(ctx, {});
   const system = [
     `You are the Command Centre of "${ctx.appRow.name}", a business app. The person types instructions; you turn them into a plan that Zyphos previews and, after they confirm, carries out with their permissions.`,
     `Today: ${user.today}. Current month: ${user.month}. The person: ${user.user?.name || "a user"}; app roles: ${ctx.perms.full ? "full access" : ctx.perms.roles.join(", ") || "default"}.`,
-    settings.instructions ? `Company instructions (follow them):\n${settings.instructions}` : "",
+    settings.combined ? `Company instructions (follow them):\n${settings.combined}` : "",
+    ctx.unit ? await unitLine(kit, ctx) : "",
     `Collections (records the person can see; view/create/edit/delete rights; fields with examples):\n${JSON.stringify(catalog.collections)}`,
     `Saved reports:\n${JSON.stringify(reports.map((r) => ({ key: r.key, name: r.name, description: r.spec.description, source: r.spec.source, unwind: r.spec.unwind, params: r.spec.params, columns: r.spec.columns.map((c) => c.pivot ? `(one column per ${c.pivot.array} ${c.pivot.key})` : c.label) })))}`,
     `Handbook steps the person may run:\n${JSON.stringify(stepsFor(kit, ctx, books))}`,
@@ -661,7 +687,11 @@ async function expandOps(kit: RuntimeKit, ctx: any, req: Request, ops: Op[], boo
       g.columns = [...(step.starts ? [] : ["Record"]), ...step.ask.map((a) => a.label)];
       // Defaults (e.g. the month) are fixed now, so the plan runs exactly as previewed.
       for (const r of runs) for (const a of step.ask) if ((r.inputs[a.field] == null || r.inputs[a.field] === "") && a.default != null) r.inputs[a.field] = fill(a.default, base);
+      const memo = new Map<string, any[]>();
+      const unitNames = new Map((await kit.companyUnits(ctx.companyId)).map((u) => [u.id, u.name]));
       for (const r of runs) {
+        // Each record follows its own company's handbook (a sub-company's copy wins there).
+        const { hb: own, unit } = await kit.handbookForStep(ctx, hb.key, step.id, r.recordId, r.inputs, undefined, memo);
         const shown = step.ask.map((a) => { const v = r.inputs[a.field]; return v == null || v === "" ? "" : optionNames.get(a.field)?.get(String(v)) ?? fmt(v); });
         const recLabel = r.recordId ? labelOf(await kit.visibleRecord(ctx, kit.validCollection(step.record), r.recordId)) || r.recordId : "";
         const label = [recLabel, ...shown].filter(Boolean).slice(0, 3).join(" · ");
@@ -670,14 +700,18 @@ async function expandOps(kit: RuntimeKit, ctx: any, req: Request, ops: Op[], boo
         const ROLLBACK = new Error("dry run");
         try {
           await kit.inTransaction(async (tx) => {
-            const p = await kit.prepareStep(ctx, hb, step.id, r.recordId, r.inputs, tx);
+            const p = await kit.prepareStep(ctx, own, step.id, r.recordId, r.inputs, tx);
             await kit.execStep(ctx, req, p, tx, []);
             throw ROLLBACK;
           });
         } catch (e: any) {
           if (e !== ROLLBACK) { g.skipped.push({ label: label || step.name, reason: e?.message ?? String(e) }); continue; }
         }
-        actions.push({ kind: "step", handbook: hb.key, step: step.id, recordId: r.recordId, inputs: r.inputs, label: label || step.name });
+        actions.push({ kind: "step", handbook: hb.key, step: step.id, recordId: r.recordId, inputs: r.inputs, label: label || step.name, unit });
+        if (own.company_id && own.company_id === unit && unitNames.has(unit!)) {
+          const n = `${unitNames.get(unit!)} follows its own ${own.title} handbook (v${own.version}).`;
+          if (!g.note?.includes(n)) g.note = [g.note, n].filter(Boolean).join(" ");
+        }
         g.count++;
         if (g.sample.length < 15) g.sample.push([...(step.starts ? [] : [recLabel]), ...shown]);
       }
@@ -705,7 +739,7 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
     return { ctx, settings };
   }
   async function phrasesMode(ctx: any) {
-    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId);
+    const mode = await getMode(ctx.appRow.id, ctx.dataCompanyId, ctx.unit);
     return { mode, phrases: handbookActive(mode) };
   }
   const reportInfo = (r: ReportRow) => ({ key: r.key, name: r.name, description: r.spec.description ?? "", params: r.spec.params ?? [], columns: r.spec.columns.map((c) => (c.pivot ? `one per ${c.pivot.array} ${c.pivot.key}` : c.label)), scope: r.company_id ? "company" : "app" });
@@ -739,10 +773,13 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
     const enabled = !!settings?.enabled && ctx.perms.commandAllowed();
     if (!enabled) return res.json({ enabled: false });
     const { mode, phrases } = await phrasesMode(ctx);
-    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.unit);
     const reports = await listReports(ctx.appRow.id, ctx.dataCompanyId);
+    const units = ctx.canSwitch ? await kit.companyUnits(ctx.companyId) : [];
     res.json({
       enabled: true, mode, usingAi: !phrases, ai: aiDown(),
+      // The company and its sub-companies: the page may let the person pick one (zyphos.scope.set).
+      units, unit: ctx.unit, unitName: units.find((u) => u.id === ctx.unit)?.name ?? null,
       phrases: books.flatMap((b) => b.spec.steps.filter((s) => s.say.length && kit.mayDo(ctx, s)).map((s) => ({ handbook: b.key, step: s.id, name: s.name, say: s.say }))),
       reports: reports.map(reportInfo),
     });
@@ -756,7 +793,7 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
     const text = String(req.body?.text ?? "").trim().slice(0, 2000);
     if (!text) return res.status(400).json({ message: "Type what you want done" });
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
-    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.unit);
     const reports = await listReports(ctx.appRow.id, ctx.dataCompanyId);
     let { phrases } = await phrasesMode(ctx);
     let plan: { reply: string; ops: Op[]; report: any };
@@ -794,7 +831,7 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
       out.plan = { groups, total: actions.length, skipped: groups.reduce((n, g) => n + g.skipped.length, 0) };
       if (actions.length) {
         const [row] = await q(`INSERT INTO app_command_log (app_id, company_id, env, user_id, text, mode, status, reply, plan) VALUES ($1, $2, $3, $4, $5, $6, 'planned', $7, $8) RETURNING id`,
-          [ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.userId, text, mode, out.reply, JSON.stringify({ actions, groups })]);
+          [ctx.appRow.id, ctx.dataCompanyId, ctx.env, ctx.userId, text, mode, out.reply, JSON.stringify({ actions, groups, unit: ctx.unit })]);
         out.id = row.id;
       }
     }
@@ -824,7 +861,13 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
       [String(req.params.id), ctx.appRow.id, ctx.env, ctx.userId]);
     if (!log) return res.status(409).json({ message: "This plan has already run, was cancelled, or is more than 30 minutes old. Ask again." });
     const actions: Action[] = log.plan?.actions ?? [];
-    const books = await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env);
+    ctx.unit = log.plan?.unit ?? null;
+    const booksByUnit = new Map<string, HandbookRow[]>();
+    const booksFor = async (unit: string | null | undefined) => {
+      const k = unit ?? "";
+      if (!booksByUnit.has(k)) booksByUnit.set(k, await activeHandbooks(ctx.appRow.id, ctx.dataCompanyId, ctx.env, unit ?? null));
+      return booksByUnit.get(k)!;
+    };
     const sends: any[] = [];
     const undo = { creates: [] as any[], updates: [] as any[], deletes: [] as any[], steps: 0 };
     const stepLogs: { hb: HandbookRow; step: string; collection: string; recordId: string | null; inputs: any; result: any }[] = [];
@@ -847,7 +890,7 @@ export function registerAppCommandRoutes(app: Express, kit: RuntimeKit) {
           } else if (a.kind === "delete") {
             undo.deletes.push(await kit.deleteAs(ctx, a.collection, a.id, tx));
           } else if (a.kind === "step") {
-            const hb = books.find((b) => b.key === a.handbook);
+            const hb = (await booksFor(a.unit === undefined ? ctx.unit : a.unit)).find((b) => b.key === a.handbook);
             if (!hb) throw new Error(`The ${a.handbook} handbook is no longer in use`);
             const p = await kit.prepareStep(ctx, hb, a.step, a.recordId, a.inputs, tx);
             const out = await kit.execStep(ctx, req, p, tx, sends);

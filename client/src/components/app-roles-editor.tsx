@@ -20,7 +20,7 @@ export type CollectionPerm = { view: Scope; create: boolean; edit: Reach; delete
 export type AppRole = { key: string; name: string; description?: string; guest?: boolean };
 export type AppAction = {
   key: string; name: string; description?: string; roles: string[]; fields: string[]; agents: string[];
-  email?: boolean; integrations?: string[]; guests?: boolean; company?: boolean; command?: boolean;
+  email?: boolean; integrations?: string[]; guests?: boolean; company?: boolean; command?: boolean; switchCompany?: boolean; users?: boolean;
 };
 export type AccessModel = {
   roles: AppRole[];
@@ -311,6 +311,14 @@ export function AppRolesEditor({ appId, appName, pages, access, companyParam, co
                           <label className="flex items-center gap-1.5 text-xs">
                             <Checkbox checked={!!a.command} onCheckedChange={(c) => updAction(i, { command: c === true })} data-testid={`check-action-command-${appId}-${a.key}`} />
                             These roles use the Command Centre (instructions in plain words, reports); otherwise only administrators
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.switchCompany} onCheckedChange={(c) => updAction(i, { switchCompany: c === true })} data-testid={`check-action-switch-${appId}-${a.key}`} />
+                            These roles (at company level) switch to a sub-company and work in its data; otherwise only administrators
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <Checkbox checked={!!a.users} onCheckedChange={(c) => updAction(i, { users: c === true })} data-testid={`check-action-users-${appId}-${a.key}`} />
+                            These roles add and change the company's users in the app (giving only roles they hold); otherwise only administrators
                           </label>
                         </div>
                       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { HandbookPanel } from "@/components/handbook-panel";
@@ -28,12 +28,14 @@ type Props = {
 };
 
 /** The user's roles and permissions in the app (server/app-rbac.ts). */
-export type AppAccess = { full: boolean; roles: { key: string; name: string }[]; actions: string[]; pages: string[]; appRoles: { key: string; name: string }[]; command?: boolean };
+export type AppAccess = { full: boolean; roles: { key: string; name: string }[]; actions: string[]; pages: string[]; appRoles: { key: string; name: string }[]; command?: boolean; switchCompany?: boolean; users?: boolean };
 
-export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: string | null) {
+/** unit: the sub-company the person works in (zyphos.scope), whose roles copy applies. */
+export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: string | null, unit?: string | null) {
+  const qs = [viewAs ? `as=${encodeURIComponent(viewAs)}` : "", unit ? `unit=${encodeURIComponent(unit)}` : ""].filter(Boolean).join("&");
   return useQuery<AppAccess>({
-    queryKey: ["app-access", appId, env, viewAs ?? ""],
-    queryFn: () => http("GET", `/api/app-runtime/${encodeURIComponent(appId)}/${env}/access${viewAs ? `?as=${encodeURIComponent(viewAs)}` : ""}`),
+    queryKey: ["app-access", appId, env, viewAs ?? "", unit ?? ""],
+    queryFn: () => http("GET", `/api/app-runtime/${encodeURIComponent(appId)}/${env}/access${qs ? `?${qs}` : ""}`),
     staleTime: 30_000,
   });
 }
@@ -41,7 +43,7 @@ export function useAppAccess(appId: string, env: "draft" | "live", viewAs?: stri
 function bridgeScript(params: Record<string, string>, allowedPages: string[] | undefined, standalone: boolean, access: AppAccess): string {
   const p = JSON.stringify(params).replace(/</g, "\\u003c");
   const allowed = JSON.stringify(allowedPages ?? null).replace(/</g, "\\u003c");
-  const acc = JSON.stringify({ full: access.full, roles: access.roles, actions: access.actions, command: !!access.command }).replace(/</g, "\\u003c");
+  const acc = JSON.stringify({ full: access.full, roles: access.roles, actions: access.actions, command: !!access.command, switchCompany: !!access.switchCompany, users: !!access.users }).replace(/</g, "\\u003c");
   return `<script>(function () {
   var seq = 0, pending = {};
   function call(method, args) {
@@ -102,6 +104,19 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       setLogo: function (id, file) { return call("company.setLogo", [id, file]); },
       addSubCompany: function (f) { return call("company.addSub", [f || {}]); }
     },
+    // The company's users (administrators, or roles with an action marked users) and, for
+    // administrators, its roles & permissions. Live app only.
+    users: {
+      list: function () { return call("users.list"); },
+      create: function (f) { return call("users.create", [f || {}]); },
+      update: function (id, f) { return call("users.update", [id, f || {}]); },
+      invite: function (id) { return call("users.invite", [id]); }
+    },
+    roles: {
+      get: function () { return call("roles.get"); },
+      save: function (model) { return call("roles.save", [model || {}]); },
+      reset: function () { return call("roles.reset"); }
+    },
     guests: {
       invite: function (o) { return call("guests.invite", [o || {}]); },
       list: function () { return call("guests.list"); },
@@ -124,6 +139,13 @@ function bridgeScript(params: Record<string, string>, allowedPages: string[] | u
       download: function (r, format) { return call("command.download", [r || {}, format || "xlsx"]); },
       saveReport: function (spec) { return call("command.saveReport", [spec || {}]); },
       history: function () { return call("command.history"); }
+    },
+    // Which sub-company the person works in: its handbooks (copies of the company's, or its own)
+    // apply to handbook and Command Centre calls. null: the company itself.
+    scope: {
+      list: function () { return call("scope.list"); },
+      get: function () { return call("scope.get"); },
+      set: function (id) { return call("scope.set", [id || null]); }
     },
     navigate: function (k, params) { return call("navigate", [k, params || {}]); },
     toast: function (m, o) { return call("toast", [String(m), o || {}]); },
@@ -166,7 +188,22 @@ const NO_ACCESS: AppAccess = { full: false, roles: [], actions: [], pages: [], a
 export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, onError, className, title, allowedPages: assigned, onSignOut, viewAs }: Props) {
   const ref = useRef<HTMLIFrameElement>(null);
   const { toast } = useToast();
-  const accessQuery = useAppAccess(appId, env, viewAs);
+  // The sub-company the person works in (zyphos.scope): every call then reads and writes its data,
+  // under its roles copy and handbooks. Kept while the app is open in this tab, across its pages.
+  const unitKey = `zyphos-unit:${appId}:${env}`;
+  const [unit, setUnitState] = useState<string | null>(() => { try { return sessionStorage.getItem(unitKey) || null; } catch { return null; } });
+  const unitRef = useRef(unit);
+  unitRef.current = unit;
+  const setUnit = (id: string | null) => {
+    try { if (id) sessionStorage.setItem(unitKey, id); else sessionStorage.removeItem(unitKey); } catch { /* storage off */ }
+    unitRef.current = id;
+    setUnitState(id);
+  };
+  const setUnitRef = useRef(setUnit);
+  setUnitRef.current = setUnit;
+  const accessQuery = useAppAccess(appId, env, viewAs, unit);
+  // A remembered sub-company the person may no longer use: back to their own company.
+  useEffect(() => { if (unit && accessQuery.isError) setUnit(null); }, [unit, accessQuery.isError]); // eslint-disable-line react-hooks/exhaustive-deps
   const access = accessQuery.data ?? (accessQuery.isError ? NO_ACCESS : null);
   // Pages the user may open: their app roles' pages, within the pages assigned to them.
   const allowedPages = useMemo(() => {
@@ -182,11 +219,19 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
   const handlers = useRef({ onNavigate, onError, onSignOut, allowedPages });
   handlers.current = { onNavigate, onError, onSignOut, allowedPages };
 
+
   useEffect(() => {
     const base = `/api/app-runtime/${encodeURIComponent(appId)}/${env}`;
     const as = viewAs ? `as=${encodeURIComponent(viewAs)}` : "";
-    const withAs = (url: string) => (as ? `${url}${url.includes("?") ? "&" : "?"}${as}` : url);
+    const withAsOnly = (url: string) => (as ? `${url}${url.includes("?") ? "&" : "?"}${as}` : url);
+    // Every call works in the chosen sub-company, if any.
+    const withAs = (url: string) => {
+      const v = withAsOnly(url);
+      const u = unitRef.current;
+      return u ? `${v}${v.includes("?") ? "&" : "?"}unit=${encodeURIComponent(u)}` : v;
+    };
     const col = (c: unknown) => `${base}/records/${encodeURIComponent(String(c))}`;
+    const withUnit = withAs;
 
     // zyphos.email({ attachments }): pages may pass a Blob/File, ArrayBuffer or typed array as
     // content (they survive postMessage); the server takes base64, so convert them here.
@@ -259,6 +304,13 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
           return http("POST", withAs(`${base}/company/${encodeURIComponent(String(args[0]))}/logo`), { name, content, contentType });
         }
         case "company.addSub": return http("POST", withAs(`${base}/company-subs`), args[0] ?? {});
+        case "users.list": return http("GET", withAs(`${base}/users`));
+        case "users.create": return http("POST", withAs(`${base}/users`), args[0] ?? {});
+        case "users.update": return http("PATCH", withAs(`${base}/users/${encodeURIComponent(String(args[0]))}`), args[1] ?? {});
+        case "users.invite": return http("POST", withAs(`${base}/users/${encodeURIComponent(String(args[0]))}/invite`), {});
+        case "roles.get": return http("GET", withAs(`${base}/roles`));
+        case "roles.save": return http("PUT", withAs(`${base}/roles`), { model: args[0] ?? {} });
+        case "roles.reset": return http("DELETE", withAs(`${base}/roles`));
         case "guests.invite": return http("POST", withAs(`${base}/guests`), args[0] ?? {});
         case "guests.list": return http("GET", withAs(`${base}/guests`));
         case "guests.revoke": return http("POST", withAs(`${base}/guests/${encodeURIComponent(String(args[0]))}/revoke`), {});
@@ -266,22 +318,39 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
         case "integration": return http("POST", withAs(`${base}/integrations/${encodeURIComponent(String(args[0]))}/call`), {
           variables: args[1]?.variables ?? {}, payload: args[1]?.payload,
         });
-        case "handbook.list": return http("GET", withAs(`${base}/handbook`));
-        case "handbook.search": return http("GET", withAs(`${base}/handbook/search?q=${encodeURIComponent(String(args[0] ?? ""))}`));
-        case "handbook.track": return http("GET", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/track${args[1] ? `?recordId=${encodeURIComponent(String(args[1]))}` : ""}`));
-        case "handbook.run": return http("POST", withAs(`${base}/handbook/${encodeURIComponent(String(args[0]))}/steps/${encodeURIComponent(String(args[1]))}/run`), { recordId: args[2] || undefined, inputs: args[3] ?? {} });
-        case "command.info": return http("GET", withAs(`${base}/command`));
-        case "command.ask": return http("POST", withAs(`${base}/command`), { text: args[0], history: Array.isArray(args[1]?.history) ? args[1].history : [] });
-        case "command.run": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/run`), {});
-        case "command.cancel": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/cancel`), {});
-        case "command.undo": return http("POST", withAs(`${base}/command/${encodeURIComponent(String(args[0]))}/undo`), {});
-        case "command.report": return http("POST", withAs(`${base}/command/report`), args[0] ?? {});
-        case "command.saveReport": return http("POST", withAs(`${base}/command/reports`), { spec: args[0] ?? {} });
-        case "command.history": return http("GET", withAs(`${base}/command/history`));
+        case "handbook.list": return http("GET", withUnit(`${base}/handbook`));
+        case "handbook.search": return http("GET", withUnit(`${base}/handbook/search?q=${encodeURIComponent(String(args[0] ?? ""))}`));
+        case "handbook.track": return http("GET", withUnit(`${base}/handbook/${encodeURIComponent(String(args[0]))}/track${args[1] ? `?recordId=${encodeURIComponent(String(args[1]))}` : ""}`));
+        case "handbook.run": return http("POST", withUnit(`${base}/handbook/${encodeURIComponent(String(args[0]))}/steps/${encodeURIComponent(String(args[1]))}/run`), { recordId: args[2] || undefined, inputs: args[3] ?? {} });
+        case "command.info": return http("GET", withUnit(`${base}/command`));
+        case "command.ask": return http("POST", withUnit(`${base}/command`), { text: args[0], history: Array.isArray(args[1]?.history) ? args[1].history : [] });
+        case "command.run": return http("POST", withUnit(`${base}/command/${encodeURIComponent(String(args[0]))}/run`), {});
+        case "command.cancel": return http("POST", withUnit(`${base}/command/${encodeURIComponent(String(args[0]))}/cancel`), {});
+        case "command.undo": return http("POST", withUnit(`${base}/command/${encodeURIComponent(String(args[0]))}/undo`), {});
+        case "command.report": return http("POST", withUnit(`${base}/command/report`), args[0] ?? {});
+        case "command.saveReport": return http("POST", withUnit(`${base}/command/reports`), { spec: args[0] ?? {} });
+        case "command.history": return http("GET", withUnit(`${base}/command/history`));
+        case "scope.list": {
+          const d = await http("GET", withUnit(`${base}/handbook`));
+          return { units: d.units ?? [], unit: d.unit ?? null };
+        }
+        case "scope.get": return unitRef.current;
+        case "scope.set": {
+          const id = args[0] ? String(args[0]) : null;
+          if (id) {
+            const d = await http("GET", withAsOnly(`${base}/handbook`));
+            const u = (d.units ?? []).find((x: any) => x.id === id || (x.code && x.code === id.toUpperCase().replace(/[^A-Z0-9]/g, "")));
+            if (!u) throw new Error("That isn't one of this company's sub-companies.");
+            setUnitRef.current(u.id);
+            return u.id;
+          }
+          setUnitRef.current(null);
+          return null;
+        }
         case "command.download": {
           // The file is fetched and saved here, by the Zyphos page, with the user's session.
           const format = args[1] === "csv" ? "csv" : "xlsx";
-          const res = await fetch(withAs(`${base}/command/report`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(args[0] ?? {}), format }) });
+          const res = await fetch(withUnit(`${base}/command/report`), { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(args[0] ?? {}), format }) });
           if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.message || `Request failed (${res.status})`);
           const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? `report.${format}`;
           const url = URL.createObjectURL(await res.blob());
@@ -335,6 +404,7 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
   return (
     <>
     <iframe
+      key={unit ?? "home"}
       ref={ref}
       srcDoc={srcDoc}
       title={title ?? "App page"}
@@ -342,7 +412,7 @@ export function AppFrame({ appId, env, document: doc, params = {}, onNavigate, o
       className={className ?? "w-full h-full border-0 bg-white"}
       data-testid="app-frame"
     />
-    <HandbookPanel appId={appId} env={env} viewAs={viewAs ?? undefined} />
+    <HandbookPanel appId={appId} env={env} viewAs={viewAs ?? undefined} unit={unit} onUnit={setUnit} />
     </>
   );
 }

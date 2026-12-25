@@ -11,7 +11,8 @@ import { useToast } from "@/hooks/use-toast";
 
 type StepInfo = { id: string; name: string; who: string[]; mine: boolean; page?: string; from: string[]; to?: string; starts: boolean; next: string[]; ask: any[]; actions: number; text: string; ifFails?: string };
 type Book = { key: string; title: string; version: number; status: string; record: string; states: string[]; summary?: string; steps: StepInfo[] };
-type Overview = { mode: "off" | "on" | "auto"; active: boolean; ai: { down: boolean }; handbooks: Book[] };
+type Unit = { id: string; name: string; code: string };
+type Overview = { mode: "off" | "on" | "auto"; active: boolean; ai: { down: boolean }; handbooks: Book[]; units?: Unit[]; unit?: string | null };
 
 async function http(method: string, url: string, body?: unknown) {
   const res = await fetch(url, { method, credentials: "include", headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
@@ -39,9 +40,13 @@ function Text({ md }: { md: string }) {
   );
 }
 
-export function HandbookPanel({ appId, env, viewAs }: { appId: string; env: "draft" | "live"; viewAs?: string }) {
+export function HandbookPanel({ appId, env, viewAs, unit, onUnit }: { appId: string; env: "draft" | "live"; viewAs?: string; unit?: string | null; onUnit?: (id: string | null) => void }) {
   const base = `/api/app-runtime/${encodeURIComponent(appId)}/${env}`;
-  const as = (url: string) => (viewAs ? `${url}${url.includes("?") ? "&" : "?"}as=${encodeURIComponent(viewAs)}` : url);
+  // ?as= (preview role) and ?unit= (the sub-company whose handbooks apply).
+  const as = (url: string) => {
+    const qs = [viewAs ? `as=${encodeURIComponent(viewAs)}` : "", unit ? `unit=${encodeURIComponent(unit)}` : ""].filter(Boolean).join("&");
+    return qs ? `${url}${url.includes("?") ? "&" : "?"}${qs}` : url;
+  };
   const { toast } = useToast();
   const [ov, setOv] = useState<Overview | null>(null);
   const [open, setOpen] = useState(false);
@@ -56,13 +61,17 @@ export function HandbookPanel({ appId, env, viewAs }: { appId: string; env: "dra
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { http("GET", as(`${base}/handbook`)).then((d) => { setOv(d); setBookKey(d.handbooks[0]?.key ?? ""); }).catch(() => setOv(null)); }, [base, viewAs]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    http("GET", as(`${base}/handbook`))
+      .then((d) => { setOv(d); setBookKey((k) => (d.handbooks.some((b: Book) => b.key === k) ? k : d.handbooks[0]?.key ?? "")); setRecordId(""); setTrack(null); setRunStep(null); })
+      .catch(() => { setOv(null); if (unit) onUnit?.(null); });
+  }, [base, viewAs, unit]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = ov?.handbooks.find((b) => b.key === bookKey);
   useEffect(() => {
     if (!open || !book || tab !== "track") return;
     setRecords(null);
     http("GET", as(`${base}/handbook/${book.key}/track`)).then((d) => setRecords(d.records)).catch((e) => { setRecords([]); toast({ title: e.message, variant: "destructive" }); });
-  }, [open, bookKey, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, bookKey, tab, unit]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadTrack = async (id: string) => {
     setRecordId(id); setTrack(null); setRunStep(null);
     try { setTrack(await http("GET", as(`${base}/handbook/${bookKey}/track?recordId=${encodeURIComponent(id)}`))); }
@@ -102,6 +111,15 @@ export function HandbookPanel({ appId, env, viewAs }: { appId: string; env: "dra
             </select>
             <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setOpen(false)} aria-label="Close"><X className="h-4 w-4" /></Button>
           </div>
+          {!!ov.units?.length && (
+            <div className="px-3 py-2 border-b flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground">Company</span>
+              <select className="flex-1 bg-transparent font-medium outline-none" value={unit ?? ""} onChange={(e) => onUnit?.(e.target.value || null)} data-testid="select-handbook-unit">
+                <option value="">The company (all sub-companies without their own)</option>
+                {ov.units.map((u) => <option key={u.id} value={u.id}>{u.name}{u.code ? ` (${u.code})` : ""}</option>)}
+              </select>
+            </div>
+          )}
           {ov.active && <p className="px-3 py-2 text-xs bg-amber-50 text-amber-800 border-b">Handbook mode is on{ov.ai.down ? " because AI isn't responding" : ""}: the app's assistants answer from the handbook, and every step below works without AI.</p>}
           <div className="px-3 pt-2 flex gap-1 border-b">
             {(["track", "guide"] as const).map((t) => (

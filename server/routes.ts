@@ -5,6 +5,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { isIdle } from "./db-idle";
 import bcrypt from "bcryptjs";
+import { inviteInfo as appInviteInfo, acceptInvite as acceptAppInvite } from "./app-users";
 import crypto from "crypto";
 import multer from "multer";
 import path from "path";
@@ -1024,6 +1025,10 @@ YOUR RULES:
     const { token } = req.query as { token?: string };
     if (!token) return res.status(400).json({ message: "Token required" });
     try {
+      // An invitation from a Custom App's own user management (server/app-users.ts).
+      const invite = await appInviteInfo(String(token));
+      if (invite === "expired") return res.status(410).json({ message: "This link has expired. Ask your administrator for a new one." });
+      if (invite) return res.json(invite);
       const [reg] = await db.select().from(registrationRequests).where(eq(registrationRequests.setupToken, token));
       if (!reg) return res.status(404).json({ message: "Invalid or expired link" });
       if (!reg.setupTokenExpiresAt || reg.setupTokenExpiresAt < new Date()) {
@@ -1041,6 +1046,13 @@ YOUR RULES:
     if (!token || !password) return res.status(400).json({ message: "Token and password are required" });
     if (password.length < 6) return res.status(400).json({ message: "Password must be at least 6 characters" });
     try {
+      const invite = await appInviteInfo(String(token));
+      if (invite === "expired") return res.status(410).json({ message: "This link has expired. Ask your administrator for a new one." });
+      if (invite) {
+        if (password.length < 8) return res.status(400).json({ message: "Password must be at least 8 characters" });
+        if (!(await acceptAppInvite(String(token), String(password)))) return res.status(404).json({ message: "Invalid or expired link" });
+        return res.json({ message: "Password set. You can now sign in.", next: invite.next });
+      }
       const [reg] = await db.select().from(registrationRequests).where(eq(registrationRequests.setupToken, token));
       if (!reg) return res.status(404).json({ message: "Invalid or expired link" });
       if (!reg.setupTokenExpiresAt || reg.setupTokenExpiresAt < new Date()) {

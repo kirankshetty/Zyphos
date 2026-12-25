@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ChevronDown, ChevronRight, Loader2, FileSpreadsheet, Trash2, Terminal } from "lucide-react";
 
 type Info = {
-  settings: { enabled: boolean; instructions: string; scope: "company" | "app" | "none" };
+  settings: { enabled: boolean; instructions: string; inherited: string; scope: "company" | "app" | "inherited" | "none"; subCompany: boolean };
   companyCopy: boolean; canEditAppDefault: boolean;
   actions: { key: string; name: string; roles: string[] }[]; hasRoles: boolean;
   reports: { id: string; key: string; name: string; scope: "app" | "company"; spec: any; updatedAt: string }[];
@@ -79,8 +79,15 @@ export function AppCommandEditor({ appId, companyId }: { appId: string; companyI
             )) : <div className="text-amber-700">{data.hasRoles ? "No role has it yet, so only administrators can use it." : "This app has no roles: everyone with the app can use it."}</div>}
             <div className="text-muted-foreground">AI use is charged to the company's credits by tokens (Pricing Config). Without credits, or in handbook mode, it works from the handbooks' phrases and the saved reports.</div>
           </div>
+          {data.settings.subCompany && (
+            <div className="text-xs space-y-1" data-testid="command-inherited">
+              <div>This sub-company follows the company's AI instructions{data.settings.inherited ? ":" : " (none set)."}</div>
+              {data.settings.inherited && <pre className="whitespace-pre-wrap rounded bg-muted p-2 text-[11px]">{data.settings.inherited}</pre>}
+              <div className="text-muted-foreground">Add its own below: the AI gets both, and this sub-company's win where they differ. Its saved reports are its own.</div>
+            </div>
+          )}
           <div>
-            <div className="text-xs mb-1">Instructions for the AI (optional)</div>
+            <div className="text-xs mb-1">{data.settings.subCompany ? "This sub-company's own instructions for the AI (optional)" : "Instructions for the AI (optional)"}</div>
             <Textarea rows={3} className="text-sm" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })}
               placeholder="e.g. Payroll inputs always go to the current open month unless a month is named. Never change employees' salaries from here." />
           </div>
@@ -92,7 +99,7 @@ export function AppCommandEditor({ appId, companyId }: { appId: string; companyI
               </select>
             )}
             <Button size="sm" onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-command-save">{save.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Save</Button>
-            {data.companyCopy && <Button size="sm" variant="ghost" onClick={() => reset.mutate()}>Use the app's own setting</Button>}
+            {data.companyCopy && <Button size="sm" variant="ghost" onClick={() => reset.mutate()}>{data.settings.subCompany ? "Use only the company's setting" : "Use the app's own setting"}</Button>}
           </div>
           <p className="text-[11px] text-muted-foreground">
             With AI, Zyphos works out a plan from the app's data, handbooks and reports. In handbook mode, or when AI isn't working, it follows the handbooks' phrases (say: in a step) and the saved reports by name. Changes are previewed, run all-or-nothing on confirmation, logged, and can be undone for 24 hours. Handbook steps can't be undone, because their emails may already have gone.

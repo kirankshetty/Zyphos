@@ -30,6 +30,7 @@
 // Control → Custom Apps → Handbooks). Handbook mode per app and company: off, on (always follow
 // the handbook, no AI), auto (only while AI fails). In handbook mode the app's AI agents answer
 // from the handbook. Tables are raw SQL (runHandbookMigration).
+import { parentCompanyOf } from "./company-tree";
 import YAML from "yaml";
 import { pool } from "./db";
 
@@ -555,16 +556,39 @@ export type HandbookRow = {
   approved_by: string | null; approved_at: string | null;
 };
 
-export async function listHandbooks(appId: string, companyId: string): Promise<HandbookRow[]> {
-  return q(`SELECT * FROM handbooks WHERE app_id = $1 AND company_id IN ('', $2) ORDER BY key, company_id DESC, version DESC`, [appId, companyId]);
+// ─── Sub-companies ───────────────────────────────────────────────────────────
+// A company's handbooks also apply to its sub-companies (Zyphos companies whose parent it is), and a
+// sub-company may have its own copy of a handbook, or handbooks of its own, that win there. Which
+// copy applies: the most specific of sub-company → company (→ its parent) → the app's own ('').
+
+export { companyUnits, findUnit, parentCompanyOf, type Unit } from "./company-tree";
+
+/** Scopes from the most specific: the sub-company, the company, its parent company, the app (''). */
+export async function scopeChain(companyId: string | null, unit?: string | null): Promise<string[]> {
+  const out: string[] = [];
+  if (unit) out.push(unit);
+  if (companyId) {
+    out.push(companyId);
+    // A sub-company that uses the app itself still follows its parent company's copies.
+    const parent = await parentCompanyOf(companyId);
+    if (parent) out.push(parent);
+  }
+  out.push("");
+  return Array.from(new Set(out));
 }
 
-/** What the app follows: per key, the company's approved handbook, else the app's own. Drafts too in the preview. */
-export async function activeHandbooks(appId: string, companyId: string | null, env: "draft" | "live"): Promise<HandbookRow[]> {
+/** Every handbook row of these scopes (for the admin screens), most specific scope first. */
+export async function listHandbooks(appId: string, scopes: string[]): Promise<HandbookRow[]> {
+  return q(`SELECT * FROM handbooks WHERE app_id = $1 AND company_id = ANY($2) ORDER BY key, array_position($2::varchar[], company_id), version DESC`, [appId, scopes]);
+}
+
+/** What the app follows: per key, the most specific scope's approved handbook. Drafts too in the preview. */
+export async function activeHandbooks(appId: string, companyId: string | null, env: "draft" | "live", unit?: string | null): Promise<HandbookRow[]> {
+  const scopes = await scopeChain(companyId, unit);
   const rows: HandbookRow[] = await q(
-    `SELECT * FROM handbooks WHERE app_id = $1 AND company_id IN ('', $2) AND status ${env === "draft" ? "IN ('approved', 'draft')" : "= 'approved'"}
-      ORDER BY key, (company_id <> '') DESC, (status = 'approved') ${env === "draft" ? "ASC" : "DESC"}, version DESC`,
-    [appId, companyId ?? ""],
+    `SELECT * FROM handbooks WHERE app_id = $1 AND company_id = ANY($2) AND status ${env === "draft" ? "IN ('approved', 'draft')" : "= 'approved'"}
+      ORDER BY key, array_position($2::varchar[], company_id), (status = 'approved') ${env === "draft" ? "ASC" : "DESC"}, version DESC`,
+    [appId, scopes],
   );
   const seen = new Set<string>();
   // Handbooks saved before steps had say: get an empty list.
@@ -608,9 +632,20 @@ export async function archiveHandbook(id: string, appId: string, companyId: stri
 }
 
 export type Mode = "off" | "on" | "auto";
-export async function getMode(appId: string, companyId: string | null): Promise<Mode> {
-  const [r] = await q(`SELECT mode FROM handbook_settings WHERE app_id = $1 AND company_id = $2`, [appId, companyId ?? ""]);
+/** Handbook mode: the most specific scope that set one (sub-company, company, parent), else "auto". */
+export async function getMode(appId: string, companyId: string | null, unit?: string | null): Promise<Mode> {
+  const scopes = (await scopeChain(companyId, unit)).filter(Boolean);
+  if (!scopes.length) return "auto";
+  const [r] = await q(`SELECT mode FROM handbook_settings WHERE app_id = $1 AND company_id = ANY($2) ORDER BY array_position($2::varchar[], company_id) LIMIT 1`, [appId, scopes]);
   return (r?.mode as Mode) ?? "auto";
+}
+/** The mode set exactly for this scope (admin screens), or null when it follows the next one up. */
+export async function ownMode(appId: string, scope: string): Promise<Mode | null> {
+  const [r] = await q(`SELECT mode FROM handbook_settings WHERE app_id = $1 AND company_id = $2`, [appId, scope]);
+  return (r?.mode as Mode) ?? null;
+}
+export async function clearMode(appId: string, scope: string) {
+  await q(`DELETE FROM handbook_settings WHERE app_id = $1 AND company_id = $2`, [appId, scope]);
 }
 export async function setMode(appId: string, companyId: string, mode: Mode, userId: string) {
   if (!["off", "on", "auto"].includes(mode)) throw new Error("mode must be off, on or auto");

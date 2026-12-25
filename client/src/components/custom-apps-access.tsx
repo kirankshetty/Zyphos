@@ -39,7 +39,8 @@ type AppInfo = {
   installed?: boolean; sharedFrom?: string | null; ownerMentions?: { owner: string; pages: number; agents: number } | null;
 };
 type CompanyData = {
-  company: { id: string; name: string; shortCode: string | null; logoUrl: string | null };
+  company: { id: string; name: string; shortCode: string | null; logoUrl: string | null; parentId?: string | null };
+  subCompanies?: { id: string; name: string; code: string }[];
   canInstall: boolean; canSetDomain: boolean;
   apps: AppInfo[]; installable: { id: string; name: string; owner: string | null }[];
   roles: { id: string; name: string }[]; users: { id: string; name: string; emailId: string }[];
@@ -462,15 +463,22 @@ function AppAccessCard({ app, data, companyParam }: { app: AppInfo; data: Compan
 export function CustomAppsAccess({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const { toast } = useToast();
   const [companyId, setCompanyId] = useState("");
+  // "": the company itself; else one of its sub-companies, managed on its own (its users, roles
+  // copy, handbooks, Command Centre settings and reports; it has the company's apps).
+  const [subId, setSubId] = useState("");
   const [installId, setInstallId] = useState("");
   const { data: companies = [] } = useQuery<{ id: string; orgName: string }[]>({
     queryKey: ["/api/companies"],
     enabled: isSuperAdmin,
     select: (res: any) => Array.isArray(res) ? res : (res?.data ?? []),
   });
-  const url = isSuperAdmin ? `/api/app-access/company?companyId=${encodeURIComponent(companyId)}` : "/api/app-access/company";
+  const managed = subId || (isSuperAdmin ? companyId : "");
+  const url = managed ? `/api/app-access/company?companyId=${encodeURIComponent(managed)}` : "/api/app-access/company";
   const { data, isLoading, error } = useQuery<CompanyData>({ queryKey: [url], enabled: !isSuperAdmin || !!companyId });
-  const companyParam = useMemo((): Record<string, string> => (isSuperAdmin && companyId ? { companyId } : {}), [isSuperAdmin, companyId]);
+  const companyParam = useMemo((): Record<string, string> => (managed ? { companyId: managed } : {}), [managed]);
+  // The sub-companies stay listed while one of them is chosen.
+  const [subs, setSubs] = useState<{ id: string; name: string; code: string }[]>([]);
+  useEffect(() => { if (data && !subId) setSubs(data.subCompanies ?? []); }, [data, subId]);
 
   const install = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/app-access/installs", { companyId, appId: installId })).json(),
@@ -496,9 +504,21 @@ export function CustomAppsAccess({ isSuperAdmin }: { isSuperAdmin: boolean }) {
             {isSuperAdmin && (
               <div className="space-y-1 min-w-[240px]">
                 <Label className="text-xs">Company</Label>
-                <Select value={companyId} onValueChange={setCompanyId}>
+                <Select value={companyId} onValueChange={(v) => { setCompanyId(v); setSubId(""); setSubs([]); }}>
                   <SelectTrigger className="h-9" data-testid="select-apps-company"><SelectValue placeholder="Choose a company" /></SelectTrigger>
                   <SelectContent>{companies.map((c) => <SelectItem key={c.id} value={c.id}>{c.orgName}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            )}
+            {subs.length > 0 && (
+              <div className="space-y-1 min-w-[240px]">
+                <Label className="text-xs">Sub-company</Label>
+                <Select value={subId || "-"} onValueChange={(v) => setSubId(v === "-" ? "" : v)}>
+                  <SelectTrigger className="h-9" data-testid="select-apps-subcompany"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="-">The company itself</SelectItem>
+                    {subs.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}{u.code ? ` (${u.code})` : ""}</SelectItem>)}
+                  </SelectContent>
                 </Select>
               </div>
             )}
@@ -530,6 +550,11 @@ export function CustomAppsAccess({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           <p className="text-sm text-muted-foreground">{data.company.name} has no Custom Apps yet.</p>
           <Link href="/app-builder"><Button size="sm" variant="outline"><MessageSquarePlus className="h-3.5 w-3.5 mr-1.5" />Build one in App Studio</Button></Link>
         </div>
+      )}
+      {subId && data && (
+        <p className="text-xs text-muted-foreground" data-testid="text-subcompany-note">
+          {data.company.name} has the company's apps. Its data is its own. Roles &amp; permissions, email, handbooks and the Command Centre follow the company's until you save a copy for {data.company.name} here; give the apps to its users and roles below.
+        </p>
       )}
       {data?.apps.map((a) => <AppAccessCard key={`${data.company.id}-${a.id}`} app={a} data={data} companyParam={companyParam} />)}
       {data && data.apps.length > 0 && (

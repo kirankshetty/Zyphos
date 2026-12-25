@@ -19,6 +19,7 @@ import { runAppFilesMigration } from "./app-files";
 import { runHandbookMigration } from "./handbooks";
 import { runAppCommandMigration } from "./app-command";
 import { runAppCompanyMigration } from "./app-company";
+import { runAppUsersMigration } from "./app-users";
 import { sealStoredSecrets } from "./secret-box";
 import { UPLOADS_DIR, ensureUploadsDir, serveUploadFromBucket, pushUploadsAfterRequest, syncUploads } from "./uploads";
 import { moveStoredFiles } from "./app-files";
@@ -110,6 +111,7 @@ app.use((req, res, next) => {
   // FILE_MIGRATION=off skips it (e.g. a local server on a database that an older server still reads).
   if (String(process.env.FILE_MIGRATION ?? "").toLowerCase() !== "off") void moveStoredFiles().then(syncUploads).catch((e) => console.error("[files] moving stored files failed:", e?.message));
   await runAppCompanyMigration();
+  await runAppUsersMigration();
   await sealStoredSecrets().catch((err) => console.error("[secrets] encrypting stored credentials failed:", err?.message));
 
   await registerRoutes(httpServer, app);
